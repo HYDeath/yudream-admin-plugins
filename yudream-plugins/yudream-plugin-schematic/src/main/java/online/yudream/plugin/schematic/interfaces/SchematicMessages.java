@@ -45,6 +45,7 @@ public final class SchematicMessages implements AutoCloseable {
         catch (RejectedExecutionException e) { pending.remove(key); send(event, PluginMessageContent.Type.TEXT, "投影处理繁忙，请稍后重发文件"); }
     }
     private void receive(PluginEvent event, Attachment file, String pendingKey) {
+        boolean namedProjection = SchematicParser.supported(file.name());
         try {
             String url = file.url();
             if ((url == null || url.isBlank()) && file.fileId() != null) {
@@ -52,9 +53,12 @@ public final class SchematicMessages implements AutoCloseable {
                 if (result.get("data") instanceof Map<?, ?> nested) result = toMap(nested);
                 url = text(result, "download_url", "url");
             }
+            // 官方 QQ 有时省略文件名；先验证匿名附件的内容，不能对普通日志发送投影权限提示。
+            byte[] bytes = namedProjection ? null : downloader.download(url);
+            if (bytes != null && !projectionContent(bytes)) { pending.remove(pendingKey); return; }
             String owner = owner(event);
             if (!admission.permits(owner)) { pending.remove(pendingKey); send(event, PluginMessageContent.Type.TEXT, SchematicAdmission.REJECTED_MESSAGE); return; }
-            byte[] bytes = downloader.download(url);
+            if (bytes == null) bytes = downloader.download(url);
             if (!NbtReader.hasSupportedHeader(bytes)) {
                 if (SchematicParser.supported(file.name())) send(event, PluginMessageContent.Type.TEXT, "文件实际内容不是 NBT 投影，已拒绝处理；修改后缀不会改变文件格式。");
                 pending.remove(pendingKey); return;
@@ -69,7 +73,7 @@ public final class SchematicMessages implements AutoCloseable {
             });
         } catch (Exception e) {
             pending.remove(pendingKey);
-            send(event, PluginMessageContent.Type.TEXT, e instanceof IllegalArgumentException ? e.getMessage() : "投影文件下载或提交失败，请重新发送，或使用网站工具箱上传");
+            if (namedProjection) send(event, PluginMessageContent.Type.TEXT, e instanceof IllegalArgumentException ? e.getMessage() : "投影文件下载或提交失败，请重新发送，或使用网站工具箱上传");
         }
     }
     private String owner(PluginEvent event) {
@@ -94,14 +98,25 @@ public final class SchematicMessages implements AutoCloseable {
         if (depth > 7 || found.size() > 8) return;
         if (raw instanceof List<?> list) { list.stream().limit(64).forEach(v -> collect(v, found, depth + 1)); return; }
         if (!(raw instanceof Map<?, ?> value)) return;
-        if (Set.of("image", "video", "record", "audio", "text", "mention", "face").contains(String.valueOf(value.get("type")))) return;
+        if (value.get("type") != null && !"file".equals(value.get("type"))) return;
         if ("file".equals(value.get("type")) && value.get("data") instanceof Map<?, ?> file) {
             String fileUrl = text(file, "url", "download_url", "uri", "resource_url", "file_url");
-            if (fileUrl != null) found.add(new Attachment(Objects.requireNonNullElse(text(file, "file_name", "filename", "name"), "投影"), fileUrl, text(file, "file_id")));
+            String fileName = Objects.requireNonNullElse(text(file, "file_name", "filename", "name"), "投影");
+            if (fileUrl != null && candidateName(fileName)) found.add(new Attachment(fileName, fileUrl, text(file, "file_id")));
         }
         String name = text(value, "file_name", "filename", "name", "title"), url = text(value, "url", "download_url"), id = text(value, "file_id", "id");
-        if (name != null && (url != null || id != null)) found.add(new Attachment(name, url, id));
-        for (String key : List.of("segments", "attachments", "data", "file", "native", "msg_elements")) if (value.containsKey(key)) collect(value.get(key), found, depth + 1);
+        if (name != null && candidateName(name) && (url != null || id != null)) found.add(new Attachment(name, url, id));
+        for (String key : List.of("segments", "message", "attachments", "data", "file", "native", "msg_elements")) if (value.containsKey(key)) collect(value.get(key), found, depth + 1);
+    }
+    private static boolean candidateName(String name) {
+        String base = name.replace('\\', '/'); base = base.substring(base.lastIndexOf('/') + 1).strip();
+        return SchematicParser.supported(base) || !base.contains(".");
+    }
+    private static boolean projectionContent(byte[] bytes) {
+        if (!NbtReader.hasSupportedHeader(bytes)) return false;
+        var root = NbtReader.read(bytes);
+        return root.get("Regions") instanceof Map<?, ?> || root.get("size") instanceof List<?>
+                && root.get("blocks") instanceof List<?> && (root.get("palette") instanceof List<?> || root.get("palettes") instanceof List<?>);
     }
     public static String caption(Map<String, Object> j) {
         long created = j.get("createdAt") instanceof Number n ? n.longValue() : 0;

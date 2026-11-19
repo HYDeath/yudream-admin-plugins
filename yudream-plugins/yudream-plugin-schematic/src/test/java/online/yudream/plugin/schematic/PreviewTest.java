@@ -44,8 +44,18 @@ class PreviewTest {
         assertEquals("qq-file", SchematicMessages.attachments(milky).getFirst().fileId());
         assertEquals("a.nbt", SchematicMessages.attachments(Map.of("attachments", List.of(Map.of("filename", "a.nbt", "url", "https://qq.com/file")))).getFirst().name());
         assertTrue(SchematicMessages.attachments(Map.of("content", "https://example.com/a.nbt")).isEmpty());
-        assertEquals("a.exe",SchematicMessages.attachments(Map.of("file_name", "a.exe", "url", "https://qq.com/file")).getFirst().name());
+        assertTrue(SchematicMessages.attachments(Map.of("file_name", "a.exe", "url", "https://qq.com/file")).isEmpty());
         assertTrue(SchematicMessages.attachments(Map.of("segments",List.of(Map.of("type","image","data",Map.of("file_name","image.png","url","https://qq.com/file"))))).isEmpty());
+    }
+    @Test void logsCannotStealTheProjectionSlotAndQuotedAttachmentsAreIgnored() {
+        for (String name : List.of("crash-2026-11-18_17.59.35-client.txt", "latest.log", "hs_err_pid84844.log", "CRASH.TXT", "notes.txt"))
+            assertTrue(SchematicMessages.attachments(Map.of("segments", List.of(Map.of("type", "file", "data",
+                    Map.of("file_name", name, "file_id", "log-file"))))).isEmpty(), name);
+        var log = Map.of("filename", "latest.log", "url", "https://files.qq.com/log");
+        var projection = Map.of("filename", "house.nbt", "url", "https://files.qq.com/projection");
+        assertEquals("house.nbt", SchematicMessages.attachments(Map.of("attachments", List.of(log, projection))).getFirst().name());
+        assertTrue(SchematicMessages.attachments(Map.of("segments", List.of(Map.of("type", "reply", "data",
+                Map.of("attachments", List.of(projection)))), "history", List.of(projection))).isEmpty());
     }
     @Test void downloaderRejectsLocalUrlsAndNonQqOriginsBeforeConnecting() {
         try (var downloader = new QqFileDownload()) {
