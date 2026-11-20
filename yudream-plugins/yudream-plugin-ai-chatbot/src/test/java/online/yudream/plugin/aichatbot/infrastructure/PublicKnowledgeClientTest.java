@@ -93,6 +93,65 @@ class PublicKnowledgeClientTest {
     }
 
     @Test
+    void leaderAliasFindsMechanismPastTheBeginningOfEntityPage() throws Exception {
+        String text = "普通僵尸基础生命。".repeat(1500) + "\n== 首领 ==\n首领僵尸拥有额外最大生命与增援概率。";
+        String page = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(Map.of(
+                "batchcomplete", true, "query", Map.of("pages", List.of(Map.of(
+                        "title", "僵尸", "fullurl", "https://zh.minecraft.wiki/w/僵尸", "extract", text,
+                        "revisions", List.of(Map.of("slots", Map.of("main", Map.of("content", text)))))))));
+        var result = client((uri, hosts) -> {
+            assertEquals("zh.minecraft.wiki", uri.getHost());
+            String query = java.net.URLDecoder.decode(uri.getRawQuery(), java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(query.contains("gsrsearch=僵尸 首领"));
+            assertTrue(query.contains("gsrwhat=text"));
+            return page;
+        }).minecraftWiki("首领僵尸");
+        assertEquals("AVAILABLE", result.get("status"));
+        var source = sources(result).getFirst();
+        assertTrue(source.get("content").toString().contains("额外最大生命"));
+        assertTrue(source.get("wikitext").toString().contains("额外最大生命"));
+        assertEquals(true, source.get("contentTruncated"));
+        assertTrue(source.get("content").toString().length() <= 8000);
+        assertTrue(source.get("wikitext").toString().length() <= 10000);
+    }
+
+    @Test
+    void wikiFallsBackToEnglishAfterChineseNoResultsOrFailure() {
+        for (boolean unavailable : List.of(false, true)) {
+            List<URI> called = new ArrayList<>();
+            var result = client((uri, hosts) -> {
+                called.add(uri);
+                assertEquals(java.util.Set.of(uri.getHost()), hosts);
+                if (uri.getHost().equals("zh.minecraft.wiki")) {
+                    if (unavailable) throw new IOException("offline");
+                    return "{\"batchcomplete\":true}";
+                }
+                assertEquals("minecraft.wiki", uri.getHost());
+                assertTrue(uri.getRawQuery().contains("zombie+leader"));
+                return """
+                        {"query":{"pages":[{"title":"Zombie","fullurl":"https://minecraft.wiki/w/Zombie",
+                        "extract":"Leader zombies have extra maximum health."}]}}
+                        """;
+            }).minecraftWiki("首领僵尸");
+            assertEquals(unavailable ? "PARTIAL" : "AVAILABLE", result.get("status"));
+            assertEquals(2, called.size());
+            assertEquals("Zombie", sources(result).getFirst().get("title"));
+        }
+    }
+
+    @Test
+    void wikiRejectsEmptyEvidenceAndForgedSourceDomains() {
+        var result = client((uri, hosts) -> """
+                {"query":{"pages":[
+                  {"title":"Empty","fullurl":"https://%s/w/Empty","extract":""},
+                  {"title":"Fake","fullurl":"https://minecraft.wiki.evil.com/w/Zombie","extract":"fake"}]}}
+                """.formatted(uri.getHost())).minecraftWiki("Zombie");
+        assertEquals("NO_RESULTS", result.get("status"));
+        assertTrue(sources(result).isEmpty());
+        assertTrue(result.get("notice").toString().contains("不能证明"));
+    }
+
+    @Test
     void latestSnapshotUsesManifestAndOnlyFetchesMatchingOfficialArticle() {
         List<URI> called = new ArrayList<>();
         var result = client((uri, hosts) -> {

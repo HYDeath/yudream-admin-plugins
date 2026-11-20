@@ -23,7 +23,7 @@ public final class AiChatbotKnowledgeTools {
     public static List<PluginAiTool> create(PublicKnowledgeClient client) {
         return List.of(
                 tool(SEARCH, "检索硬件与服务器公开资料", "真实检索电脑硬件、性能评测和其他服务器公开信息，返回网页链接、摘要、检索时间和来源可用状态；搜索片段不等于测试数据或全文。", query -> client.search(query, "public")),
-                tool(WIKI, "检索 Minecraft 原版百科", "从 Minecraft 社区百科公开 API 检索原版合成与玩法，返回页面原文、修订时间和来源；不是本服玩家 Wiki，配方需核对游戏版本。", client::minecraftWiki),
+                tool(WIKI, "检索 Minecraft 原版百科", "从中英文 Minecraft 社区百科公开 API 全文检索原版合成制作、材料与用途、获取掉落、矿物分布与挖矿Y层数、群系结构维度、生物位置、种植养殖、附魔药水、红石与实体属性机制，返回相关正文片段、修订时间和来源；不是 Mojang 官网或本服玩家 Wiki。使用实体/机制关键词，勿机械加入版本号与整句问题；无命中时换用实体名、章节名或英文别名，不能断言机制不存在。本服默认 Java 26.3，需核对来源适用版本。", client::minecraftWiki),
                 tool(UPDATES, "检索 Minecraft 官方版本更新", "实时读取 Mojang Java 最新版本清单并检索 Minecraft 官方更新文章，供中文翻译总结；明确区分清单、摘要、正文与不可用来源，不伪造快照或变更。", client::minecraftUpdates)
         );
     }

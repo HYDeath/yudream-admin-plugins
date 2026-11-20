@@ -76,34 +76,85 @@ public final class PublicKnowledgeClient implements AutoCloseable {
 
     public Map<String, Object> minecraftWiki(String query) {
         Map<String, Object> result = result("MINECRAFT_WIKI", query);
+        List<Map<String, Object>> sources = new ArrayList<>();
+        List<String> issues = new ArrayList<>();
         try {
-            URI endpoint = URI.create("https://zh.minecraft.wiki/api.php?action=query&generator=search&gsrsearch="
-                    + encode(query(query)) + "&gsrnamespace=0&gsrlimit=3&prop=extracts%7Cinfo%7Crevisions"
-                    + "&explaintext=1&exlimit=1&inprop=url&rvprop=timestamp%7Ccontent&rvslots=main&format=json&formatversion=2");
-            JsonNode root = mapper.readTree(transport.get(endpoint, Set.of("zh.minecraft.wiki")));
-            if (root.has("error")) throw new IOException("Minecraft Wiki API 返回错误");
-            if (!root.has("query") && !root.has("batchcomplete")) throw new IOException("Minecraft Wiki 响应结构无效");
-            List<Map<String, Object>> sources = new ArrayList<>();
-            for (JsonNode page : root.path("query").path("pages")) {
-                String url = page.path("fullurl").asText("");
-                if (!httpsHost(url, "zh.minecraft.wiki")) continue;
-                JsonNode revision = page.path("revisions").path(0);
-                Map<String, Object> source = new LinkedHashMap<>();
-                source.put("title", page.path("title").asText(""));
-                source.put("url", url);
-                source.put("content", clip(page.path("extract").asText(""), 8000));
-                source.put("wikitext", clip(revision.path("slots").path("main").path("content").asText(""), 10000));
-                source.put("updatedAt", revision.path("timestamp").asText(""));
-                source.put("sourceKind", "MINECRAFT_WIKI");
-                sources.add(source);
+            String requested = query(query);
+            // 别名用于找资料，不内置答案；机制常在实体页面的章节中，没有独立同名条目。
+            String chinese = requested.replace("首领僵尸", "僵尸 首领");
+            String english = requested.contains("首领僵尸") || requested.contains("僵尸 首领")
+                    ? "zombie leader" : requested;
+            for (String host : List.of("zh.minecraft.wiki", "minecraft.wiki")) {
+                String terms = host.startsWith("zh.") ? chinese : english;
+                try {
+                    sources.addAll(wikiPages(host, terms));
+                } catch (Exception error) {
+                    if (error instanceof InterruptedException) throw error;
+                    issues.add(host + " 暂不可用（" + errorKind(error) + "）");
+                }
+                if (!sources.isEmpty()) break;
             }
             result.put("sources", sources);
-            result.put("status", sources.isEmpty() ? "NO_RESULTS" : "AVAILABLE");
-            result.put("notice", "这是 Minecraft 社区百科，不是本服玩家 Wiki。页面可能覆盖多个游戏版本；未包含的模板或配方表不得自行补全。updatedAt 是页面修订时间。");
+            result.put("issues", issues);
+            result.put("status", sources.isEmpty() ? issues.isEmpty() ? "NO_RESULTS" : "UNAVAILABLE"
+                    : issues.isEmpty() ? "AVAILABLE" : "PARTIAL");
+            result.put("notice", "这是 Minecraft 社区百科，不是本服玩家 Wiki，也不是 Mojang 官网。页面可能覆盖多个游戏版本；未包含的模板或配方表不得自行补全。updatedAt 是页面修订时间。content/wikitext 可能是与检索词相关的截取片段，不能据此声称读过全文。无命中或未出现某机制不能证明该机制不存在，更不能直接归因于插件；应换用实体名、章节名或英文术语继续核实。");
         } catch (Exception error) {
             failure(result, error);
         }
         return result;
+    }
+
+    private List<Map<String, Object>> wikiPages(String host, String terms) throws Exception {
+        URI endpoint = URI.create("https://" + host + "/api.php?action=query&generator=search&gsrsearch="
+                + encode(terms) + "&gsrwhat=text&gsrnamespace=0&gsrlimit=3&prop=extracts%7Cinfo%7Crevisions"
+                + "&explaintext=1&exlimit=1&inprop=url&rvprop=timestamp%7Ccontent&rvslots=main&format=json&formatversion=2");
+        JsonNode root = mapper.readTree(transport.get(endpoint, Set.of(host)));
+        if (root.has("error")) throw new IOException("Minecraft Wiki API 返回错误");
+        if (!root.has("query") && !root.has("batchcomplete")) throw new IOException("Minecraft Wiki 响应结构无效");
+        List<Map<String, Object>> sources = new ArrayList<>();
+        for (JsonNode page : root.path("query").path("pages")) {
+            String url = page.path("fullurl").asText("");
+            if (!httpsHost(url, host)) continue;
+            JsonNode revision = page.path("revisions").path(0);
+            Map<String, Object> source = new LinkedHashMap<>();
+            source.put("title", page.path("title").asText(""));
+            source.put("url", url);
+            String extract = page.path("extract").asText("");
+            String wikitext = revision.path("slots").path("main").path("content").asText("");
+            if (extract.isBlank() && wikitext.isBlank()) continue;
+            source.put("content", wikiExcerpt(extract, terms, 8000));
+            source.put("wikitext", wikiExcerpt(wikitext, terms, 10000));
+            source.put("contentTruncated", extract.length() > 8000);
+            source.put("wikitextTruncated", wikitext.length() > 10000);
+            source.put("updatedAt", revision.path("timestamp").asText(""));
+            source.put("sourceKind", "MINECRAFT_WIKI");
+            sources.add(source);
+        }
+        return sources;
+    }
+
+    private static String wikiExcerpt(String text, String terms, int limit) {
+        if (text.length() <= limit) return text;
+        String lower = text.toLowerCase(Locale.ROOT);
+        // 留出一半预算给页面介绍，其余给词命中处，避免长实体页面后半段机制被直接截掉。
+        StringBuilder excerpt = new StringBuilder(text.substring(0, limit / 2));
+        int covered = limit / 2;
+        for (String term : terms.toLowerCase(Locale.ROOT).split("[\\s\\p{Punct}]+")) {
+            if (term.length() < 2) continue;
+            int offset = lower.indexOf(term, covered);
+            if (offset < 0) continue;
+            int start = Math.max(covered, offset - 400);
+            int end = Math.min(text.length(), start + Math.min(1800, limit - excerpt.length() - 20));
+            if (end <= offset) break;
+            excerpt.append("\n[…片段…]\n").append(text, start, end);
+            covered = end;
+        }
+        if (excerpt.length() < limit - 20 && covered < text.length()) {
+            excerpt.append("\n[…片段…]\n").append(text, covered,
+                    Math.min(text.length(), covered + limit - excerpt.length() - 20));
+        }
+        return excerpt.append("\n（已截断）").toString();
     }
 
     public Map<String, Object> minecraftUpdates(String query) {

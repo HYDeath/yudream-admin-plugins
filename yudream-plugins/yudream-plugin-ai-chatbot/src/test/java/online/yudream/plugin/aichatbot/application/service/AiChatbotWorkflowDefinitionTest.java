@@ -25,7 +25,9 @@ class AiChatbotWorkflowDefinitionTest {
             assertEquals("NONE", nodes.get("intent").path("toolMode").asText());
             Set<String> toolCodes = new HashSet<>();
             nodes.get("research-reply").path("toolCodes").forEach(code -> toolCodes.add(code.asText()));
-            assertEquals(Set.of(AiChatbotKnowledgeTools.SEARCH, AiChatbotKnowledgeTools.UPDATES, AiChatbotKnowledgeTools.WIKI), toolCodes);
+            assertEquals(Set.of(AiChatbotKnowledgeTools.SEARCH, AiChatbotKnowledgeTools.UPDATES,
+                    AiChatbotKnowledgeTools.WIKI, "wiki.search"), toolCodes,
+                    "混合玩法问题可补查本服公开资料，仍须通过 manifest 授权");
             assertEquals("wiki.search", nodes.get("wiki-reply").path("toolCodes").path(0).asText());
             assertEquals("REQUIRED", nodes.get("research-reply").path("toolMode").asText());
             assertEquals("REQUIRED", nodes.get("wiki-reply").path("toolMode").asText());
