@@ -1,0 +1,11 @@
+package online.yudream.base.plugin.rewarddelivery.infrastructure;
+
+import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
+import java.util.Map;
+import java.util.Optional;
+public final class RewardRepository {
+ public static final String COLLECTION="reward_events"; private final PluginDocumentStore documents;
+ public RewardRepository(PluginDocumentStore documents){this.documents=documents;}
+ public Optional<Map<String,Object>> find(String id){return documents.findById(COLLECTION,id);}
+ public void save(String id,Map<String,Object> doc){documents.save(COLLECTION,id,doc);}
+}

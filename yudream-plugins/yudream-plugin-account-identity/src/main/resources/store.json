@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "账号与身份",
+  "tags": ["identity", "account", "minecraft", "binding"],
+  "releaseNotes": "0.1.0：新增统一身份关联和一次性站点认领码基础能力。老玩家迁移优先复用历史关系，认领码只处理无法自动匹配的新身份。"
+}

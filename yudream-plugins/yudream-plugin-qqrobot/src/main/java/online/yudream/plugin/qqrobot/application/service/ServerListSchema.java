@@ -17,6 +17,8 @@ import java.util.Map;
  * record 序列化；读取时一律带默认值，旧模板（没有 settings）也能正常出图。</p>
  */
 public final class ServerListSchema {
+    public static final String DEFAULT_RANDOM_API = "https://t.alcy.cc";
+    public static final String DEFAULT_RANDOM_CATEGORY = "moez";
     private ServerListSchema() {
     }
 
@@ -48,9 +50,9 @@ public final class ServerListSchema {
         settings.put("excludedServers", List.of());
         settings.put("avatarSource", "mojang");
         settings.put("avatarStyle", "hat");
-        settings.put("backgroundSource", "none");
-        settings.put("backgroundCategory", "二次元");
-        settings.put("backgroundApi", "");
+        settings.put("backgroundSource", "random");
+        settings.put("backgroundCategory", DEFAULT_RANDOM_CATEGORY);
+        settings.put("backgroundApi", DEFAULT_RANDOM_API);
         settings.put("customCss", "");
         settings.put("cacheSeconds", 30);
         settings.put("avatarCacheSeconds", 3600);

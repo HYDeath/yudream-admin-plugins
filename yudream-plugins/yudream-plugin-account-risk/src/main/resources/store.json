@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "账号与身份",
+  "tags": ["risk", "identity", "anti-abuse", "account"],
+  "releaseNotes": "0.1.0：新增账号身份风险信号、风险评分、人工复核和幂等决策基础能力；与 QQ 群内容风险监测分离。"
+}

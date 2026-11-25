@@ -3,26 +3,45 @@ package online.yudream.plugin.qqrobot.application.service;
 import online.yudream.plugin.qqrobot.domain.BindSettings;
 
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 一次性绑定码。不落库：过期即失效，服务重启后全部作废，
- * 避免旧码在配置变更后继续生效。
- */
+/** 一次性双向绑定码；进程重启后失效，不把游戏验证码当作账号登录凭据。 */
 public class BindCodeService {
     private static final String NUMERIC = "0123456789";
     private static final String ALNUM = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-
     private final SecureRandom random = new SecureRandom();
-    private final Map<String, PendingCode> pending = new ConcurrentHashMap<>();
+    private final Clock clock;
+    private final Map<String, PendingCode> pending = new HashMap<>();
+    private final Map<CodeScope, PendingCode> latest = new HashMap<>();
+
+    public BindCodeService() {
+        this(Clock.systemUTC());
+    }
+
+    BindCodeService(Clock clock) {
+        this.clock = clock;
+    }
+
+    private record CodeScope(String player, String server, String social) {}
 
     public record PendingCode(String code, String playerName, String serverId, String socialId,
                               String socialName, String groupId, String connectionId,
-                              Instant expiresAt, BindSettings settings) {
+                              Instant expiresAt, BindSettings settings, String protocol, String playerUuid) {
+        public PendingCode(String code, String playerName, String serverId, String socialId,
+                String socialName, String groupId, String connectionId, Instant expiresAt, BindSettings settings,
+                String protocol) {
+            this(code, playerName, serverId, socialId, socialName, groupId, connectionId, expiresAt, settings, protocol, "");
+        }
+		public PendingCode(String code, String playerName, String serverId, String socialId,
+				String socialName, String groupId, String connectionId, Instant expiresAt, BindSettings settings) {
+			this(code, playerName, serverId, socialId, socialName, groupId, connectionId, expiresAt, settings, "");
+		}
         public PendingCode(String code, String playerName, String serverId, String socialId,
                            String socialName, Instant expiresAt, BindSettings settings) {
             this(code, playerName, serverId, socialId, socialName, "", "", expiresAt, settings);
@@ -36,50 +55,110 @@ public class BindCodeService {
 
     public synchronized PendingCode issue(String playerName, String serverId, String socialId, String socialName,
                                           String groupId, String connectionId, BindSettings settings) {
+		return issue(playerName, serverId, socialId, socialName, groupId, connectionId, settings, "");
+	}
+
+	public synchronized PendingCode issue(String playerName, String serverId, String socialId, String socialName,
+			String groupId, String connectionId, BindSettings settings, String protocol) {
+        return issue(playerName, serverId, socialId, socialName, groupId, connectionId, settings, protocol, "");
+    }
+
+    public synchronized PendingCode forAdmission(String player, String uuid, String server, BindSettings settings) {
         purgeExpired();
-        pending.entrySet().removeIf(entry -> entry.getValue().playerName().equalsIgnoreCase(playerName)
-                && entry.getValue().serverId().equals(serverId));
-        String code = generate(settings);
-        PendingCode value = new PendingCode(code, playerName, serverId, socialId, socialName,
-                groupId == null ? "" : groupId, connectionId == null ? "" : connectionId,
-                Instant.now().plus(Duration.ofMinutes(settings.codeTtlMinutes())), settings);
+        var previous = latest.get(new CodeScope(player.toLowerCase(Locale.ROOT), server, ""));
+        if (previous != null && uuid.equals(previous.playerUuid()) && pending.containsKey(previous.code())) {
+            return previous;
+        }
+        return issue(player, server, "", "", "", "", settings, "", uuid);
+    }
+
+    private PendingCode issue(String playerName, String serverId, String socialId, String socialName,
+            String groupId, String connectionId, BindSettings settings, String protocol, String playerUuid) {
+        purgeExpired();
+        String player = BindingService.normalizePlayer(playerName, settings.forbidChinese());
+        String server = text(serverId);
+        String social = text(socialId);
+        if (server.isBlank() && social.isBlank()) {
+            throw QqRobotException.badRequest("绑定码必须由游戏服务器或消息身份发起");
+        }
+        BindSettings normalized = settings.normalized();
+        String code = generate(normalized);
+        PendingCode value = new PendingCode(code, player, server, social, text(socialName),
+                text(groupId), text(connectionId), clock.instant().plus(Duration.ofMinutes(normalized.codeTtlMinutes())),
+                normalized, text(protocol), playerUuid);
+        PendingCode previous = latest.put(scope(value), value);
+        if (previous != null) pending.remove(previous.code(), previous);
         pending.put(code, value);
         return value;
     }
 
-    public Optional<PendingCode> take(String code) {
+    public synchronized Optional<PendingCode> take(String code) {
         purgeExpired();
-        if (code == null || code.isBlank()) {
-            return Optional.empty();
-        }
-        PendingCode value = pending.remove(code.trim().toUpperCase());
-        if (value == null || value.expiresAt().isBefore(Instant.now())) {
-            return Optional.empty();
-        }
-        return Optional.of(value);
+        return Optional.ofNullable(pending.remove(normalizeCode(code)));
     }
 
-    public Optional<PendingCode> peek(String code) {
+    public synchronized Optional<PendingCode> peek(String code) {
         purgeExpired();
-        PendingCode value = pending.get(code == null ? "" : code.trim().toUpperCase());
-        return Optional.ofNullable(value);
+        return Optional.ofNullable(pending.get(normalizeCode(code)));
     }
 
+    /** 业务拒绝后只恢复仍为本次签发的码，不能复活已被重新签发替换的旧码。 */
+    public synchronized void restore(PendingCode value) {
+        purgeExpired();
+        if (value != null && value.expiresAt().isAfter(clock.instant())
+                && value.equals(latest.get(scope(value)))) {
+            pending.putIfAbsent(value.code(), value);
+        }
+    }
+
+    /** 群里签发的码只能由对应玩家在可信游戏连接中确认。 */
     public synchronized Optional<PendingCode> takeForPlayer(String code, String player, String serverId) {
         Optional<PendingCode> found = peek(code);
-        if (found.isEmpty() || !found.get().playerName().equalsIgnoreCase(player)
-                || (!found.get().serverId().isBlank() && !found.get().serverId().equals(serverId))) return Optional.empty();
+        if (found.isEmpty() || found.get().socialId().isBlank()
+                || !found.get().playerName().equalsIgnoreCase(text(player))
+                || (!found.get().serverId().isBlank() && !found.get().serverId().equals(serverId))) {
+            return Optional.empty();
+        }
         return take(code);
     }
 
-    public int pendingCount() {
+    /** 游戏签发且尚未指定 QQ 的码，才允许从消息端兑换。 */
+    public synchronized Optional<PendingCode> takeFromServer(String code) {
+        Optional<PendingCode> found = peek(code);
+        if (found.isEmpty() || found.get().serverId().isBlank() || !found.get().socialId().isBlank()) {
+            return Optional.empty();
+        }
+        return take(code);
+    }
+
+	/** A completed bind or unlink revokes every outstanding challenge for this player. */
+	public synchronized void cancelPlayer(String player) {
+		pending.entrySet().removeIf(entry -> entry.getValue().playerName().equalsIgnoreCase(player));
+		latest.entrySet().removeIf(entry -> entry.getValue().playerName().equalsIgnoreCase(player));
+	}
+
+    public synchronized int pendingCount() {
         purgeExpired();
         return pending.size();
     }
 
     private void purgeExpired() {
-        Instant now = Instant.now();
-        pending.entrySet().removeIf(entry -> entry.getValue().expiresAt().isBefore(now));
+        Instant now = clock.instant();
+        pending.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
+        latest.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
+    }
+
+    private static CodeScope scope(PendingCode value) {
+        return new CodeScope(value.playerName().toLowerCase(Locale.ROOT), value.serverId(),
+				value.socialId().isBlank() ? "" : value.protocol() + ":" + value.socialId() + ":" + value.connectionId() + ":" + value.groupId());
+    }
+
+    private static String normalizeCode(String code) {
+        return text(code).toUpperCase(Locale.ROOT);
+    }
+
+    private static String text(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private String generate(BindSettings settings) {
@@ -89,8 +168,10 @@ public class BindCodeService {
             for (int index = 0; index < settings.codeLength(); index++) {
                 builder.append(alphabet.charAt(random.nextInt(alphabet.length())));
             }
-            String code = builder.toString();
-            if (!pending.containsKey(code)) {
+			// Six decimal digits belong to the host's site-identity challenge namespace.
+			String generated = builder.toString();
+			String code = generated.matches("\\d{6}") ? "G" + generated : generated;
+            if (!pending.containsKey(code) && latest.values().stream().noneMatch(value -> value.code().equals(code))) {
                 return code;
             }
         }

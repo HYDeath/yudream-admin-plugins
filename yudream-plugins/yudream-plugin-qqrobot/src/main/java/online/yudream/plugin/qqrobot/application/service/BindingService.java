@@ -5,18 +5,34 @@ import online.yudream.plugin.qqrobot.domain.BindSettings;
 import online.yudream.plugin.qqrobot.domain.BindingRecord;
 
 import java.time.Instant;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Comparator;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
+import online.yudream.base.plugin.spi.system.user.PluginUserService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 public class BindingService {
     private static final String COLLECTION = "qqrobot-binding";
+    private static final String REVOKED_PROFILES = "qqrobot-revoked-profiles";
     public static final String UNBOUND_ID = "未绑定ID";
 
     private final PluginDocumentStore documents;
     private final SettingsService settings;
 
+    private static final String UNLINKS = "qqrobot-alt-unlinks";
+    private final PluginUserService users;
+    private final Clock clock;
+
     public BindingService(PluginDocumentStore documents, SettingsService settings) {
+        this(documents, settings, null, Clock.systemUTC());
+    }
+
+    public BindingService(PluginDocumentStore documents, SettingsService settings, PluginUserService users, Clock clock) {
+        this.users = users;
+        this.clock = clock;
         this.documents = documents;
         this.settings = settings;
     }
@@ -25,53 +41,237 @@ public class BindingService {
         return bind(socialId, socialName, playerName, serverId, "", "");
     }
 
-    public BindingRecord bind(String socialId, String socialName, String playerName, String serverId,
-                              String groupId, String connectionId) {
+	private java.util.function.Consumer<BindingRecord> onUnbound = record -> {};
+
+	public void onUnbound(java.util.function.Consumer<BindingRecord> listener) {
+		onUnbound = listener;
+	}
+
+	public record BindOutcome(BindingRecord record, boolean created) {}
+
+	public BindingRecord bind(String socialId, String socialName, String playerName, String serverId,
+			String groupId, String connectionId) {
+		return bindWithResult(socialId, socialName, playerName, serverId, groupId, connectionId, "").record();
+	}
+
+	public synchronized BindOutcome bindWithResult(String socialId, String socialName, String playerName, String serverId,
+			String groupId, String connectionId, String protocol) {
+        return bindWithResult(socialId, socialName, playerName, serverId, groupId, connectionId, protocol, "");
+    }
+
+    public synchronized BindOutcome bindWithResult(String socialId, String socialName, String playerName, String serverId,
+            String groupId, String connectionId, String protocol, String playerUuid) {
         if (socialId == null || socialId.isBlank()) {
             throw QqRobotException.badRequest("社交账号不能为空");
         }
-        if (playerName == null || playerName.isBlank()) {
-            throw QqRobotException.badRequest("玩家名不能为空");
-        }
+        socialId = socialId.trim();
         BindSettings current = settings.bindSettings();
-        if (current.forbidChinese() && playerName.codePoints().anyMatch(codePoint ->
+        playerName = normalizePlayer(playerName, current.forbidChinese());
+        PluginMessagingIdentity identity = messagingIdentity(socialId, protocol, connectionId, groupId);
+        Long owner = verifiedOwner(identity);
+        for (int pageNumber = 1; ; pageNumber++) {
+            List<BindingRecord> batch = page(pageNumber, 100);
+            for (BindingRecord existing : batch) {
+				boolean sameUuid = !playerUuid.isBlank() && playerUuid.equals(existing.playerUuid());
+				if (!sameUuid && !existing.playerName().equalsIgnoreCase(playerName)) continue;
+				if (!existing.ownedBy(socialId, protocol, connectionId, groupId)) {
+					throw QqRobotException.conflict("该游戏账号已有其他绑定，请先解除原绑定");
+				}
+                if (!playerUuid.isBlank() && existing.playerUuid().isBlank()) {
+                    BindingRecord upgraded = new BindingRecord(existing.id(), existing.socialId(), existing.socialName(),
+                            playerName, existing.serverId(), existing.groupId(), existing.connectionId(),
+                            existing.boundAt(), existing.protocol(), playerUuid);
+                    documents.save(COLLECTION, upgraded.id(), upgraded.toDocument());
+                    return new BindOutcome(upgraded, false);
+                }
+				if (!playerUuid.isBlank() && !sameUuid) {
+					throw QqRobotException.conflict("同名角色与已绑定的游戏身份不一致");
+				}
+				if (sameUuid && !existing.playerName().equals(playerName)) {
+					BindingRecord renamed = new BindingRecord(existing.id(), existing.socialId(), existing.socialName(),
+							playerName, existing.serverId(), existing.groupId(), existing.connectionId(),
+							existing.boundAt(), existing.protocol(), playerUuid);
+					documents.save(COLLECTION, renamed.id(), renamed.toDocument());
+					return new BindOutcome(renamed, false);
+				}
+				clearRestored(owner, playerUuid);
+                return new BindOutcome(existing, false);
+            }
+            if (batch.size() < 100) break;
+        }
+		long existingForSocial = owner == null ? owned(socialId, protocol, connectionId, groupId).size() : siteRecords(owner).size();
+        if (existingForSocial >= current.accountsPerSocial()) {
+            throw QqRobotException.conflict("该社交账号最多绑定 " + current.accountsPerSocial() + " 个游戏账号");
+        }
+        String id = BindingRecord.key(socialId, playerName);
+        if (documents.findById(COLLECTION, id).isPresent()) id = java.util.UUID.randomUUID().toString();
+        BindingRecord record = new BindingRecord(id, socialId,
+                socialName == null ? "" : socialName, playerName, serverId == null ? "" : serverId,
+				groupId == null ? "" : groupId, connectionId == null ? "" : connectionId, clock.instant(),
+				protocol == null ? "" : protocol, playerUuid);
+        documents.save(COLLECTION, record.id(), record.toDocument());
+        clearRestored(owner, playerUuid);
+        return new BindOutcome(record, true);
+    }
+
+    public static String normalizePlayer(String playerName, boolean forbidChinese) {
+        String player = playerName == null ? "" : playerName.trim();
+        if (!player.matches("[\\p{L}\\p{N}_]{1,16}")) {
+            throw QqRobotException.badRequest("游戏 ID 需为 1–16 位字母、数字或下划线");
+        }
+        if (forbidChinese && player.codePoints().anyMatch(codePoint ->
                 Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN)) {
             throw QqRobotException.badRequest("不允许绑定中文玩家名");
         }
-        long existingForSocial = countBySocial(socialId);
-        boolean already = find(socialId, playerName).isPresent();
-        if (!already && existingForSocial >= current.accountsPerSocial()) {
-            throw QqRobotException.conflict("该社交账号最多绑定 " + current.accountsPerSocial() + " 个游戏账号");
+        return player;
+    }
+
+    public static String canonicalUuid(String value) {
+        if (value == null) return "";
+        String uuid = value.replace("-", "");
+        if (!uuid.matches("(?i)[0-9a-f]{32}")) return "";
+        return (uuid.substring(0, 8) + "-" + uuid.substring(8, 12) + "-" + uuid.substring(12, 16)
+                + "-" + uuid.substring(16, 20) + "-" + uuid.substring(20)).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    public synchronized Optional<BindingRecord> linkInitialProfile(
+            online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity identity,
+            String name, String uuid, String serverId) {
+        if (documents.findById(REVOKED_PROFILES, uuid).isPresent()) return Optional.empty();
+        return Optional.of(bindWithResult(identity.identity(), "", name, serverId, identity.groupOpenid(),
+                identity.connectionId(), identity.protocol(), uuid).record());
+    }
+
+	public synchronized boolean unbind(String socialId, String playerName) {
+		Optional<BindingRecord> record = find(socialId, playerName);
+		record.ifPresent(this::delete);
+		return record.isPresent();
+	}
+
+	public synchronized Optional<BindingRecord> unbindOwned(String socialId, String protocol,
+			String connectionId, String groupId, String playerName) {
+		var record = owned(socialId, protocol, connectionId, groupId).stream()
+                .filter(row -> row.playerName().equalsIgnoreCase(playerName)).findFirst();
+        if (record.isEmpty()) return record;
+        if (users != null) {
+            var owner = verifiedOwner(messagingIdentity(socialId, protocol, connectionId, groupId));
+            if (owner == null) throw QqRobotException.conflict("请先在官网验证消息身份，再管理小号");
+            unlinkAlt(owner, record.get());
+        } else {
+            delete(record.get());
         }
-        BindingRecord record = new BindingRecord(BindingRecord.key(socialId, playerName), socialId,
-                socialName == null ? "" : socialName, playerName, serverId == null ? "" : serverId,
-                groupId == null ? "" : groupId, connectionId == null ? "" : connectionId, Instant.now());
-        documents.save(COLLECTION, record.id(), record.toDocument());
         return record;
     }
 
-    public boolean unbind(String socialId, String playerName) {
-        Optional<BindingRecord> record = find(socialId, playerName);
-        record.ifPresent(value -> documents.delete(COLLECTION, value.id()));
-        return record.isPresent();
+    private static PluginMessagingIdentity messagingIdentity(String id, String protocol, String connection, String group) {
+        return new PluginMessagingIdentity(protocol, "milky".equals(protocol) ? "qq" : "member_openid", id, null, group, connection);
     }
 
-    /** Remove every game account owned by one social identity, used by member-leave cleanup. */
-    public List<BindingRecord> unbindAll(String socialId) {
-        List<BindingRecord> records = allBySocial(socialId);
-        records.forEach(record -> documents.delete(COLLECTION, record.id()));
-        return records;
+    private Long verifiedOwner(PluginMessagingIdentity identity) {
+        if (users == null || !WebsiteGameBinding.usable(identity)) return null;
+        return users.findByMessagingIdentity(identity)
+                .filter(user -> users.listMessagingIdentities(user.id()).stream()
+                        .anyMatch(stored -> WebsiteGameBinding.sameMessagingIdentity(stored, identity)))
+                .map(user -> user.id()).orElse(null);
     }
+
+    public List<BindingRecord> siteRecords(Long owner) {
+        return users.listMessagingIdentities(owner).stream().filter(WebsiteGameBinding::usable)
+                .flatMap(identity -> owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid()).stream())
+                .distinct().sorted(Comparator.comparing(BindingRecord::boundAt).thenComparing(BindingRecord::id)).toList();
+    }
+
+    public boolean allowSelfUnbind() { return settings.bindSettings().allowUnbind(); }
+
+    public List<Map<String, Object>> unlinkHistory(Long owner) {
+        var history = new java.util.ArrayList<Map<String, Object>>();
+        for (int page = 1; ; page++) {
+            var rows = documents.findByField(UNLINKS, "owner", owner.toString(), page, 100);
+            history.addAll(rows);
+            if (rows.size() < 100) break;
+        }
+        history.sort(Comparator.comparing(row -> String.valueOf(row.get("expiresAt")), Comparator.reverseOrder()));
+        return List.copyOf(history);
+    }
+
+    private void clearRestored(Long owner, String uuid) {
+        if (owner != null && !uuid.isBlank()) {
+            String id = owner + ":" + uuid;
+            if (documents.findById(UNLINKS, id).isPresent()) documents.delete(UNLINKS, id);
+        }
+    }
+
+    private java.util.function.Function<Long,String> primaryLookup = owner -> "";
+
+    public void primaryLookup(java.util.function.Function<Long,String> lookup) {
+        this.primaryLookup = lookup;
+    }
+
+    public String protectedPrimary(Long owner, List<BindingRecord> records) {
+        String primary = primaryLookup.apply(owner);
+        if (!primary.isBlank() || records.isEmpty()) return primary;
+        return records.getFirst().playerName();
+    }
+
+    private void unlinkAlt(Long owner, BindingRecord record) {
+        var owned = siteRecords(owner);
+        if (owned.isEmpty() || !owned.contains(record)) throw QqRobotException.notFound("找不到这个小号");
+        if (record.playerName().equalsIgnoreCase(protectedPrimary(owner, owned))) throw QqRobotException.conflict("主号不能自助解绑");
+        if (record.playerUuid().isBlank()) throw QqRobotException.conflict("请先在游戏中验证角色身份");
+        Instant now = clock.instant();
+        for (var previous : unlinkHistory(owner)) {
+            Instant until = Instant.parse(previous.get("expiresAt").toString());
+            if (now.isBefore(until) && !record.playerUuid().equals(previous.get("uuid"))) {
+                long days = Math.ceilDiv(Duration.between(now, until).toMillis(), 86400000L);
+                throw QqRobotException.conflict("解绑冷却中，约剩 " + days + " 天，到期时间 " + until);
+            }
+        }
+        // Persist first. A retry for this exact UUID can finish deletion after an interrupted write.
+        String id = owner + ":" + record.playerUuid();
+        if (documents.findById(UNLINKS, id).isEmpty()) {
+            documents.save(UNLINKS, id, Map.of("id", id, "owner", owner.toString(), "uuid", record.playerUuid(),
+                    "player", record.playerName(), "unboundAt", now.toString(), "expiresAt", now.plus(Duration.ofDays(180)).toString()));
+        }
+        delete(record);
+    }
+
+	private void delete(BindingRecord record) {
+        if (!record.playerUuid().isBlank()) {
+            documents.save(REVOKED_PROFILES, record.playerUuid(), Map.of("id", record.playerUuid()));
+        }
+		documents.delete(COLLECTION, record.id());
+		onUnbound.accept(record);
+	}
+
+	public List<BindingRecord> owned(String socialId, String protocol, String connectionId, String groupId) {
+		return allBySocial(socialId).stream()
+				.filter(record -> record.ownedBy(socialId, protocol, connectionId, groupId)).toList();
+	}
+
+	/** Legacy unscoped cleanup must never delete a known official identity. */
+	public synchronized List<BindingRecord> unbindAll(String socialId) {
+		List<BindingRecord> records = allBySocial(socialId).stream()
+				.filter(record -> !"official".equalsIgnoreCase(record.protocol())).toList();
+		records.forEach(this::delete);
+		return records;
+	}
+
+	public synchronized List<BindingRecord> unbindIdentity(String socialId, String protocol,
+			String connectionId, String groupId) {
+		List<BindingRecord> records = owned(socialId, protocol, connectionId, groupId);
+		records.forEach(this::delete);
+		return records;
+	}
 
     /** 官方成员 OpenID 属于连接和群，不能清理同值但属于另一身份作用域的记录。 */
-    public List<BindingRecord> unbindInGroup(String socialId, String connectionId, String groupId) {
+    public synchronized List<BindingRecord> unbindInGroup(String socialId, String connectionId, String groupId) {
         if (connectionId == null || connectionId.isBlank() || groupId == null || groupId.isBlank()) {
             return List.of();
         }
         List<BindingRecord> records = allBySocial(socialId).stream()
                 .filter(record -> connectionId.equals(record.connectionId()) && groupId.equals(record.groupId()))
                 .toList();
-        records.forEach(record -> documents.delete(COLLECTION, record.id()));
+		records.forEach(this::delete);
         return records;
     }
 
@@ -86,8 +286,11 @@ public class BindingService {
     }
 
     public Optional<BindingRecord> find(String socialId, String playerName) {
-        return documents.findById(COLLECTION, BindingRecord.key(socialId, playerName))
-                .map(BindingRecord::fromDocument);
+		return documents.findById(COLLECTION, BindingRecord.key(socialId, playerName))
+				.map(BindingRecord::fromDocument)
+                .filter(record -> record.playerName().equalsIgnoreCase(playerName))
+				.or(() -> allBySocial(socialId).stream()
+						.filter(record -> record.playerName().equalsIgnoreCase(playerName)).findFirst());
     }
 
     public Optional<BindingRecord> findByPlayer(String playerName) {
@@ -102,6 +305,12 @@ public class BindingService {
         }
     }
 
+    public Optional<BindingRecord> findByPlayerUuid(String uuid) {
+        if (uuid.isBlank()) return Optional.empty();
+        return documents.findByField(COLLECTION, "playerUuid", uuid, 1, 2).stream()
+                .map(BindingRecord::fromDocument).findFirst();
+    }
+
     public List<BindingRecord> bySocial(String socialId, int page, int size) {
         return documents.findByField(COLLECTION, "socialId", socialId, Math.max(1, page), Math.max(1, Math.min(100, size)))
                 .stream().map(BindingRecord::fromDocument).toList();
@@ -114,6 +323,32 @@ public class BindingService {
 
     public long count() {
         return documents.count(COLLECTION);
+    }
+
+    public record SearchResult(List<BindingRecord> records, long total) {}
+
+    public SearchResult search(String keyword, String server, boolean needsVerification, int page, int size) {
+        String needle = keyword.strip().toLowerCase(java.util.Locale.ROOT);
+        if (needle.isEmpty() && server.isBlank() && !needsVerification) {
+            return new SearchResult(page(page, size), count());
+        }
+        int safeSize = Math.max(1, Math.min(100, size));
+        long skip = (long) (Math.max(1, page) - 1) * safeSize;
+        long total = 0;
+        List<BindingRecord> records = new java.util.ArrayList<>();
+        for (int batch = 1; ; batch++) {
+            List<BindingRecord> entries = page(batch, 100);
+            for (BindingRecord record : entries) {
+                if (needsVerification && !record.playerUuid().isBlank()) continue;
+                if (!server.isBlank() && !server.equals(record.serverId())) continue;
+                if (!needle.isEmpty() && java.util.stream.Stream.of(record.socialId(), record.socialName(),
+                        record.playerName(), record.playerUuid()).noneMatch(value ->
+                        value != null && value.toLowerCase(java.util.Locale.ROOT).contains(needle))) continue;
+                if (total >= skip && records.size() < safeSize) records.add(record);
+                total++;
+            }
+            if (entries.size() < 100) return new SearchResult(List.copyOf(records), total);
+        }
     }
 
     public long countBySocial(String socialId) {

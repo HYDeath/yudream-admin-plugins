@@ -37,6 +37,7 @@ import java.util.List;
         description = "QQ 机器人接入、绑定与群组管理、图片模板、资源市场、背包与潜影盒渲染，并为服务端插件提供桥接",
         icon = "i-ri:robot-2-line")
 @PluginPermissions({
+        @PluginPermission(code = "plugin:qqrobot:my-accounts", name = "管理自己的游戏账号", module = "平台插件", description = "验证自己的消息身份并管理本人游戏角色"),
         @PluginPermission(code = "plugin:qqrobot:view", name = "查询我的游戏账号", module = "平台插件", description = "AI 只读查询当前账号自己的游戏绑定"),
         @PluginPermission(code = QqRobotPlugin.MANAGE_PERMISSION, name = "管理 QQ机器人", module = "平台插件",
                 description = "维护 QQ 机器人接入、绑定设置、群组策略、图片模板、资源市场与服务端桥接")
@@ -73,7 +74,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-    public static final String VERSION = "0.7.0";
+	public static final String VERSION = "0.9.12";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -91,8 +92,10 @@ public class QqRobotPlugin implements YuDreamPlugin {
             };
         });
         BindCodeService codes = new BindCodeService();
-        BindingService bindings = new BindingService(context.documents(), settings);
-        context.registerAiTool(new online.yudream.plugin.qqrobot.application.service.MyGameAccountsAiTool(context.framework().users(), bindings, settings));
+        BindingService bindings = new BindingService(context.documents(), settings, context.framework().users(), java.time.Clock.systemUTC());
+		var myAccounts = new online.yudream.plugin.qqrobot.application.service.MyGameAccountsService(context.framework().users(), bindings);
+		context.registerAiTool(new online.yudream.plugin.qqrobot.application.service.MyGameAccountsAiTool(myAccounts, settings));
+		context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.MyGameAccountsController(myAccounts));
         GroupService groups = new GroupService(settings, context.framework().messaging(),
                 context.framework().messagingRaw());
         // 出图统一走宿主「消息渲染」能力（独立 Headless Chromium），插件内不启动浏览器。
@@ -134,11 +137,17 @@ public class QqRobotPlugin implements YuDreamPlugin {
             }
         };
         RegistrationReviewIntegration registration = new RegistrationReviewIntegration(context, settings);
+        var websiteBinding = new online.yudream.plugin.qqrobot.application.service.WebsiteGameBinding(context, registration, bindings);
+        bindings.primaryLookup(websiteBinding::primaryName);
+        bridge.attachWebsiteBinding(websiteBinding);
+        context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.MyAltController(websiteBinding, bridge));
         QqBotService qqBot = new QqBotService(settings, codes, notices, templates, bindings, secretReader,
                 new online.yudream.plugin.qqrobot.application.service.QqApiClient(), registration);
         qqBot.attachBridge(bridge);
+        qqBot.attachWebsiteBinding(websiteBinding);
         qqBot.attachGroups(groups);
         qqBot.attachMessaging(context.framework().messaging());
+		qqBot.attachSiteBindings(context.framework().users(), context.framework().qqBindings());
         // 其它插件的已注册命令由宿主 dispatcher 分发；已发布 SPI 不提供命令重发端口。
         registerInteractions(context, qqBot);
         context.registerHttpController(new QqBotController(qqBot, settings, secretReader));
@@ -174,13 +183,9 @@ public class QqRobotPlugin implements YuDreamPlugin {
         public void onOpen(PluginWsSession session, PluginWsHandshake handshake) {
             List<String> tokens = handshake.query().get("token");
             String token = tokens == null || tokens.isEmpty() ? "" : tokens.getFirst();
-            if (!hub.authorized(token)) {
-                session.close(4401, "桥接令牌无效");
-                return;
-            }
             String serverId = first(handshake.query(), "serverId");
             String serverName = first(handshake.query(), "serverName");
-            hub.open(session, serverId, serverName);
+            hub.authenticateAndOpen(session, serverId, serverName, token);
         }
 
         @Override

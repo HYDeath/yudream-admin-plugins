@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>服务器性能监控</title>
+
+
+  <style>
+/* TEMPLATE_CSS */
+.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+</style>
+  </head>
+  <body>
+    <main class="poster" id="template-root">
+      <img class="poster-bg" id="posterBackground" src="{{background}}" alt="" />
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow" id="subtitle">Minecraft Performance</p>
+          <h1 id="title">服务器性能监控</h1>
+          <p class="description" id="description">实时查看服务器运行状态</p>
+        </div>
+        <div class="summary" id="healthSummary">
+          <span class="summary-label">综合状态</span>
+          <strong id="healthText">{{status}}</strong>
+          <small id="healthDetail">实时桥接状态</small>
+        </div>
+      </section>
+
+      <section class="meta-row">
+        <div>
+          <span id="serverLabel">显示服务器</span>
+          <strong id="serverName">{{serverCount}} 台</strong>
+        </div>
+        <div>
+          <span>更新时间</span>
+          <strong id="updateTime">{{updated}}</strong>
+        </div>
+        <div>
+          <span>监控指标</span>
+          <strong id="metricCount">{{metricCount}} 项</strong>
+        </div>
+      </section>
+
+      <section class="server-list" id="serverList">
+        {{#each servers}}
+        <article class="server-card">
+          <header class="server-header"><h2>{{name}}</h2><span>{{online}} 人在线</span></header>
+          <div class="stats-grid">{{#each metrics}}
+            <article class="stat-card"><span>{{label}}</span><strong>{{value}}</strong><i>{{unit}}</i></article>
+          {{/each}}</div>
+        </article>
+        {{/each}}
+      </section>
+
+      <svg class="liquid-filter-defs" aria-hidden="true">
+        <defs id="liquidFilterDefs"></defs>
+      </svg>
+    </main>
+
+
+  </body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>玩家统计资料卡</title>
+
+
+  <style>
+/* TEMPLATE_CSS */
+.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+.poster { min-height: 0; }
+.summary:has(#playerAvatar[src=""]) { display: none; }
+</style>
+  </head>
+  <body>
+    <main class="poster" id="template-root">
+      <img class="poster-bg" id="posterBackground" src="{{background}}" alt="" />
+
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow" id="subtitle">Minecraft Player</p>
+          <h1 id="title">你好，{{player}}！</h1>
+          <p class="description" id="description">这是你的统计数据</p>
+        </div>
+        <div class="summary" data-option="showAvatar">
+          <img id="playerAvatar" src="{{avatar}}" data-avatar alt="" />
+        </div>
+      </section>
+
+      <section class="meta-row">
+        <div class="identity-card">
+          <span id="playerLabel">玩家名称</span>
+          <strong id="playerName">{{player}}</strong>
+        </div>
+      </section>
+
+      <section class="server-list">
+        <article class="server-card stats-panel">
+          <header class="server-header">
+            <div>
+              <p class="section-kicker">Player Statistics</p>
+              <h2>生涯统计</h2>
+            </div>
+            <span id="statCount">{{metricCount}} 项</span>
+          </header>
+          <div class="stats-grid" id="statsGrid">
+            {{#each metrics}}
+            <article class="stat-card"><span>{{label}}</span><strong>{{value}}</strong><i>{{unit}}</i></article>
+          {{/each}}
+          </div>
+        </article>
+      </section>
+    </main>
+
+    <svg class="liquid-filter-defs" aria-hidden="true" data-liquid-ignore>
+      <defs id="liquidFilterDefs"></defs>
+    </svg>
+
+
+  </body>
+</html>

@@ -1,0 +1,106 @@
+package online.yudream.base.plugin.registrationprovision.interfaces;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import online.yudream.base.plugin.registrationprovision.application.ProvisionService;
+import online.yudream.base.plugin.registrationprovision.bootstrap.RegistrationProvisionPlugin;
+import online.yudream.base.plugin.spi.annotation.PluginHttpEndpoint;
+import online.yudream.base.plugin.spi.http.PluginHttpRequest;
+import online.yudream.base.plugin.spi.http.PluginHttpResponse;
+import online.yudream.base.plugin.spi.system.security.PluginPrincipal;
+
+import java.util.Map;
+
+public final class ProvisionController {
+    private final ProvisionService service;
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final online.yudream.base.plugin.registrationprovision.application.ProvisionSettings settings;
+    public ProvisionController(ProvisionService service, online.yudream.base.plugin.registrationprovision.application.ProvisionSettings settings) { this.service = service; this.settings = settings; }
+
+    @PluginHttpEndpoint(method = "GET", path = "/admin/settings/schema", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse schema() { return PluginHttpResponse.ok(settings.schema()); }
+
+    @PluginHttpEndpoint(method = "GET", path = "/admin/settings", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse adminSettings() { return PluginHttpResponse.ok(settings.effective()); }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/admin/settings", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse saveSettings(PluginHttpRequest request) {
+        try { return PluginHttpResponse.ok(settings.update(mapper.readValue(request.body(), new TypeReference<>() {}))); }
+        catch (Exception e) { return PluginHttpResponse.rawJson(400, Map.of("code",400,"message",e.getMessage())); }
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/me/status", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse status(PluginHttpRequest request) {
+        return PluginHttpResponse.ok(service.status(userId(request)));
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/admin/provision/{userId}", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse provision(PluginHttpRequest request) {
+        try {
+            Map<String,Object> body = mapper.readValue(request.body(), new TypeReference<>() {});
+            String playerName = body.get("playerName") == null ? "" : String.valueOf(body.get("playerName"));
+            return PluginHttpResponse.ok(service.provision(lastSegment(request.path()), playerName));
+        } catch (RuntimeException | java.io.IOException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code",400,"message",error.getMessage()));
+        }
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/primary", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse completePrimary(PluginHttpRequest request) {
+        try {
+            var body = mapper.readTree(request.body());
+            return PluginHttpResponse.ok(service.completePrimary(userId(request), body.path("playerName").asText(""), body.path("gamePassword").asText("")));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+        } catch (java.io.IOException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
+        }
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/alt", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse completeAlt(PluginHttpRequest request) {
+        try {
+            var body = mapper.readTree(request.body());
+            service.ensureAlt(userId(request), body.path("playerName").asText(""), body.path("gamePassword").asText(""));
+            return PluginHttpResponse.ok(Map.of("gameLoginReady", true));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+        } catch (java.io.IOException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
+        }
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/me/game-roles", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse gameRoles(PluginHttpRequest request) {
+        try { return PluginHttpResponse.ok(service.gameRoles(userId(request))); }
+        catch (IllegalStateException error) {
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+        }
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/game-credentials", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse changeGamePassword(PluginHttpRequest request) {
+        try {
+            var body = mapper.readTree(request.body());
+            if (body == null || !body.isObject()) throw new IllegalArgumentException("提交内容格式错误");
+            service.changeGamePassword(userId(request), body.path("playerName").asText(""),
+                    body.path("currentPassword").asText(""), body.path("newPassword").asText(""));
+            return PluginHttpResponse.ok(Map.of("changed", true));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+        } catch (java.io.IOException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
+        }
+    }
+
+    private static String userId(PluginHttpRequest request) {
+        PluginPrincipal principal = request.principal();
+        if (principal == null || principal.userId() == null) throw new IllegalStateException("请先登录");
+        return String.valueOf(principal.userId());
+    }
+    private static String lastSegment(String path) {
+        String[] parts = path == null ? new String[0] : path.split("/");
+        if (parts.length == 0) throw new IllegalArgumentException("缺少 userId");
+        return java.net.URLDecoder.decode(parts[parts.length - 1], java.nio.charset.StandardCharsets.UTF_8);
+    }
+}

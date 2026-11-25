@@ -169,7 +169,7 @@ public class ItemCardRenderer {
         if (extra != null) {
             for (ContainerView container : extra) {
                 ContainerView value = container.normalized();
-                if (!value.empty()) {
+                if ("ender_chest".equals(value.kind()) || !value.empty()) {
                     reported.add(value.sourceSlot());
                     blocks.add(containerBlock(value.kind(), value.label(), value.sourceSlot(),
                             value.items(), 1));

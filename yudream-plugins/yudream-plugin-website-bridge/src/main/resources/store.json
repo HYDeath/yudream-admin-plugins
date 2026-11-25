@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "Minecraft",
+  "tags": ["website", "status", "gallery"],
+  "releaseNotes": "0.1.0：首个版本。提供旧官网 /api/server-status、/api/staff-wall、/api/build-gallery 的匿名替代实现；状态按 Minecraft 状态协议直连探测并带缓存，名单与图集走显式导入。"
+}

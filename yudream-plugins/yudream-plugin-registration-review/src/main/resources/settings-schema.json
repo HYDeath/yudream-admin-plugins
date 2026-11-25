@@ -7,6 +7,7 @@
       "description": "问卷申请由当前登录用户发起，题目来自 questionbank；本插件只保存申请状态和审核结果。",
       "fields": [
         { "key": "enabled", "label": "启用注册审核", "type": "switch", "default": true },
+        { "key": "autoApprove", "label": "核验合格后自动批准", "type": "switch", "default": false, "help": "按当前模式核验成功后生效。有人工拒绝记录的账号须经人工复核。" },
         { "key": "mode", "label": "审核模式", "type": "select", "default": "quiz", "options": [
           { "label": "问卷", "value": "quiz" },
           { "label": "问卷 + 三连", "value": "triple_quiz" },

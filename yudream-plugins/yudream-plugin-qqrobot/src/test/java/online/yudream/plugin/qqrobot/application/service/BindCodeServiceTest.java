@@ -42,6 +42,60 @@ class BindCodeServiceTest {
         assertEquals(1, service.pendingCount());
     }
 
+	@Test
+	void directionsWrongServerAndWrongPlayerNeverConsumeChallenges() {
+		var service = new BindCodeService();
+		var settings = BindSettings.defaults();
+		var game = service.issue("Steve", "survival", "", "", settings);
+		assertTrue(service.takeForPlayer(game.code(), "Steve", "survival").isEmpty());
+		assertTrue(service.peek(game.code()).isPresent());
+		assertTrue(service.takeFromServer(game.code()).isPresent());
+		assertTrue(service.takeFromServer(game.code()).isEmpty());
+		var qq = service.issue("Alex", "survival", "member", "", settings);
+		assertTrue(service.takeFromServer(qq.code()).isEmpty());
+		assertTrue(service.takeForPlayer(qq.code(), "Alex", "creative").isEmpty());
+		assertTrue(service.takeForPlayer(qq.code(), "Steve", "survival").isEmpty());
+		assertTrue(service.peek(qq.code()).isPresent());
+		assertTrue(service.takeForPlayer(qq.code(), "alex", "survival").isPresent());
+	}
+
+	@Test
+	void exactExpiryAndReplacementOrUnlinkPreventRestoreFromRevivingCodes() {
+		var now = new java.util.concurrent.atomic.AtomicReference<>(java.time.Instant.parse("2026-11-21T00:00:00Z"));
+		var clock = new java.time.Clock() {
+			@Override public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+			@Override public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+			@Override public java.time.Instant instant() { return now.get(); }
+		};
+		var service = new BindCodeService(clock);
+		var first = service.issue("Steve", "survival", "", "", BindSettings.defaults());
+		service.take(first.code());
+		service.restore(first);
+		assertTrue(service.peek(first.code()).isPresent());
+		service.take(first.code());
+		var replacement = service.issue("Steve", "survival", "", "", BindSettings.defaults());
+		service.restore(first);
+		assertTrue(service.peek(first.code()).isEmpty());
+		assertTrue(service.peek(replacement.code()).isPresent());
+		now.set(replacement.expiresAt());
+		assertTrue(service.peek(replacement.code()).isEmpty());
+		service.restore(replacement);
+		assertTrue(service.peek(replacement.code()).isEmpty());
+		var revoked = service.issue("Alex", "", "member", "", BindSettings.defaults());
+		service.take(revoked.code());
+		service.cancelPlayer("alex");
+		service.restore(revoked);
+		assertTrue(service.peek(revoked.code()).isEmpty());
+	}
+
+	@Test
+	void sixDigitGameCodesNeverShareSiteCodeNamespace() {
+		var document = new java.util.LinkedHashMap<>(BindSettings.defaults().toDocument());
+		document.put("codeLength", 6);
+		var code = new BindCodeService().issue("Steve", "survival", "", "", BindSettings.fromDocument(document));
+		assertTrue(code.code().matches("G\\d{6}"));
+	}
+
     @Test
     void alnumCodesUseConfiguredLength() {
         BindCodeService service = new BindCodeService();

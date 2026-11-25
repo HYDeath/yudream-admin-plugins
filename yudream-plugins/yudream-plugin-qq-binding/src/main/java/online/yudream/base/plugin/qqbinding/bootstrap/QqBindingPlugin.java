@@ -29,7 +29,7 @@ import java.util.Map;
 })
 public class QqBindingPlugin implements YuDreamPlugin {
     public static final String CODE = "qq-binding";
-    public static final String VERSION = "1.1.0";
+	public static final String VERSION = "1.1.1";
     public static final String MANAGE_PERMISSION = "plugin:qq-binding:manage";
 
     @Override
@@ -39,26 +39,16 @@ public class QqBindingPlugin implements YuDreamPlugin {
 
     @PluginHttpEndpoint(method = "POST", path = "/binding-codes", permission = MANAGE_PERMISSION)
     public PluginHttpResponse issueCode(PluginHttpRequest request, PluginContext context) {
+		if (request == null || request.principal() == null || request.principal().userId() == null) {
+			return PluginHttpResponse.rawJson(401, Map.of("code", 401, "message", "请先登录"));
+		}
         Long userId = request.principal().userId();
         var code = context.framework().qqBindings().issue(userId);
         return PluginHttpResponse.ok(Map.of("code", code.code(), "expiresAt", code.expiresAt().toString()));
     }
 
-    @PluginCommand(code = "qq-binding.bind", command = "绑定", name = "绑定消息身份", description = "使用后台生成的六位绑定码绑定当前消息身份", allowAnonymous = true)
-    public void bind(PluginCommandContext command, PluginContext context) {
-        if (!allowsGroup(command, context, "bind")) return;
-        if (command.arguments().size() != 1 || command.event().userId() == null || command.event().channelId() == null) {
-            reply(command, context, "用法：/绑定 六位绑定码");
-            return;
-        }
-        try {
-            Long userId = context.framework().qqBindings().consume(command.arguments().getFirst());
-            context.framework().users().bindMessagingIdentityOnce(userId, identityOf(command.event()));
-            reply(command, context, "消息身份绑定成功。", PROFILE_BUTTONS);
-        } catch (RuntimeException exception) {
-            reply(command, context, exception.getMessage() == null ? "绑定失败" : exception.getMessage());
-        }
-    }
+	// “绑定”统一由 qqrobot 处理，避免宿主命令分发截走游戏绑定消息。
+	// 站点一次性码及身份归属仍使用宿主公开服务，保留原有身份记录和 HTTP 发码契约。
 
     @PluginCommand(code = "qq-binding.profile", command = "我的账号", name = "查询绑定账号", description = "查询当前消息身份绑定的系统账号")
     public void profile(PluginCommandContext command, PluginContext context) {

@@ -45,6 +45,16 @@ export interface WikiRenderMeta {
   entitiesFlat?: number
   entitiesIsometric?: number
   updatedAt?: number | string
+  /** 本次更新实际写入的渲染图条数 */
+  downloaded?: number
+  /** 资产包里跳过（非渲染条目或空文件）的条数 */
+  skipped?: number
+  /** 统计时图鉴条目总数（取自当前已发布版本） */
+  catalogTotal?: number
+  /** 图鉴中没有对应渲染图、仅能显示占位文字的条目数 */
+  uncovered?: number
+  /** 渲染覆盖率（0~1） */
+  coverage?: number
 }
 
 export interface WikiItem {

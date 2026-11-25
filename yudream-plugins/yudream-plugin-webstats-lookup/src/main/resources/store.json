@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "Minecraft",
+  "tags": ["rankings", "webstats", "website"],
+  "releaseNotes": "0.1.0：首个版本。接收 YG-WebStats 推送的排行榜快照（16 个榜单），向官网提供榜单、玩家跨榜名次与元数据接口。"
+}

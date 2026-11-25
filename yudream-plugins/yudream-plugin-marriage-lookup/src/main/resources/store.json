@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "Minecraft",
+  "tags": ["marriage", "snapshot", "website"],
+  "releaseNotes": "0.1.0：首个版本。显式导入 YG-Marriage 的婚契、贺礼与和离记录脱敏快照，向官网提供只含玩家名的匿名只读接口。"
+}

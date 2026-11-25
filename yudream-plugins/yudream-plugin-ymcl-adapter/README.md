@@ -44,8 +44,10 @@ server 动作认领/时长打卡 + `my-stats` 统计数据源）。
 `packages/app-lib/src/api/ymcl/client.rs` 内嵌本 payload 样例做契约锁测试，
 任一侧改字段名该测试即失败。
 
-| `POST /api/plugins/ymcl-adapter/mip/api/packs/{packId}/ingest` | `plugin:ymcl-adapter:publish` | 初始包（base64 JSON 通道） |
-| `POST .../mip/api/packs/{packId}/ingest/delta` | `plugin:ymcl-adapter:publish` | 增量包（base+变更集合成标准 manifest；`bind` 一键绑定） |
+| `POST /api/plugins/ymcl-adapter/mip/api/packs/{packId}/ingest` | `plugin:ymcl-adapter:publish` | 初始包（multipart，part `file` = mrpack zip） |
+| `GET .../mip/api/packs/{packId}/ingest/objects` | `plugin:ymcl-adapter:publish` | 分批上传能力探测：`{"chunkBytes": 8388608}`（启动器 2.1.1+ 据此判定可否增量发布） |
+| `POST .../mip/api/packs/{packId}/ingest/objects` | `plugin:ymcl-adapter:publish` | 分批对象上传：part `objects` = `[{sha512,size,chunk}]`，二进制同序放 `file0..fileN`；逐块校验长度、拼接后重算 sha512 入 CAS，返回 `{"accepted": n}` |
+| `POST .../mip/api/packs/{packId}/ingest/delta` | `plugin:ymcl-adapter:publish` | 增量包（base+变更集合成标准 manifest；`bind` 一键绑定）。条目带 `sha512` 时按 CAS 命中装配（配合分批上传，可不再携带二进制），未命中回落 `file0..fileN`，两者皆无返回 `missing_object` |
 | `GET /api/plugins/ymcl-adapter/mip/api/packs/{packId}/versions` | view | 版本列表（MIP §4：releasedAt 倒序，`?channel=` 过滤，yanked 不出现） |
 | `POST .../mip/api/packs/{packId}/versions/{version}/yank` | publish | 撤销发布（MIP §4）：列表隐藏 + 标记 yanked，清单保留，已安装实例不受影响 |
 | `GET .../mip/api/packs/{packId}/manifest/{version}` | view | 不可变 manifest |
@@ -63,9 +65,13 @@ server 动作认领/时长打卡 + `my-stats` 统计数据源）。
 ## 未实现（后续版本）
 
 - `POST /v1/context/switch`（部门/角色切换端点；session 已下发选项）
-- MIP 分发面：`/api/packs/**`（ingest / ingest/delta / versions / manifest / objects）与
-  `/api/servers` 绑定聚合 —— **实现并宣告前不输出 `mip` capability 节点**，
-  否则启动器启动前检查会对未实现端点 404 报错
+
+> MIP 分发面已全部实现并宣告 `mip` capability 节点：`/api/packs/**`
+> （ingest / ingest/objects / ingest/delta / versions / manifest / mrpack /
+> objects）与 `/api/servers` 绑定聚合。其中 `ingest/objects` 是 0.16.0 补齐的
+> 分批对象上传通道——启动器 2.1.1+ 先 GET 探测 `chunkBytes`，缺失即报
+> 「请将 YMCL 适配器升级到 0.16.0」。增量发布流程因此变为：先分批 POST
+> 对象入 CAS，再 POST `ingest/delta` 只带 `sha512` 的变更索引。
 
 ## 部署 / 联调
 

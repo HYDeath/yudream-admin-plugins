@@ -35,6 +35,7 @@ import java.util.UUID;
 
 public class AuthlibAppService implements PluginAuthService {
 
+    public static final String IMPLEMENTATION_VERSION = "1.6.1";
     private static final String SKIN_PLUGIN_CODE = "yudream-skin";
     private static final long SESSION_TTL = Duration.ofDays(7).toMillis();
     /** 标准 online-mode join/hasJoined 窗口：serverHash 绑定本次握手，60 秒后不再有效。 */
@@ -71,7 +72,7 @@ public class AuthlibAppService implements PluginAuthService {
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("serverName", serverName());
         meta.put("implementationName", "YuDream Authlib Injector Plugin");
-        meta.put("implementationVersion", "1.6.0");
+        meta.put("implementationVersion", IMPLEMENTATION_VERSION);
         meta.put("links", links(apiRoot));
         meta.put("feature.non_email_login", true);
         meta.put("feature.legacy_skin_api", false);

@@ -40,10 +40,12 @@ public final class ReviewService implements RegistrationReviewApi {
         // 结论改回“进行中”，否则已通过的用户会再次被准入检查拦下。
         List<ReviewApplication> mine = repository.listAll().stream()
                 .filter(application -> userId.equals(application.userId())).toList();
-        return mine.stream().filter(application -> application.status() == ReviewStatus.APPROVED)
-                        .max(Comparator.comparingLong(ReviewApplication::updatedAt))
-                .or(() -> mine.stream().filter(application -> application.status() == ReviewStatus.REJECTED)
-                        .max(Comparator.comparingLong(ReviewApplication::updatedAt)))
+        Comparator<ReviewApplication> decisionOrder = Comparator
+                .comparingLong((ReviewApplication row) -> row.reviewedAt() > 0 ? row.reviewedAt() : row.updatedAt())
+                .thenComparingInt(ReviewApplication::attemptNumber)
+                .thenComparing(row -> row.status() == ReviewStatus.REJECTED);
+        return mine.stream().filter(row -> row.status() == ReviewStatus.APPROVED || row.status() == ReviewStatus.REJECTED)
+                .max(decisionOrder)
                 .or(() -> mine.stream().filter(ReviewApplication::active)
                         .max(Comparator.comparingLong(ReviewApplication::updatedAt)))
                 .or(() -> mine.stream().max(Comparator.comparingLong(ReviewApplication::updatedAt)))
@@ -114,11 +116,10 @@ public final class ReviewService implements RegistrationReviewApi {
                 attempt == null ? "三连已核验，等待管理员确认" : "请完成问卷后刷新审核状态", "", 0, mine.size() + 1, now, now,
                 settings.passingPercent(), triple.map(BilibiliLocator.Proof::mid).orElse(""),
                 triple.map(BilibiliLocator.Proof::bvid).orElse(""), triple.map(BilibiliLocator.Proof::verifiedAt).orElse(0L));
-        repository.save(application);
-        return application;
+        return saveResult(application);
     }
 
-    public ReviewApplication refreshMine(String userId, String id) {
+    public synchronized ReviewApplication refreshMine(String userId, String id) {
         ReviewApplication application = requireMine(userId, id);
         return refresh(application);
     }
@@ -145,7 +146,7 @@ public final class ReviewService implements RegistrationReviewApi {
         return new PageResult(filtered.subList(from, to), filtered.size());
     }
 
-    public ReviewApplication approve(String id, String reviewerId) {
+    public synchronized ReviewApplication approve(String id, String reviewerId) {
         requireEnabled();
         ReviewApplication application = refresh(require(id));
         if (application.status() != ReviewStatus.PASSED) {
@@ -156,7 +157,7 @@ public final class ReviewService implements RegistrationReviewApi {
         return updated;
     }
 
-    public ReviewApplication reject(String id, String reviewerId, String reason) {
+    public synchronized ReviewApplication reject(String id, String reviewerId, String reason) {
         ReviewApplication application = require(id);
         if (application.status() == ReviewStatus.APPROVED || application.status() == ReviewStatus.REJECTED) {
             throw new IllegalStateException("该申请已经处理过");
@@ -212,8 +213,16 @@ public final class ReviewService implements RegistrationReviewApi {
         boolean passed = total > 0 && (long) correct * 100 >= (long) total * application.passingPercent();
         ReviewApplication updated = updateResult(application, passed ? ReviewStatus.PASSED : ReviewStatus.FAILED,
                 total, correct, score, passed ? "问卷达到及格线，等待管理员确认" : "问卷未达到及格线");
-        repository.save(updated);
-        return updated;
+        return saveResult(updated);
+    }
+
+    private ReviewApplication saveResult(ReviewApplication application) {
+        if (application.status() == ReviewStatus.PASSED && settings.autoApprove()
+                && admission(application.userId()).map(a -> !"rejected".equals(a.status())).orElse(true)) {
+            application = withReview(application, ReviewStatus.APPROVED, "已按本站审核规则自动通过", "system");
+        }
+        repository.save(application);
+        return application;
     }
 
     private ReviewApplication updateResult(ReviewApplication application, ReviewStatus status, int total,

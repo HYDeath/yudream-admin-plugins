@@ -4,6 +4,7 @@ import {
   useYdModal,
   YdButton,
   YdCopyButton,
+  YdSelect,
   YdEmpty,
   YdInput,
   YdLoadingOverlay,
@@ -27,6 +28,13 @@ const loading = ref(true)
 const state = ref<BridgeState>({ servers: [], token: '', pendingBindings: 0 })
 const kickMessage = ref('请先绑定社交账号')
 const notices = ref<QqRobotNotice[]>([])
+const newServer = '__new__'
+const selected = ref(newServer)
+const serverName = ref('')
+const issued = ref<{ id: string, name: string, token: string } | null>(null)
+const choices = ref<{ value: string, label: string }[]>([])
+const showToken = ref(false)
+const noticesError = ref('')
 const noticesOpen = ref(false)
 const kickTarget = ref<Record<string, string>>({})
 
@@ -42,14 +50,27 @@ const dedupedNotices = computed(() => {
   return Array.from(seen.values()).slice(0, 6)
 })
 
+async function loadNotices() {
+  noticesError.value = ''
+  try {
+    notices.value = (await api.notices()).notices ?? []
+  } catch (error) {
+    noticesError.value = String((error as Error)?.message ?? '通知加载失败')
+  }
+}
+
 async function load() {
+  showToken.value = false
   loading.value = true
   loaded.value = false
   loadError.value = ''
   try {
-    state.value = await api.bridge()
+    const [bridge, catalog] = await Promise.all([api.bridge(), api.servers()])
+    state.value = bridge
+    const options = new Map([...catalog.servers, ...(bridge.registered ?? [])].map(row => [row.id, row.name || row.id]))
+    choices.value = [...options].map(([value, label]) => ({ value, label }))
     loaded.value = true
-    notices.value = (await api.notices()).notices ?? []
+    await loadNotices()
   }
   catch (error) {
     loadError.value = String((error as Error)?.message ?? '加载桥接状态失败')
@@ -61,13 +82,21 @@ async function load() {
 
 async function rotate() {
   if (!loaded.value || rotating.value) return
-  if (!await modal.confirm({ title: '轮换桥接令牌', content: '轮换后，服务端需要更新令牌才能重新连接。是否继续？', confirmButtonText: '轮换令牌' })) return
+  const id = selected.value === newServer ? '' : selected.value
+  const name = id ? choices.value.find(row => row.value === id)?.label : serverName.value.trim()
+  if (!name) { toast.error('请输入服务器名称'); return }
+  if (state.value.registered?.some(row => row.id === id) && !await modal.confirm({
+    title: '轮换本服令牌', content: '当前令牌将失效，请同步更新此服务器的插件配置。', confirmButtonText: '轮换',
+  })) return
   rotating.value = true
   try {
-    const result = await api.rotateToken()
-    state.value = { ...state.value, token: result.token }
-    toast.success('桥接令牌已轮换，请在服务端配置中更新')
-    notices.value = (await api.notices()).notices ?? []
+    const result = await api.rotateToken(id, name)
+    issued.value = result
+    selected.value = result.id
+    serverName.value = ''
+    await load()
+    toast.success('已生成本服令牌，请复制到对应服务端')
+    await loadNotices()
   }
   catch (error) {
     toast.error(String((error as Error)?.message ?? '轮换失败'))
@@ -113,11 +142,12 @@ onMounted(load)
           <span class="qqrobot-muted">{{ servers.length }} 个服务端在线 · {{ state.pendingBindings }} 个待领取绑定码</span>
         </div>
         <div class="qqrobot-toolbar-actions">
-          <YdButton variant="outline" @click="load">刷新</YdButton>
-          <YdButton variant="outline" class="qqrobot-danger" :loading="rotating" :disabled="!loaded || loading" @click="rotate">轮换令牌</YdButton>
+          <YdButton variant="outline" :disabled="rotating || loading" @click="load">刷新</YdButton>
+
         </div>
       </div>
       <YdAlert v-if="loadError" variant="destructive" title="桥接状态加载失败" :description="loadError" />
+      <YdAlert v-if="noticesError" title="通知加载失败" :description="noticesError" />
       <YdLoadingOverlay :loading="loading">
         <div v-if="dedupedNotices.length" class="qqrobot-notice">
           <YdButton variant="ghost" class="qqrobot-notice-head" @click="noticesOpen = !noticesOpen">
@@ -137,25 +167,20 @@ onMounted(load)
             </div>
           </div>
         </div>
-        <section class="qqrobot-bridge-token">
-          <div>
-            <div class="qqrobot-bridge-label">桥接令牌</div>
-            <code>{{ state.token }}</code>
-            <div v-if="state.tokenMeta" class="qqrobot-bridge-label">
-              指纹 {{ state.tokenMeta.fingerprint }} · 生成于 {{ relative(state.tokenMeta.generatedAt) }}
-              <template v-if="state.tokenMeta.rotatedBy"> · 最近轮换 {{ state.tokenMeta.rotatedBy }}</template>
-            </div>
+        <section class="qqrobot-doc-section">
+          <header><h3>服务器令牌</h3><p>每台服务器使用独立令牌，新令牌仅在生成后显示一次。</p></header>
+          <div class="qqrobot-toolbar-actions">
+            <YdSelect v-model="selected" :disabled="rotating" aria-label="选择服务器" :options="[...choices, { label: '新增服务器', value: newServer }]" @update:model-value="issued = null; showToken = false" />
+            <YdInput v-if="selected === newServer" v-model="serverName" placeholder="服务器名称" />
+            <YdButton :disabled="!loaded || loading || (selected === newServer && !serverName.trim())" :loading="rotating" @click="rotate">{{ state.registered?.some(row => row.id === selected) ? '轮换本服令牌' : '生成本服令牌' }}</YdButton>
           </div>
-          <YdCopyButton :text="state.token" />
+          <div v-if="issued && issued.id === selected">
+            <p>{{ issued.name }} · 服务器 ID <code>{{ issued.id }}</code> <YdCopyButton :text="issued.id" /></p>
+            <code>{{ showToken ? issued.token : '••••••••••••' }}</code>
+            <YdButton variant="ghost" @click="showToken = !showToken">{{ showToken ? '隐藏令牌' : '显示令牌' }}</YdButton>
+            <YdCopyButton :text="issued.token" />
+          </div>
         </section>
-        <p v-if="state.tokenPersistent === false" class="qqrobot-muted">
-          当前令牌仅保存在进程内：后台未配置密钥存储（YUDREAM_CREDENTIAL_KEY），重启后令牌会变化，
-          需要同步更新服务端插件配置。
-        </p>
-        <div class="qqrobot-bridge-meta">
-          <span>在线服务端 {{ servers.length }}</span>
-          <span>待领取绑定码 {{ state.pendingBindings }}</span>
-        </div>
         <div v-if="!servers.length" class="qqrobot-empty">
           <YdEmpty description="还没有服务端连入。把令牌填入服务端 config.yml 后重启，连接会显示在这里。" />
         </div>

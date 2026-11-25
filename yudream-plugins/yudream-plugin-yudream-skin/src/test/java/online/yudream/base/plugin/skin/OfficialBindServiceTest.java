@@ -31,6 +31,7 @@ class OfficialBindServiceTest {
 
     /** 测试用内存文档库（跨模块测试类不可见，本文件自持）。 */
     static final class InMemoryDocuments implements PluginDocumentStore {
+        private boolean failPlayerSave;
         private final Map<String, Map<String, Map<String, Object>>> collections = new ConcurrentHashMap<>();
 
         private Map<String, Map<String, Object>> collection(String name) {
@@ -39,6 +40,9 @@ class OfficialBindServiceTest {
 
         @Override
         public Map<String, Object> save(String collection, String id, Map<String, Object> document) {
+            if (failPlayerSave && "players".equals(collection)) {
+                throw new IllegalStateException("player save unavailable");
+            }
             Map<String, Object> copy = new LinkedHashMap<>(document);
             copy.put("id", id);
             collection(collection).put(id, copy);
@@ -276,6 +280,232 @@ class OfficialBindServiceTest {
         assertEquals("mc-at-2", minted.get("minecraftAccessToken"));
         assertEquals("microsoft-java", minted.get("accountKind"));
         assertEquals("refresh", chain.lastGrantType);
+    }
+
+    @Test
+    void syncSkipsWhenOfficialBindDisabled() {
+        OfficialBindService service = service();
+
+        Map<String, Object> stats = service.syncBoundProfiles(10);
+
+        assertEquals(true, stats.get("skipped"));
+        assertEquals(0, stats.get("scanned"));
+    }
+
+    @Test
+    void syncRefreshesOfficialNameAndRotatesToken() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        Map<String, Object> started = service.start(OWNER, 1_000L);
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("mc-at", REFRESH_TOKEN);
+        chain.session = new MicrosoftIdentityChain.OfficialSession("mc-at", 2_000L,
+                new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "OldName", null, null));
+        service.callback(stateOf(service, started), "code", 2_000L);
+
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("mc-at-2", "refresh-rotated");
+        chain.session = new MicrosoftIdentityChain.OfficialSession("mc-at-2", 3_000L,
+                new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "NewName", null, null));
+        Map<String, Object> stats = service.syncBoundProfiles(10);
+
+        assertEquals(1, stats.get("scanned"));
+        assertEquals(1, stats.get("refreshed"));
+        assertEquals(0, stats.get("failed"));
+        assertEquals("refresh", chain.lastGrantType);
+        Map<?, ?> bind = (Map<?, ?>) service.status(OWNER).get("bind");
+        assertEquals("NewName", bind.get("officialNameLast"));
+        assertEquals("refresh-rotated", new String(
+                vault.get(OfficialBindService.SECRET_PREFIX + OFFICIAL_UUID + OfficialBindService.SECRET_SUFFIX),
+                StandardCharsets.UTF_8));
+    }
+
+    private void bindOAuth(OfficialBindService service) {
+        service.saveSettings(true, "client-123");
+        var started = service.start(OWNER, 1_000L);
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("mc-at", REFRESH_TOKEN);
+        chain.session = new MicrosoftIdentityChain.OfficialSession("mc-at", Long.MAX_VALUE,
+                new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "OldName", null, null));
+        service.callback(stateOf(service, started), "code", 2_000L);
+    }
+
+    private String storedRefresh() {
+        return new String(vault.get(OfficialBindService.SECRET_PREFIX + OFFICIAL_UUID
+                + OfficialBindService.SECRET_SUFFIX), StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void rotationSurvivesFailedLoginInMintAndBackgroundSync() {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("at", "rotated-before-login");
+        chain.loginFailure = new IllegalStateException("Xbox unavailable");
+        assertThrows(IllegalStateException.class, () -> service.mintOfficialSession(OWNER));
+        assertEquals("rotated-before-login", storedRefresh());
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("at", "rotated-again");
+        assertEquals(1, service.syncBoundProfiles(10).get("failed"));
+        assertEquals("rotated-again", storedRefresh());
+        assertEquals(List.of(REFRESH_TOKEN, "rotated-before-login"), chain.refreshedTokens);
+    }
+
+    @Test
+    void rotationSurvivesFailedPlayerPersistence() {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("at", "rotated-before-save");
+        store.failPlayerSave = true;
+        assertEquals(1, service.syncBoundProfiles(10).get("failed"));
+        assertEquals("rotated-before-save", storedRefresh());
+        assertEquals("OldName", ((Map<?, ?>) service.status(OWNER).get("bind")).get("officialNameLast"));
+    }
+
+    @Test
+    void syncPagesBeyondTwoHundredAndWrapsAfterFailures() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        var binds = new OfficialBindDocumentRepository(store);
+        for (int i = 0; i < 205; i++) {
+            String uuid = String.format("%032x", i);
+            binds.saveBind(new online.yudream.base.plugin.skin.domain.aggregate.OfficialBind(
+                    uuid, "owner-" + i, "Player", OfficialBindService.METHOD_MICROSOFT_OAUTH,
+                    null, true, "active", 1, 1, null));
+            vault.put(OfficialBindService.SECRET_PREFIX + uuid + OfficialBindService.SECRET_SUFFIX,
+                    uuid.getBytes(StandardCharsets.UTF_8));
+        }
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("at", null);
+        chain.loginFailure = new IllegalStateException("temporary failure");
+        assertEquals(200, service.syncBoundProfiles(500).get("failed"));
+        chain.loginFailure = null;
+        chain.profileFromRefreshToken = true;
+        assertEquals(10, service.syncBoundProfiles(10).get("refreshed"));
+        assertEquals(205, new java.util.HashSet<>(chain.refreshedTokens).size());
+        assertEquals(String.format("%032x", 200), chain.refreshedTokens.get(200));
+        assertEquals(String.format("%032x", 0), chain.refreshedTokens.get(205));
+        assertThrows(IllegalArgumentException.class, () -> service.syncBoundProfiles(0));
+        assertThrows(IllegalArgumentException.class, () -> service.syncBoundProfiles(-1));
+    }
+
+    @Test
+    void launcherPushPreservesOAuthRefreshAbility() {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "NewName", null, null);
+        service.bindOfficialFromLauncher(OWNER, "launcher-at", null);
+        Map<?, ?> bind = (Map<?, ?>) service.status(OWNER).get("bind");
+        assertEquals(true, bind.get("msRefreshStored"));
+        assertEquals(OfficialBindService.METHOD_MICROSOFT_OAUTH, bind.get("verificationMethod"));
+        assertEquals(REFRESH_TOKEN, storedRefresh());
+        service.mintOfficialSession(OWNER);
+        assertEquals("refresh", chain.lastGrantType);
+        assertEquals(1, service.syncBoundProfiles(10).get("refreshed"));
+    }
+
+    @Test
+    void syncRefreshesLauncherProfileAndClearsRemovedOfficialSkin() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "OldName", null, null);
+        service.bindOfficialFromLauncher(OWNER, "launcher-at", null);
+        store.collections.get("players").get(OFFICIAL_UUID).put("skinHash", "old-skin");
+        launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "NewName", null, null);
+        assertEquals(1, service.syncBoundProfiles(10).get("refreshed"));
+        assertEquals("NewName", store.collections.get("players").get(OFFICIAL_UUID).get("name"));
+        assertNull(store.collections.get("players").get(OFFICIAL_UUID).get("skinHash"));
+        assertEquals("NewName", ((Map<?, ?>) service.mintOfficialSession(OWNER).get("profile")).get("name"));
+    }
+
+    @Test
+    void expiredLauncherSessionFailsWithoutDiscardingBinding() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "OldName", null, null);
+        service.bindOfficialFromLauncher(OWNER, "launcher-at", null);
+        vault.put(sessionSecretKey(OFFICIAL_UUID), "{\"accessToken\":\"expired\",\"expiresAt\":1}"
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(1, service.syncBoundProfiles(10).get("failed"));
+        assertTrue(service.status(OWNER).get("bind") != null);
+    }
+
+    @Test
+    void settingsCannotReassignExistingOAuthTokensToAnotherClient() {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        assertThrows(IllegalArgumentException.class, () -> service.saveSettings(false, "different-client"));
+        assertEquals("client-123", service.settings().get("clientId"));
+        service.saveSettings(true, "client-123", "rotated-secret");
+        service.unbind(OWNER);
+        service.saveSettings(true, "different-client");
+        assertEquals("different-client", service.settings().get("clientId"));
+    }
+
+    @Test
+    void pendingStateCannotBeRedeemedAgainstChangedOAuthClient() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        var started = service.start(OWNER, 1_000L);
+        service.saveSettings(true, "different-client");
+        assertThrows(IllegalArgumentException.class,
+                () -> service.callback(stateOf(service, started), "code", 2_000L));
+        assertEquals("", chain.lastGrantType);
+    }
+
+    @Test
+    void twoPendingCallbacksCannotCreateTwoActiveBindingsForOneOwner() {
+        OfficialBindService service = service();
+        service.saveSettings(true, "client-123");
+        service.start(OWNER, 1_000L);
+        service.start(OWNER, 1_000L);
+        var states = List.copyOf(store.collections.get("official_bind_states").keySet());
+        chain.grant = new MicrosoftIdentityChain.TokenGrant("at", REFRESH_TOKEN);
+        chain.session = new MicrosoftIdentityChain.OfficialSession("at", Long.MAX_VALUE,
+                new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "First", null, null));
+        service.callback(states.get(0), "code", 2_000L);
+        chain.session = new MicrosoftIdentityChain.OfficialSession("at", Long.MAX_VALUE,
+                new MicrosoftIdentityChain.OfficialProfile("11111111111111111111111111111111", "Second", null, null));
+        assertThrows(IllegalArgumentException.class, () -> service.callback(states.get(1), "code", 2_001L));
+        assertEquals(1, store.collections.get("official_binds").size());
+    }
+
+    @Test
+    void unbindWaitsForRefreshAndCannotBeResurrectedByIt() throws Exception {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        var refreshing = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var unbinding = new java.util.concurrent.CountDownLatch(1);
+        chain.refreshHook = () -> {
+            refreshing.countDown();
+            try {
+                if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new AssertionError("refresh was not released");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        };
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var sync = executor.submit(() -> service.syncBoundProfiles(10));
+            assertTrue(refreshing.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            var unbind = executor.submit(() -> { unbinding.countDown(); service.unbind(OWNER); });
+            assertTrue(unbinding.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertThrows(java.util.concurrent.TimeoutException.class,
+                    () -> unbind.get(100, java.util.concurrent.TimeUnit.MILLISECONDS));
+            release.countDown();
+            sync.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            unbind.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertNull(service.status(OWNER).get("bind"));
+            assertFalse(vault.containsKey(OfficialBindService.SECRET_PREFIX + OFFICIAL_UUID
+                    + OfficialBindService.SECRET_SUFFIX));
+            assertFalse(store.collections.get("players").containsKey(OFFICIAL_UUID));
+            assertEquals(0, service.syncBoundProfiles(10).get("scanned"));
+            launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "Rebound", null, null);
+            service.bindOfficialFromLauncher(OWNER, "new-session", null);
+            assertEquals(false, ((Map<?, ?>) service.status(OWNER).get("bind")).get("msRefreshStored"));
+            assertEquals("new-session", service.mintOfficialSession(OWNER).get("minecraftAccessToken"));
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
     }
 
     // ---- 启动器推送通道（launcher-session）----
@@ -567,6 +797,9 @@ class OfficialBindServiceTest {
         OfficialSession session;
         String lastGrantType = "";
         RuntimeException loginFailure;
+        Runnable refreshHook = () -> {};
+        final List<String> refreshedTokens = new java.util.ArrayList<>();
+        boolean profileFromRefreshToken;
 
         StubChain() {
             super("stub-client", "https://skin.yd.test/api/plugins/yudream-skin/official-bind/callback",
@@ -588,6 +821,12 @@ class OfficialBindServiceTest {
         @Override
         public TokenGrant refresh(String refreshToken) {
             lastGrantType = "refresh";
+            refreshedTokens.add(refreshToken);
+            refreshHook.run();
+            if (profileFromRefreshToken) {
+                session = new OfficialSession("mc-at", Long.MAX_VALUE,
+                        new OfficialProfile(refreshToken, "Player" + Integer.parseInt(refreshToken.substring(24), 16), null, null));
+            }
             return grant;
         }
 

@@ -19,14 +19,14 @@ public class JoinVerificationService {
     private final AutomationPolicyService policies;
     private final FrameworkServices framework;
     private final GroupModerationService moderation;
-    private final java.util.function.Predicate<PluginEvent> websiteAdmission;
+    private final java.util.function.Function<PluginEvent, Decision> websiteAdmission;
 
     public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation) {
-        this(policies, framework, moderation, event -> false);
+        this(policies, framework, moderation, event -> Decision.UNDECIDED);
     }
 
     public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation,
-                                   java.util.function.Predicate<PluginEvent> websiteAdmission) {
+                                   java.util.function.Function<PluginEvent, Decision> websiteAdmission) {
         this.policies = policies;
         this.framework = framework;
         this.moderation = moderation;
@@ -87,9 +87,9 @@ public class JoinVerificationService {
         }
         try {
             if (policy.websiteApprovalRequired()) {
-                boolean approved = websiteAdmission.test(event);
-                LOG.info(PluginLogger.JOIN, "官网准入结果=" + approved + context(event));
-                decide(event, key, requestId, comment, approved ? Decision.APPROVE : Decision.UNDECIDED);
+                Decision decision = websiteAdmission.apply(event);
+                LOG.info(PluginLogger.JOIN, "官网准入结果=" + decision + context(event));
+                decide(event, key, requestId, comment, decision);
                 return;
             }
             Decision decision = ruleDecision(comment, policy);
@@ -348,5 +348,5 @@ public class JoinVerificationService {
                 + ", user=" + event.userId();
     }
 
-    private enum Decision { APPROVE, REJECT, UNDECIDED }
+    public enum Decision { APPROVE, REJECT, UNDECIDED }
 }

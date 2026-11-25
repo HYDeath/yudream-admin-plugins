@@ -41,7 +41,7 @@ public record CommandSettings(
 
     public static final List<String> ACTIONS = List.of(
             ACTION_BIND, ACTION_UNBIND, ACTION_INVENTORY, ACTION_ENDER_CHEST,
-            ACTION_SHULKER, ACTION_ONLINE, ACTION_PLAYER, ACTION_REGISTRATION, ACTION_PASSWORD);
+            ACTION_SHULKER, ACTION_ONLINE, "performance", "statistics", ACTION_PLAYER, ACTION_REGISTRATION, ACTION_PASSWORD);
 
     public static CommandSettings defaults() {
         return new CommandSettings(false, List.of(), true, List.of(
@@ -57,6 +57,10 @@ public record CommandSettings(
                         List.of("private", "group", "game"), "正在渲染潜影盒，请稍候…"),
                 new CommandBinding(ACTION_ONLINE, "在线", List.of("在线", "在线列表", "list"), true,
                         List.of("private", "group"), "正在统计在线玩家…"),
+                new CommandBinding("performance", "服务器性能", List.of("服务器性能"), true,
+                        List.of("private", "group"), "正在读取服务器性能…"),
+                new CommandBinding("statistics", "玩家统计", List.of("玩家统计"), true,
+                        List.of("private", "group"), "正在读取玩家统计…"),
                 new CommandBinding(ACTION_PLAYER, "查询", List.of("查询", "玩家", "card"), true,
                         List.of("private", "group"), "正在生成玩家信息卡…"),
                 new CommandBinding(ACTION_PASSWORD, "修改密码", List.of("修改密码", "重置密码", "改密"), true,

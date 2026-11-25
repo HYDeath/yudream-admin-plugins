@@ -1,0 +1,33 @@
+package online.yudream.base.plugin.registrationprovision.bootstrap;
+
+import online.yudream.base.plugin.registrationprovision.application.ProvisionService;
+import online.yudream.base.plugin.registrationprovision.application.ProvisionSettings;
+import online.yudream.base.plugin.registrationprovision.infrastructure.ProvisionRepository;
+import online.yudream.base.plugin.registrationprovision.interfaces.ProvisionController;
+import online.yudream.base.plugin.spi.annotation.PluginPermission;
+import online.yudream.base.plugin.spi.annotation.PluginPermissions;
+import online.yudream.base.plugin.spi.annotation.PluginSpec;
+import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.core.YuDreamPlugin;
+
+@PluginSpec(code = RegistrationProvisionPlugin.CODE, name = "注册落地", version = RegistrationProvisionPlugin.VERSION,
+        description = "注册审核通过后的幂等账号、角色和服务器联动落地")
+@PluginPermissions({
+        @PluginPermission(code = RegistrationProvisionPlugin.USE_PERMISSION, name = "查看注册落地", module = "注册落地", description = "查看自己的注册落地状态"),
+        @PluginPermission(code = RegistrationProvisionPlugin.MANAGE_PERMISSION, name = "执行注册落地", module = "注册落地", description = "为审核通过的用户执行幂等落地")
+})
+public final class RegistrationProvisionPlugin implements YuDreamPlugin {
+    public static final String CODE = "registration-provision";
+    public static final String VERSION = "0.3.1";
+    public static final String USE_PERMISSION = "plugin:registration-provision:use";
+    public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
+
+    @Override
+    public void onEnable(PluginContext context) {
+        ProvisionSettings settings = new ProvisionSettings(context.documents());
+        ProvisionService service = new ProvisionService(context, new ProvisionRepository(context.documents()), settings);
+        context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class, service);
+        context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class, service);
+        context.registerHttpController(new ProvisionController(service, settings));
+    }
+}

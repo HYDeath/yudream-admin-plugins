@@ -11,6 +11,7 @@ import online.yudream.base.plugin.questionbank.domain.QuizScore;
 import online.yudream.base.plugin.questionbank.infrastructure.Ids;
 import online.yudream.base.plugin.questionbank.infrastructure.QuizScoreRepository;
 import online.yudream.base.plugin.spi.system.FrameworkServices;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
 import online.yudream.base.plugin.spi.system.user.PluginUserProfile;
 
 /**
@@ -101,6 +102,25 @@ public final class QuizScoreService {
     /** 该 QQ 是否已绑定系统账号。 */
     public boolean isBound(String qq) {
         return qq != null && !qq.isBlank() && findByQq(qq).isPresent();
+    }
+
+    /** 异步消息回调中的绑定检查必须携带官方 OpenID 类型，不能依赖已关闭的消息作用域。 */
+    public boolean isBound(String identity, PluginMessagingIdentity messagingIdentity) {
+        if (identity == null || identity.isBlank()) {
+            return false;
+        }
+        try {
+            Optional<PluginUserProfile> profile = messagingIdentity == null
+                    ? findByQq(identity)
+                    : framework.users().findByMessagingIdentity(messagingIdentity);
+            if (profile.isPresent() || messagingIdentity == null
+                    || !"milky".equalsIgnoreCase(messagingIdentity.protocol())) {
+                return profile.isPresent();
+            }
+            return findByQq(identity).isPresent();
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     private Optional<PluginUserProfile> findByQq(String qq) {

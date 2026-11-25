@@ -1,6 +1,7 @@
 package online.yudream.base.plugin.ymclcontent.application.service;
 
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
+import online.yudream.base.plugin.ymclcontent.domain.ContentCategories;
 import online.yudream.base.plugin.ymclcontent.domain.ContentRecord;
 
 import java.util.ArrayList;
@@ -23,6 +24,12 @@ public class ContentDistributionService {
             ContentRecord.KIND_UPDATES,
             ContentRecord.KIND_ONLINE);
 
+    /**
+     * 「只看未分类」的过滤占位值：空串已用于表示「不按分类过滤」，
+     * 所以未分类用一个不会和真实分类 id 冲突的保留串表达。
+     */
+    public static final String UNCATEGORIZED_FILTER = "__none__";
+
     private final PluginDocumentStore documents;
 
     public ContentDistributionService(PluginDocumentStore documents) {
@@ -35,15 +42,64 @@ public class ContentDistributionService {
 
     /** 公开列表：仅启用记录，按 sort 升序、更新时间倒序。 */
     public List<ContentRecord> listVisibleByKind(String kind) {
+        return listVisibleByKind(kind, null);
+    }
+
+    /**
+     * 公开列表（按二级分类过滤）：category 为 null/空白 = 不按分类过滤（保持旧行为），
+     * 否则只返回该分类的记录。注意「未分类」不能靠空串表达——空串已是「不过滤」，
+     * 消费方要未分类列表请用 {@link #UNCATEGORIZED_FILTER}。
+     */
+    public List<ContentRecord> listVisibleByKind(String kind, String category) {
+        String normalizedCategory = normalizeCategoryFilter(category);
         List<ContentRecord> records = new ArrayList<>();
         for (ContentRecord record : loadAll()) {
             if (record.kind() != null && record.kind().equalsIgnoreCase(kind)
-                    && record.isPubliclyVisible()) {
+                    && record.isPubliclyVisible()
+                    && matchesCategory(record, normalizedCategory)) {
                 records.add(record);
             }
         }
         records.sort(ContentDistributionService::compareRecords);
         return records;
+    }
+
+    /**
+     * 某 kind 下已启用的分类清单（含记录数与中文标题），供启动器渲染分类 tab。
+     * 顺序：白名单顺序 → 自定义分类按 id 字典序 → 未分类（始终排在最后）。
+     */
+    public List<Map<String, Object>> distinctCategories(String kind) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (ContentRecord record : loadAll()) {
+            if (record.kind() == null || !record.kind().equalsIgnoreCase(kind)
+                    || !record.isPubliclyVisible()) {
+                continue;
+            }
+            String id = normalizeStoredCategory(record.category());
+            counts.merge(id, 1, Integer::sum);
+        }
+        List<String> order = new ArrayList<>();
+        for (String known : ContentCategories.orderedIds()) {
+            if (counts.containsKey(known)) {
+                order.add(known);
+            }
+        }
+        counts.keySet().stream()
+                .filter(id -> !id.isEmpty() && !ContentCategories.isKnown(id))
+                .sorted()
+                .forEach(order::add);
+        if (counts.containsKey("")) {
+            order.add("");
+        }
+        List<Map<String, Object>> categories = new ArrayList<>();
+        for (String id : order) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", id);
+            item.put("title", ContentCategories.labelOf(id));
+            item.put("count", counts.getOrDefault(id, 0));
+            categories.add(item);
+        }
+        return categories;
     }
 
     /** 全量目录：三个固定 kind 分组，每组仅启用记录。 */
@@ -73,10 +129,21 @@ public class ContentDistributionService {
 
     /** 管理端分页列表：kind 可空=全部。返回 records + total。 */
     public Map<String, Object> listAdmin(String kind, int page, int size) {
+        return listAdmin(kind, null, page, size);
+    }
+
+    /**
+     * 管理端分页列表（可按分类过滤）。
+     * category 为空 = 不按分类过滤；{@link #UNCATEGORIZED_FILTER} = 只看未分类。
+     * 管理端不过滤 enabled，停用的记录也要能编辑。
+     */
+    public Map<String, Object> listAdmin(String kind, String category, int page, int size) {
+        String categoryFilter = normalizeCategoryFilter(category);
         List<ContentRecord> filtered = new ArrayList<>();
         for (ContentRecord record : loadAll()) {
-            if (kind == null || kind.isBlank()
-                    || (record.kind() != null && record.kind().equalsIgnoreCase(kind))) {
+            if ((kind == null || kind.isBlank()
+                    || (record.kind() != null && record.kind().equalsIgnoreCase(kind)))
+                    && matchesCategory(record, categoryFilter)) {
                 filtered.add(record);
             }
         }
@@ -128,10 +195,15 @@ public class ContentDistributionService {
         boolean enabled = payload.get("enabled") == null
                 ? existing == null || existing.enabled()
                 : boolOf(payload.get("enabled"));
+        // 三态：未传 = 保留原分类（新建即未分类）；传空串 = 显式改成未分类；传值 = 换成该分类。
+        String category = payload.get("category") == null
+                ? (existing == null ? null : existing.category())
+                : blankToNull(text(payload.get("category")));
 
         ContentRecord record = new ContentRecord(
                 recordId,
                 kind,
+                category,
                 title.trim(),
                 text(payload.get("summary")),
                 text(payload.get("body")),
@@ -179,6 +251,7 @@ public class ContentDistributionService {
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("id", record.id());
         doc.put("kind", record.kind());
+        doc.put("category", record.category());
         doc.put("title", record.title());
         doc.put("summary", record.summary());
         doc.put("body", record.body());
@@ -216,6 +289,34 @@ public class ContentDistributionService {
 
     private static String text(Object value) {
         return value == null ? null : String.valueOf(value);
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    /** 落盘分类归一：null/空白 → 空串「未分类」。 */
+    private static String normalizeStoredCategory(String category) {
+        return category == null ? "" : category.trim();
+    }
+
+    /**
+     * 过滤值归一：null/空白 → null（不过滤）；UNCATEGORIZED_FILTER → 空串（只要未分类）；
+     * 其它 = 分类 id 本身。
+     */
+    private static String normalizeCategoryFilter(String category) {
+        if (category == null || category.isBlank()) {
+            return null;
+        }
+        String value = category.trim();
+        return UNCATEGORIZED_FILTER.equalsIgnoreCase(value) ? "" : value;
+    }
+
+    private static boolean matchesCategory(ContentRecord record, String categoryFilter) {
+        if (categoryFilter == null) {
+            return true;
+        }
+        return normalizeStoredCategory(record.category()).equalsIgnoreCase(categoryFilter);
     }
 
     private static boolean boolOf(Object value) {

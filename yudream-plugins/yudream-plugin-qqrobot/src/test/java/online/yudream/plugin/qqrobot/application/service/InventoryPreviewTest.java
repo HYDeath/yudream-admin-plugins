@@ -110,7 +110,7 @@ class InventoryPreviewTest {
     }
 
     @Test
-    void emptyContainersAreSkipped() {
+    void emptyEnderChestStillRendersItsSlots() {
         Capture capture = new Capture();
         ItemCardRenderer renderer = new ItemCardRenderer(capture);
         List<ItemView> air = java.util.stream.IntStream.range(0, 27)
@@ -120,7 +120,7 @@ class InventoryPreviewTest {
         renderer.inventory("空容器", List.of(), "", "", List.of(
                 new ContainerView("ender_chest", "末影箱", "末影箱", air).normalized())).join();
 
-        assertFalse(capture.html.get().contains("section container"));
+        assertTrue(capture.html.get().contains("section container"));
     }
 
     @Test

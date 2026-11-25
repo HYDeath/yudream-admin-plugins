@@ -30,6 +30,10 @@ public final class SettingsService {
         return DocValues.bool(raw(), "enabled", true);
     }
 
+    public boolean autoApprove() {
+        return DocValues.bool(raw(), "autoApprove", false);
+    }
+
     public String mode() {
         String value = DocValues.strOr(raw(), "mode", "quiz");
         return List.of("quiz", "triple", "both", "triple_quiz").contains(value) ? value : "quiz";
@@ -88,6 +92,7 @@ public final class SettingsService {
     public Map<String, Object> effective() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("enabled", enabled());
+        result.put("autoApprove", autoApprove());
         result.put("mode", mode());
         result.put("passingPercent", passingPercent());
         result.put("drawCount", drawCount());
@@ -137,6 +142,10 @@ public final class SettingsService {
     }
 
     private Object normalize(String key, Object value) {
+        if ("autoApprove".equals(key)) {
+            if (!(value instanceof Boolean)) throw new IllegalArgumentException("自动审核必须是布尔值");
+            return value;
+        }
         if (List.of("enabled").contains(key)) {
             return value instanceof Boolean b ? b : Boolean.parseBoolean(String.valueOf(value));
         }

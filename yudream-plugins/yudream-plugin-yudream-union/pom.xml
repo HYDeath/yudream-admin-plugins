@@ -14,6 +14,33 @@
     <version>0.5.0</version>
 
     <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>verify-frontend-assets-before-package</id>
+                        <phase>validate</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <condition property="union.frontend.assets.present">
+                                    <and>
+                                        <available file="${project.basedir}/../../yudream-frontend/packages/plugin-yudream-union/dist/remoteEntry.js" />
+                                        <available file="${project.basedir}/../../yudream-frontend/packages/plugin-yudream-union/dist/style.css" />
+                                        <available file="${project.basedir}/../../yudream-frontend/packages/plugin-yudream-union/dist/manifest.json" />
+                                    </and>
+                                </condition>
+                                <fail unless="union.frontend.assets.present"
+                                      message="联合认证前端产物缺失，请先构建 plugin-yudream-union（dist/remoteEntry.js、style.css、manifest.json）再打包 JAR。" />
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
         <resources>
             <resource>
                 <directory>src/main/resources</directory>

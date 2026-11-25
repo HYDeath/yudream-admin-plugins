@@ -35,6 +35,7 @@ const loadError = ref('')
 const editorOpen = ref(false)
 const saving = ref(false)
 const draft = ref<Partial<ResourceCard>>(emptyCard())
+const coverRevision = ref<Record<string, number>>({})
 const brokenCovers = ref<Record<string, boolean>>({})
 
 function emptyCard(): Partial<ResourceCard> {
@@ -50,19 +51,29 @@ function emptyCard(): Partial<ResourceCard> {
   }
 }
 
+let listRequest = 0
+
 async function load() {
+  const request = ++listRequest
   loading.value = true
   loadError.value = ''
   try {
     const result = await api.cards(page.value, size.value, keyword.value)
+    if (request !== listRequest) return
     cards.value = result.records
     total.value = result.total
+    const lastPage = Math.max(1, Math.ceil(result.total / size.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      await load()
+    }
   }
   catch (error) {
+    if (request !== listRequest) return
     loadError.value = String((error as Error)?.message ?? '加载资源失败')
   }
   finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -117,6 +128,7 @@ async function remove(card: ResourceCard) {
 async function refresh(card: ResourceCard) {
   try {
     await api.refreshCard(card.id)
+    coverRevision.value[card.id] = Date.now()
     const next = { ...brokenCovers.value }
     delete next[card.id]
     brokenCovers.value = next
@@ -128,7 +140,7 @@ async function refresh(card: ResourceCard) {
 }
 
 function cardImage(card: ResourceCard) {
-  const version = String(card.updatedAt ?? '').replace(/\D/g, '').slice(0, 14) || Date.now()
+  const version = coverRevision.value[card.id] ?? encodeURIComponent(card.updatedAt || card.id)
   return `${card.cardUrl || `/api/plugins/qqrobot/resources/${card.id}/card.png`}?v=${version}`
 }
 
@@ -177,26 +189,13 @@ onMounted(() => {
       <YdAlert v-if="loadError" variant="destructive" title="资源加载失败" :description="loadError" />
       <YdLoadingOverlay :loading="loading">
         <div v-if="!cards.length && !loadError && !loading" class="qqrobot-doc-section qqrobot-market-blank">
-          <YdEmpty description="还没有资源。新增后可自动生成卡片图，群聊里直接发图即可。">
+          <YdEmpty :description="keyword.trim() ? '没有匹配的资源。请调整搜索词。' : '还没有资源卡片。'">
             <template #image>
               <div class="qqrobot-market-blank-icon"><span class="i-ri:store-3-line" /></div>
             </template>
-            <YdButton @click="openCreate">新增第一个资源</YdButton>
+            <YdButton v-if="!keyword.trim()" @click="openCreate">新增第一个资源</YdButton>
           </YdEmpty>
-          <div class="qqrobot-market-hints">
-            <div>
-              <strong>封面自动渲染</strong>
-              <span>填好标题、平台与标签，后台用统一卡片模板出图，不需要自己作图。</span>
-            </div>
-            <div>
-              <strong>支持 CE 资源包</strong>
-              <span>卡片内展示物品图标时，会按 CraftEngine 的模型路径解析材质。</span>
-            </div>
-            <div>
-              <strong>群内直接发图</strong>
-              <span>卡片接口公开只读，可直接作为图片消息链接发给 QQ 群或放进图片模板引用。</span>
-            </div>
-          </div>
+
         </div>
         <div v-else class="qqrobot-market-grid">
           <article v-for="card in cards" :key="card.id" class="qqrobot-market-card">

@@ -78,8 +78,22 @@ async function save() {
   }
 }
 
-function setForcedServers(value: string) {
-  draft.value.forcedServers = value.split(/[\n,，]/).map(item => item.trim()).filter(Boolean)
+const serverRows = ref<{ label: string, value: string }[]>([])
+const forcedOptions = computed(() => {
+  const options = new Map(serverRows.value.map(row => [row.value, row]))
+  for (const id of draft.value.forcedServers) {
+    if (!options.has(id)) options.set(id, { value: id, label: id + '（已配置）' })
+  }
+  return [...options.values()]
+})
+
+async function loadServers() {
+  try {
+    const data = await api.servers()
+    serverRows.value = data.servers.map(row => ({ label: row.name || row.id, value: row.id }))
+  } catch {
+    toast.error('服务器列表读取失败，请重新加载')
+  }
 }
 
 function addCommand() {
@@ -100,20 +114,20 @@ function setIgnoredPermissionGroups(value: string) {
 
 
 const messageFields = computed(() => [
-  { key: 'unboundKickMessage', label: '未绑定账号踢出消息', hint: '玩家未绑定就进强制绑定服时看到' },
-  { key: 'bindSuccessMessage', label: '绑定成功消息', hint: '进服聊天栏提示' },
-  { key: 'bindFailMessage', label: '绑定失败消息', hint: '验证码错误或已过期' },
+  { key: 'unboundKickMessage', label: '未绑定账号踢出消息', hint: '进服被拦时看到；可用 #code 指定验证码位置' },
+  { key: 'bindSuccessMessage', label: '绑定成功消息', hint: '群里兑换成功与进服后的提示' },
+  { key: 'bindFailMessage', label: '绑定失败消息', hint: '验证码错误、已过期或超出账号上限' },
   { key: 'unbindSuccessMessage', label: '解绑成功消息', hint: '允许解绑时生效' },
   { key: 'unbindFailMessage', label: '解绑失败消息', hint: '未绑定或参数错误' },
 ] as const)
 
-onMounted(load)
+onMounted(() => { void load(); void loadServers() })
 </script>
 
 <template>
   <div class="qqrobot-page">
     <YdPageHeader title="绑定设置" description="社交账号与游戏账号的绑定方式、验证码与消息模板">
-      <YdButton variant="outline" :disabled="loading || saving" @click="load">重新加载</YdButton>
+      <YdButton variant="outline" :disabled="loading || saving" @click="load(); loadServers()">重新加载</YdButton>
       <YdButton :loading="saving" :disabled="!loaded || loading" @click="save">保存设置</YdButton>
     </YdPageHeader>
     <YdAlert v-if="loadError" variant="destructive" title="设置加载失败" :description="loadError" class="qqrobot-load-error" />
@@ -123,15 +137,14 @@ onMounted(load)
               <YdSelect v-model="draft.bindMode" :options="modeOptions" aria-label="绑定模式" />
               <p class="qqrobot-muted">
                 {{ draft.bindMode === 'dual'
-                  ? '玩家在 QQ 获取验证码后，需进服在聊天栏输入验证码，两边都确认才完成绑定。'
+                  ? '玩家进服时被拦下并拿到验证码，在 QQ 群里发送这串码即完成绑定，随后可正常进服。'
                   : '以社交平台身份为准：QQ 侧通过即视为绑定成功，不再要求游戏内输入验证码。' }}
               </p>
               <div class="qqrobot-grid">
                 <label class="qqrobot-field qqrobot-wide">
                   <span>强制绑定的服务器</span>
-                  <YdTextarea :model-value="draft.forcedServers.join('\n')" :rows="2"
-                    placeholder="每行一个服务器 ID，未绑定的玩家会被踢出"
-                    @update:model-value="setForcedServers(String($event ?? ''))" />
+                  <YdSelect v-model="draft.forcedServers" multiple :options="forcedOptions"
+                    aria-label="强制绑定的服务器" placeholder="选择服务器" />
                   <small class="qqrobot-muted">仅在列表内的服务端执行强制绑定，留空表示全部允许游客进入。</small>
                 </label>
                 <label class="qqrobot-field">
@@ -158,7 +171,7 @@ onMounted(load)
                 </label>
               </div>
             </YdSettingsSection></template>
-<template #code><YdSettingsSection title="验证码" description="验证码由 QQ 侧生成，玩家进服后在聊天栏输入">
+<template #code><YdSettingsSection title="验证码" description="玩家进服时由服务端签发并直接显示在拦截提示里，玩家把它发到 QQ 群完成绑定">
               <div class="qqrobot-grid">
                 <label class="qqrobot-field">
                   <span>生成模式</span>

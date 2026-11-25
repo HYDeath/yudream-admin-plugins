@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "sections": [
+    {"code":"flow","title":"落地流程","fields":[
+      {"key":"enabled","label":"启用注册落地","type":"switch","default":true},
+      {"key":"requireReviewApproved","label":"必须管理员批准后落地","type":"switch","default":true},
+      {"key":"autoCreateSkinProfile","label":"自动创建皮肤站角色","type":"switch","default":true},
+      {"key":"blockRiskReview","label":"风控复核状态阻止自动落地","type":"switch","default":true},
+      {"key":"autoWhitelist","label":"自动加入服务器白名单","type":"switch","default":false,"help":"需要后续配置服务器桥接后才会执行。"},
+      {"key":"autoReward","label":"自动发布新手奖励事件","type":"switch","default":false,"help":"需要奖励发放插件启用后才会执行。"}
+    ]},
+    {"code":"servers","title":"服务器联动","fields":[
+      {"key":"serverIds","label":"目标服务器 ID","type":"tags","default":[],"help":"白名单桥接启用后按此列表执行。"}
+    ]}
+  ]
+}

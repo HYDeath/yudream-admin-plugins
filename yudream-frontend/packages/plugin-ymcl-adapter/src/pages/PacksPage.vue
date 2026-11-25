@@ -2,9 +2,10 @@
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { ManifestFileEntry, PackDoc, PackVersionSummary } from '../types'
-import { YdButton, YdDrawer, YdIcon, YdInput, YdModal, YdPagination, YdResponsiveEnhancedTable, YdTag, YdTextarea, useYdModal, useYdToast } from '@yudream/components'
+import { YdButton, YdFilePicker, YdDrawer, YdIcon, YdInput, YdModal, YdPagination, YdResponsiveEnhancedTable, YdTag, YdTextarea, useYdModal, useYdToast } from '@yudream/components'
 import type { ActionMenuItem, TableColumn } from '@yudream/components'
 import { computed, onMounted, reactive, ref } from 'vue'
+import { createYmclApi } from '../api/ymcl-api'
 import FilePreviewDrawer from '../components/FilePreviewDrawer.vue'
 import JsonViewDrawer from '../components/JsonViewDrawer.vue'
 import { useYmclAdapter } from '../composables/useYmclAdapter'
@@ -136,7 +137,33 @@ async function openVersions(row: PackDoc) {
   }
 }
 
+const deltaFile = ref<File>()
+const deltaPath = ref('')
+const deltaVersion = ref('')
+const publishing = ref(false)
+function selectDelta(files: File[]) {
+  deltaFile.value = files[0]
+  if (files[0]) deltaPath.value = files[0].name.endsWith('.jar') ? 'mods/' + files[0].name : files[0].name
+}
+async function publishFile() {
+  const base = activeVersion.value
+  if (!base || !deltaFile.value || publishing.value) return
+  publishing.value = true
+  try {
+    await createYmclApi(props.sdk).publishFile(base.packId, base.version, deltaVersion.value.trim(), deltaPath.value.trim(), deltaFile.value)
+    toast.success('新版本已保存')
+    manifestDrawer.value = false
+    if (activePack.value) await openVersions(activePack.value)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '发布失败')
+  } finally {
+    publishing.value = false
+  }
+}
 async function openManifest(row: PackVersionSummary) {
+  deltaFile.value = undefined
+  deltaVersion.value = ''
+  deltaPath.value = '' 
   if (!activePack.value) {
     return
   }
@@ -332,6 +359,12 @@ const fileActions: ActionMenuItem<ManifestFileEntry>[] = [
   >
     <YdLoadingOverlay :loading="detailLoading"><div class="ymcl-drawer-body">
       <template v-if="versionDetail">
+        <section v-if="model.canPublish" aria-label="单文件更新">
+          <YdFilePicker label="选择更新文件" @select="selectDelta" />
+          <YdInput v-model="deltaPath" placeholder="实例内目标路径，如 mods/example.jar" />
+          <YdInput v-model="deltaVersion" placeholder="新版本号" />
+          <YdButton :loading="publishing" :disabled="!deltaFile || !deltaPath.trim() || !deltaVersion.trim()" @click="publishFile">发布单文件更新</YdButton>
+        </section>
         <div class="ymcl-action-row">
           <YdTag variant="secondary">不可变版本</YdTag>
           <YdTag variant="outline">{{ fileCount() }} 个文件 · {{ formatSize(totalSize()) }}</YdTag>

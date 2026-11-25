@@ -1,0 +1,5 @@
+name: litebans-query
+displayName: LiteBans快照
+version: 0.1.2
+main: online.yudream.plugin.litebansquery.bootstrap.LitebansQueryPlugin
+description: 仅读取显式导入的 LiteBans 合法公开 API 测试快照，不连接实时服务或数据库。

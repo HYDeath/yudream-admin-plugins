@@ -5,11 +5,7 @@ icon: i-ri:file-text-line
 main: online.yudream.base.plugin.aioffice.bootstrap.AiOfficePlugin
 version: 0.2.1
 menu:
-  # 自定义一级共享分类「办公」：模板/生成/财务/数据集都在分类下
-  category:
-    code: office
-    name: 办公
-    icon: i-ri:briefcase-4-line
-    sort: 52
+  # 一级入口已收敛：模板/生成/财务/数据集归入工具，不再单独占一个图标位
+  category: tools
 softdepend:
   - minecraft-activity-proof

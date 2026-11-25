@@ -6,7 +6,7 @@ main: online.yudream.base.plugin.questionbank.bootstrap.QuestionBankPlugin
 version: 1.4.15
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
-  category: campus
+  category: exam
 # 移动端（YuDream Mobile 宿主）接入声明
 mobile:
   platforms:

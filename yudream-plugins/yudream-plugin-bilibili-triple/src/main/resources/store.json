@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "消息与社区",
+  "tags": ["bilibili", "triple", "like", "coin", "favorite"],
+  "releaseNotes": "0.1.0：首个版本。B站扫码登录、账号绑定、点赞/投币/收藏校验，插件级视频列表和上游风控冷却。"
+}

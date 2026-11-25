@@ -1,0 +1,6 @@
+{
+  "license":"MIT",
+  "category":"支付与钱包",
+  "tags":["reward","wallet","idempotency","audit"],
+  "releaseNotes":"0.1.0：新增奖励事件幂等记录、钱包发放和待发状态。"
+}

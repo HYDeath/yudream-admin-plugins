@@ -2,7 +2,7 @@
 import { YdLoadingOverlay } from '@yudream/components'
 import {computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { YdAction, YdAvatar, YdButton, YdInput, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdToast, type TableColumn } from '@yudream/components'
+import { YdAction, YdAlert, YdAvatar, YdButton, YdEmpty, YdInput, YdLoading, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdToast, type TableColumn } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { createAiChatbotApi } from '../api/ai-chatbot-api'
 import type { ActivityEvent, ActivityFilters, ActivityTimelinePoint, MemoryProfile, ProfileObservation } from '../types'
@@ -43,6 +43,10 @@ const observations = ref<ProfileObservation[]>([])
 const detailLoading = ref(false)
 const analyzing = ref(false)
 const eventPager = reactive({ page: 1, size: 8, total: 0 })
+const usersError = ref('')
+const detailError = ref('')
+let detailRequest = 0
+let eventRequest = 0
 
 const filteredUsers = computed(() => {
   const value = keyword.value.trim().toLowerCase()
@@ -112,8 +116,7 @@ function relativeTime(value?: number) {
   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`
   return formatDateTime(value)
 }
-function activityFilters(): ActivityFilters {
-  const target = profile.value
+function activityFilters(target = profile.value): ActivityFilters {
   const start = new Date()
   start.setDate(start.getDate() - (CALENDAR_WEEKS * 7 - 1))
   start.setHours(0, 0, 0, 0)
@@ -121,7 +124,9 @@ function activityFilters(): ActivityFilters {
 }
 
 async function loadUsers(page = 1) {
+  if (usersLoading.value) return
   usersLoading.value = true
+  usersError.value = ''
   try {
     const result = await api.memoryProfiles(page, userPager.size)
     const records = result.records || []
@@ -130,11 +135,13 @@ async function loadUsers(page = 1) {
     userPager.total = result.total || 0
     if (page === 1 && !selectedId.value && records.length) select(records[0])
   }
-  catch { toast.error('加载用户列表失败') }
+  catch (cause) { usersError.value = cause instanceof Error ? cause.message : '加载用户列表失败'; toast.error(usersError.value) }
   finally { usersLoading.value = false }
 }
 async function select(user: MemoryProfile) {
-  if (!user.id || (selectedId.value === user.id && profile.value)) return
+  if (!user.id || analyzing.value || (selectedId.value === user.id && profile.value)) return
+  const request = ++detailRequest
+  eventRequest += 1
   selectedId.value = user.id
   profile.value = null
   timeline.value = []
@@ -142,27 +149,39 @@ async function select(user: MemoryProfile) {
   observations.value = []
   eventPager.page = 1
   eventPager.total = 0
+  detailError.value = ''
   detailLoading.value = true
   try {
-    profile.value = await api.memoryProfile(user.id)
+    const target = await api.memoryProfile(user.id)
+    if (request !== detailRequest) return
+    profile.value = target
+    const filters = activityFilters(target)
     const results = await Promise.allSettled([
-      api.activityTimeline(activityFilters()),
-      api.activityEvents(activityFilters(), eventPager.page, eventPager.size),
+      api.activityTimeline(filters),
+      api.activityEvents(filters, eventPager.page, eventPager.size),
       api.profileObservations(user.id),
     ])
+    if (request !== detailRequest) return
     const [timelineResult, eventsResult, observationsResult] = results
     if (timelineResult.status === 'fulfilled') timeline.value = timelineResult.value
     if (eventsResult.status === 'fulfilled') { events.value = eventsResult.value.items; eventPager.total = eventsResult.value.total }
     if (observationsResult.status === 'fulfilled') observations.value = observationsResult.value
-    if (results.some(result => result.status === 'rejected')) toast.error('部分互动数据加载失败，已显示可用数据')
+    if (results.some(result => result.status === 'rejected')) detailError.value = '部分互动数据加载失败，已显示可用数据。'
   }
-  catch { toast.error('加载用户画像失败') }
-  finally { detailLoading.value = false }
+  catch (cause) { if (request === detailRequest) detailError.value = cause instanceof Error ? cause.message : '加载用户画像失败' }
+  finally { if (request === detailRequest) detailLoading.value = false }
 }
 async function loadEvents() {
   if (!profile.value) return
-  try { const result = await api.activityEvents(activityFilters(), eventPager.page, eventPager.size); events.value = result.items; eventPager.total = result.total }
-  catch { events.value = []; eventPager.total = 0; toast.error('加载互动事件失败') }
+  const request = ++eventRequest
+  const id = selectedId.value
+  try {
+    const result = await api.activityEvents(activityFilters(), eventPager.page, eventPager.size)
+    if (request !== eventRequest || id !== selectedId.value) return
+    events.value = result.items
+    eventPager.total = result.total
+  }
+  catch { if (request === eventRequest) detailError.value = '加载互动事件失败，请重试。' }
 }
 async function analyze() {
   const target = profile.value
@@ -184,13 +203,15 @@ onMounted(() => loadUsers())
       <YdButton variant="outline" :loading="usersLoading" @click="loadUsers(1)">刷新</YdButton>
     </YdPageHeader>
     <YdPageMain>
+      <YdAlert v-if="usersError" variant="destructive" title="用户列表读取失败" :description="usersError" class="mb-3" />
+      <YdAlert v-if="detailError" variant="destructive" title="画像数据读取未完成" :description="detailError" class="mb-3" />
       <div class="upw-layout">
         <aside class="upw-users">
           <div class="upw-search">
-            <YdInput v-model="keyword" placeholder="搜索昵称 / QQ / 用户标识" class="w-full" />
+            <YdInput v-model="keyword" placeholder="搜索昵称 / 消息身份 / 用户标识" class="w-full" />
           </div>
           <div class="upw-user-list">
-            <YdAction v-for="user in filteredUsers" :key="user.id" type="button" class="upw-user-card" :class="{ active: user.id === selectedId }" @click="select(user)">
+            <YdAction v-for="user in filteredUsers" :key="user.id" type="button" class="upw-user-card" :class="{ active: user.id === selectedId }" :aria-pressed="user.id === selectedId" :disabled="analyzing" @click="select(user)">
               <YdAvatar :src="user.avatar || ''" :fallback="initial(user)" class="upw-avatar" />
               <span class="upw-user-main">
                 <span class="upw-user-name">
@@ -205,11 +226,12 @@ onMounted(() => loadUsers())
               </span>
               <span class="upw-user-time">{{ relativeTime(user.lastActivityAt) }}</span>
             </YdAction>
-            <p v-if="!filteredUsers.length" class="upw-empty small">{{ usersLoading ? '加载中…' : '没有匹配的用户' }}</p>
+            <YdLoading v-if="usersLoading && !users.length" text="正在读取用户列表" />
+            <YdEmpty v-else-if="!filteredUsers.length && !usersError" :description="keyword ? '已加载用户中没有匹配结果' : '暂无用户画像'" />
           </div>
-          <YdAction v-if="hasMore" type="button" class="upw-more" :disabled="usersLoading" @click="loadUsers(userPager.page + 1)">
+          <YdButton v-if="hasMore" variant="ghost" class="w-full" :loading="usersLoading" @click="loadUsers(userPager.page + 1)">
             加载更多（{{ users.length }} / {{ userPager.total }}）
-          </YdAction>
+          </YdButton>
         </aside>
 
         <YdLoadingOverlay :loading="detailLoading" v-if="profile"><div   class="upw-detail">
@@ -220,7 +242,7 @@ onMounted(() => loadUsers())
                 <h2>{{ displayName(profile) }}</h2>
                 <YdTag :variant="profile.enabled === false ? 'secondary' : 'default'">{{ profile.enabled === false ? '画像已停用' : '画像已启用' }}</YdTag>
               </div>
-              <p class="upw-hero-sub">QQ {{ profile.platformUserId || '—' }} · 群 {{ profile.channelId || '—' }} · 最后活跃 {{ relativeTime(profile.lastActivityAt) }}</p>
+              <p class="upw-hero-sub">消息身份 {{ profile.platformUserId || '—' }} · 群 {{ profile.channelId || '—' }} · 最后活跃 {{ relativeTime(profile.lastActivityAt) }}</p>
               <div class="upw-hero-stats">
                 <span>观察 <strong>{{ profile.observedMessageCount ?? 0 }}</strong></span>
                 <span>触发 <strong>{{ profile.replyTriggeredCount ?? 0 }}</strong></span>
@@ -233,7 +255,7 @@ onMounted(() => loadUsers())
               </div>
             </div>
             <div class="upw-hero-actions">
-              <YdButton :loading="analyzing" @click="analyze">重新分析画像</YdButton>
+              <YdButton :loading="analyzing" :disabled="detailLoading" @click="analyze">重新分析画像</YdButton>
               <YdButton variant="link" @click="goMemoryProfiles">管理画像</YdButton>
             </div>
           </section>
@@ -333,7 +355,8 @@ onMounted(() => loadUsers())
             <YdPagination v-model:page="eventPager.page" v-model:size="eventPager.size" :total="eventPager.total" class="mt-3" @page-change="loadEvents" @size-change="loadEvents" />
           </section>
         </div></YdLoadingOverlay>
-        <div v-else class="upw-placeholder">{{ detailLoading ? '加载中…' : '从左侧选择一位用户查看画像分析' }}</div>
+        <YdLoading v-else-if="detailLoading" text="正在读取画像详情" />
+        <YdEmpty v-else :description="detailError ? '请选择该用户重试读取画像' : '从用户列表选择一位用户查看画像分析'" />
       </div>
     </YdPageMain>
   </section>

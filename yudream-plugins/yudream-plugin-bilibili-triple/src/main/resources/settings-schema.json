@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "sections": [
+    { "code": "verification", "title": "核验规则", "fields": [
+      {"key":"enabled","label":"启用三连核验","type":"switch","default":true},
+      {"key":"bvids","label":"宣传视频 BVID","type":"tags","default":[],"help":"最多三个，任意一个完成即可。"},
+      {"key":"coinsRequired","label":"投币要求","type":"number","default":1,"min":1,"max":2},
+      {"key":"proofMinutes","label":"核验结果有效分钟数","type":"number","default":5,"min":1,"max":10},
+      {"key":"sessionMinutes","label":"临时登录有效分钟数","type":"number","default":30,"min":1,"max":60}
+    ]},
+    { "code": "limits", "title": "请求保护", "fields": [
+      {"key":"clickCooldownSeconds","label":"扫码与检测冷却秒数","type":"number","default":10,"min":1,"max":3600},
+      {"key":"windowMax","label":"每用户每分钟次数","type":"number","default":3,"min":1,"max":30},
+      {"key":"pollIntervalSeconds","label":"扫码查询间隔秒数","type":"number","default":3,"min":2,"max":30},
+      {"key":"upstreamGapMillis","label":"上游请求间隔毫秒数","type":"number","default":1200,"min":300,"max":10000},
+      {"key":"riskBaseSeconds","label":"风控初始冷却秒数","type":"number","default":1800,"min":60,"max":86400},
+      {"key":"riskMaxSeconds","label":"风控最大冷却秒数","type":"number","default":21600,"min":60,"max":86400}
+    ]}
+  ]
+}

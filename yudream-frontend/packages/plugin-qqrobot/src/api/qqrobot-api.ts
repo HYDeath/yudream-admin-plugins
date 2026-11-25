@@ -57,9 +57,9 @@ export function createQqRobotApi(sdk: YuDreamPluginSdk) {
     availableGroups: (connectionId: string) =>
       sdk.http.get<{ id: string, name: string }[]>(`/admin/options/groups?connectionId=${encodeURIComponent(connectionId)}`),
 
-    bindings: (page: number, size: number, socialId = '') =>
+    bindings: (page: number, size: number, keyword = '', needsVerification = false, serverId = '') =>
       sdk.http.get<PageResult<BindingRecord>>(
-        `/admin/bindings?page=${page}&size=${size}&socialId=${encodeURIComponent(socialId)}`),
+        `/admin/bindings?page=${page}&size=${size}&keyword=${encodeURIComponent(keyword)}&needsVerification=${needsVerification}&serverId=${encodeURIComponent(serverId)}`),
     deleteBinding: (socialId: string, player: string) =>
       sdk.http.request<{ deleted: boolean }>(
         `/admin/bindings/${encodeURIComponent(socialId)}/${encodeURIComponent(player)}`, { method: 'DELETE' }),
@@ -78,7 +78,9 @@ export function createQqRobotApi(sdk: YuDreamPluginSdk) {
       sdk.http.request<{ refreshed: boolean }>(`/admin/resources/${encodeURIComponent(id)}/refresh`, { method: 'POST' }),
 
     bridge: () => sdk.http.get<BridgeState>('/admin/bridge'),
-    rotateToken: () => sdk.http.request<{ token: string }>('/admin/bridge/rotate-token', { method: 'POST' }),
+    rotateToken: (serverId: string, name: string) =>
+      sdk.http.request<{ id: string, name: string, token: string }>('/admin/bridge/rotate-token',
+        { method: 'POST', data: { serverId, name } }),
     kick: (serverId: string, player: string, message: string) =>
       sdk.http.request<{ sent: boolean }>('/admin/bridge/kick', { method: 'POST', data: { serverId, player, message } }),
 

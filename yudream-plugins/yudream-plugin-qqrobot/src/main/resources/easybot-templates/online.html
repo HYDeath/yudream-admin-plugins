@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>服务器人数</title>
+
+
+  <style>
+/* TEMPLATE_CSS */
+.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+</style>
+  </head>
+  <body>
+    <main class="poster" id="template-root">
+      <img class="poster-bg" id="posterBackground" src="{{background}}" alt="" />
+      <section class="hero">
+        <div>
+          <p class="eyebrow" id="subtitle">Minecraft Server</p>
+          <h1 id="title">服务器在线人数</h1>
+        </div>
+        <div class="summary" data-option="showTotalOnline">
+          <span class="summary-label">在线</span>
+          <strong id="totalOnline">{{total}}</strong>
+        </div>
+      </section>
+
+      <section class="meta-row">
+        <div data-option="showServerCount">
+          <span>服务器</span>
+          <strong id="serverCount">{{serverCount}}</strong>
+        </div>
+        <div data-option="showCurrentTime">
+          <span>更新时间</span>
+          <strong id="updateTime">{{updated}}</strong>
+        </div>
+        <div data-option="showOnlineStatus">
+          <span>状态</span>
+          <strong id="statusText">{{status}}</strong>
+        </div>
+      </section>
+
+      <section class="server-list" id="serverList">
+        {{#each servers}}
+        <article class="server-card">
+          <header class="server-header"><h2>{{name}}</h2><span>{{online}} 人在线</span></header>
+          <div class="player-grid">{{#each players}}
+            <div class="player"><strong>{{name}}</strong></div>
+          {{/each}}</div>
+          <p>{{emptyHint}}</p>
+        </article>
+        {{/each}}
+      </section>
+    </main>
+
+    <svg class="liquid-filter-defs" aria-hidden="true" data-liquid-ignore>
+      <defs id="liquidFilterDefs"></defs>
+    </svg>
+
+
+  </body>
+</html>

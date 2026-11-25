@@ -88,11 +88,16 @@ public class QqRobotHttpFacade {
 
     /** 服务器台账（来自 minecraft-server 插件），供模板配置里的筛选器使用。 */
     public PluginHttpResponse servers() {
-        if (serverData == null) {
-            return PluginHttpResponse.ok(Map.of("servers", List.of(), "available", false));
+        Map<String, Object> variables = serverData == null ? Map.of() :
+                serverData.variables(Map.of("showOnlyOnline", false, "showPlayerList", false));
+        Map<String, Object> rows = new LinkedHashMap<>();
+        if (variables.get("servers") instanceof List<?> catalog) {
+            for (Object value : catalog) {
+                if (value instanceof Map<?, ?> row) rows.put(String.valueOf(row.get("id")), row);
+            }
         }
-        Map<String, Object> variables = serverData.variables(Map.of("showOnlyOnline", false, "showPlayerList", false));
-        return PluginHttpResponse.ok(Map.of("servers", variables.get("servers"), "available", true));
+        settings.bridgeServers().forEach(row -> rows.putIfAbsent(String.valueOf(row.get("id")), row));
+        return PluginHttpResponse.ok(Map.of("servers", List.copyOf(rows.values()), "available", serverData != null || !rows.isEmpty()));
     }
 
     public PluginHttpResponse bindSettings() {
@@ -403,10 +408,14 @@ public class QqRobotHttpFacade {
             int page = intQuery(request, "page", 1);
             int size = intQuery(request, "size", 10);
             String socialId = query(request, "socialId");
-            List<?> rows = socialId == null || socialId.isBlank()
-                    ? bindings.page(page, size)
-                    : bindings.bySocial(socialId, page, size);
-            return PluginHttpResponse.ok(Map.of("records", rows, "total", bindings.count(), "page", page, "size", size));
+            if (socialId != null && !socialId.isBlank()) {
+                return PluginHttpResponse.ok(Map.of("records", bindings.bySocial(socialId, page, size),
+                        "total", bindings.countBySocial(socialId), "page", page, "size", size));
+            }
+            var result = bindings.search(firstNonBlank(query(request, "keyword"), ""),
+                    firstNonBlank(query(request, "serverId"), ""),
+                    "true".equals(query(request, "needsVerification")), page, size);
+            return PluginHttpResponse.ok(Map.of("records", result.records(), "total", result.total(), "page", page, "size", size));
         });
     }
 
@@ -420,11 +429,28 @@ public class QqRobotHttpFacade {
         });
     }
 
+    public PluginHttpResponse proxyAdmission(PluginHttpRequest request) {
+        String presented = request.headers().entrySet().stream()
+                .filter(entry -> "X-QqRobot-Bridge-Token".equalsIgnoreCase(entry.getKey()))
+                .flatMap(entry -> entry.getValue().stream()).findFirst().orElse("");
+        return handle(() -> {
+            var body = read(request);
+            String serverId = body.path("serverId").asText("").trim();
+            if (!bridge.authorized(serverId, presented))
+                return PluginHttpResponse.rawJson(401, Map.of("allowed", false, "message", "服务器凭据无效"));
+            String player = body.path("player").asText("").trim();
+            String uuid = BindingService.canonicalUuid(body.path("uuid").asText(""));
+            if (serverId.isBlank() || serverId.length() > 128 || uuid.isBlank() || player.isBlank() || player.length() > 32) {
+                throw QqRobotException.badRequest("准入请求缺少有效的档案或目标服");
+            }
+            return PluginHttpResponse.rawJson(200, bridge.proxyAdmission(player, uuid, serverId));
+        });
+    }
+
     public PluginHttpResponse bridgeState() {
         try {
             return PluginHttpResponse.ok(Map.of("servers", bridge.snapshot(),
-                    "token", bridge.bridgeToken(), "pendingBindings", codes.pendingCount(),
-                    "tokenPersistent", bridge.tokenPersistent(), "tokenMeta", bridge.tokenMetadata()));
+                    "pendingBindings", codes.pendingCount(), "registered", settings.bridgeServers()));
         } catch (RuntimeException exception) {
             return PluginHttpResponse.json(503, Map.of("message",
                     "桥接状态读取失败：" + (exception.getMessage() == null ? exception.getClass().getSimpleName()
@@ -432,10 +458,12 @@ public class QqRobotHttpFacade {
         }
     }
 
-    public PluginHttpResponse rotateToken() {
-        String operator = "admin";
-        return PluginHttpResponse.ok(Map.of("token", bridge.rotateToken(operator),
-                "metadata", bridge.tokenMetadata()));
+    public PluginHttpResponse rotateToken(PluginHttpRequest request) {
+        return handle(() -> {
+            var body = read(request);
+            return PluginHttpResponse.ok(bridge.issueServerToken(body.path("serverId").asText("").strip(),
+                    body.path("name").asText("").strip()));
+        });
     }
 
     /** 只读通知流：供页面横幅与其他程序轮询令牌变更等事件。 */
@@ -534,9 +562,47 @@ public class QqRobotHttpFacade {
         });
     }
 
+    public PluginHttpResponse originalTemplate(PluginHttpRequest request) {
+        return handle(() -> {
+            String id = pathAt(request, -2);
+            var serverRows = serverData == null ? List.of() : serverData.variables(Map.of("showOnlyOnline", false,
+                    "showPlayerList", true)).get("servers");
+            var snapshots = bridge == null ? List.of() : bridge.snapshot().stream()
+                    .map(row -> {
+                        var metrics = new LinkedHashMap<String, Object>();
+                        for (String key : List.of("serverId", "serverName", "tps", "mspt", "heapUsedMiB", "online", "onlinePlayers")) {
+                            if (row.containsKey(key)) metrics.put(key, row.get(key));
+                        }
+                        return metrics;
+                    }).toList();
+            return PluginHttpResponse.ok(Map.of(
+                    "preview", online.yudream.plugin.qqrobot.application.service.EasyBotImageTemplates.originalPage(id, false),
+                    "form", online.yudream.plugin.qqrobot.application.service.EasyBotImageTemplates.originalPage(id, true),
+                    "servers", serverRows, "snapshots", snapshots));
+        });
+    }
+
+    public PluginHttpResponse originalTemplateAsset(PluginHttpRequest request) {
+        return handle(() -> {
+            String name = lastSegment(request);
+            byte[] content = online.yudream.plugin.qqrobot.application.service.EasyBotImageTemplates.originalAsset(name);
+            String type = name.endsWith(".js") ? "text/javascript; charset=utf-8"
+                    : name.endsWith(".css") ? "text/css; charset=utf-8"
+                    : name.endsWith(".woff2") ? "font/woff2" : "text/plain; charset=utf-8";
+            return new PluginHttpResponse(200, Map.of("Cache-Control", "public, max-age=3600",
+                    "Access-Control-Allow-Origin", "*", "X-Content-Type-Options", "nosniff"), type, content, false);
+        });
+    }
+
     public PluginHttpResponse saveTemplate(PluginHttpRequest request) {
-        return handle(() -> PluginHttpResponse.ok(
-                templates.save(mapper.convertValue(read(request), ImageTemplate.class)).toDocument()));
+        return handle(() -> {
+            JsonNode body = read(request);
+            try {
+                return PluginHttpResponse.ok(templates.save(mapper.convertValue(body, ImageTemplate.class)).toDocument());
+            } catch (IllegalArgumentException exception) {
+                throw QqRobotException.badRequest("模板配置格式无效");
+            }
+        });
     }
 
     public PluginHttpResponse deleteTemplate(PluginHttpRequest request) {

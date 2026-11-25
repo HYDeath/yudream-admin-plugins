@@ -3,7 +3,7 @@ import { YdLoadingOverlay } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { MemoryFact, MemoryProfile } from '../types'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { YdAvatar, YdButton, YdInput, YdPageHeader, YdPageMain, YdPagination, YdTag, YdTextarea, useYdModal, useYdToast } from '@yudream/components'
+import { YdAlert, YdAvatar, YdButton, YdCard, YdInput, YdLoading, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdTag, YdTextarea, useYdModal, useYdToast, type ActionMenuItem, type TableColumn } from '@yudream/components'
 import { createAiChatbotApi } from '../api/ai-chatbot-api'
 import FactsEditor from '../components/FactsEditor.vue'
 import { formatDateTime, formatPercent } from '../utils/format'
@@ -27,6 +27,20 @@ const tagInput = ref('')
 const saving = ref(false)
 const analyzing = ref(false)
 const analyzingAll = ref(false)
+const detailLoading = ref(false)
+const error = ref('')
+const busy = computed(() => saving.value || analyzing.value || analyzingAll.value || detailLoading.value)
+const columns: TableColumn<Profile>[] = [
+  { id: 'identity', header: '用户', fixed: 'left', minWidth: 220 },
+  { id: 'summary', header: '画像摘要', minWidth: 260 },
+  { id: 'enabled', header: '状态', width: 100 },
+  { id: 'activity', header: '最后活动', width: 180 },
+]
+const rowActions: ActionMenuItem<Profile>[] = [
+  { label: '审阅画像', onClick: row => openReview(row), disabled: () => busy.value },
+  { label: row => row.enabled ? '停用' : '启用', onClick: row => toggle(row), disabled: () => busy.value },
+  { label: '删除', danger: true, onClick: row => remove(row), disabled: () => busy.value },
+]
 
 const systemFacts = computed(() => (selected.value?.facts || []).filter(fact => fact.key === SYSTEM_FACT_KEY))
 
@@ -57,11 +71,15 @@ async function analyzeAll() {
 }
 async function load() {
   loading.value = true
+  error.value = ''
   try { const page = await api.memoryProfiles(pager.page, pager.size); rows.value = (page.records || []).map(normalizeProfile); pager.total = page.total || 0 }
-  catch { rows.value = []; pager.total = 0; toast.error('加载记忆画像失败') }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : '加载记忆画像失败'; toast.error(error.value) }
   finally { loading.value = false }
 }
 async function openReview(row: Profile) {
+  if (busy.value) return
+  detailLoading.value = true
+  error.value = ''
   try {
     selected.value = normalizeProfile(await api.memoryProfile(row.id))
     draft.value = { ...selected.value, tags: [...selected.value.tags], facts: [...selected.value.facts] }
@@ -69,9 +87,10 @@ async function openReview(row: Profile) {
     tagInput.value = ''
     view.value = 'review'
   }
-  catch { toast.error('加载画像详情失败') }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : '加载画像详情失败'; toast.error(error.value) }
+  finally { detailLoading.value = false }
 }
-function backToList() { view.value = 'list'; selected.value = null; draft.value = null }
+function backToList() { view.value = 'list'; selected.value = null; draft.value = null; error.value = '' }
 
 function addTag() {
   if (!draft.value) return
@@ -83,10 +102,10 @@ function addTag() {
   tagInput.value = ''
 }
 function removeTag(tag: string) { if (draft.value) draft.value.tags = draft.value.tags.filter(item => item !== tag) }
-function onTagKeydown(event: KeyboardEvent) { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addTag() } }
+function onTagKeydown(event: KeyboardEvent) { if (!event.isComposing && (event.key === 'Enter' || event.key === ',')) { event.preventDefault(); addTag() } }
 
 async function saveProfile() {
-  if (!draft.value) return
+  if (!draft.value || busy.value) return
   const facts = editableFacts.value.map(fact => ({ ...fact, value: (fact.value || '').trim() }))
   if (facts.some(fact => !fact.value)) { toast.error('事实内容不能为空'); return }
   try {
@@ -100,7 +119,7 @@ async function saveProfile() {
   finally { saving.value = false }
 }
 async function analyze() {
-  if (!selected.value) return
+  if (!selected.value || busy.value) return
   analyzing.value = true
   try {
     selected.value = normalizeProfile(await api.analyzeMemoryProfile(selected.value.id))
@@ -112,8 +131,17 @@ async function analyze() {
   finally { analyzing.value = false }
 }
 async function toggle(row: Profile) {
-  try { await api.setMemoryProfileEnabled(row.id, !row.enabled); toast.success(row.enabled ? '画像已停用' : '画像已启用'); await load() }
+  if (busy.value) return
+  saving.value = true
+  try {
+    const saved = await api.setMemoryProfileEnabled(row.id, !row.enabled)
+    if (selected.value?.id === row.id) selected.value.enabled = saved.enabled ?? !row.enabled
+    if (draft.value?.id === row.id) draft.value.enabled = saved.enabled ?? !row.enabled
+    toast.success(saved.enabled === false ? '画像已停用' : '画像已启用')
+    await load()
+  }
   catch { toast.error('更新画像状态失败') }
+  finally { saving.value = false }
 }
 function remove(row: Profile) {
   modal.confirm({
@@ -136,35 +164,46 @@ onMounted(load)
         <YdButton variant="outline" :loading="loading" @click="load">刷新</YdButton>
       </YdPageHeader>
       <YdPageMain>
-        <YdLoadingOverlay :loading="loading" v-if="rows.length"><div   class="mp-grid">
-          <article v-for="row in rows" :key="row.id" class="mp-card">
-            <header class="mp-card-head">
-              <YdAvatar :src="row.avatar || ''" :fallback="initial(row)" class="mp-avatar" />
-              <div class="mp-card-title">
-                <strong>{{ displayName(row) }}</strong>
-                <span class="mp-sub">QQ {{ row.platformUserId || '—' }}</span>
+        <YdAlert v-if="error" variant="destructive" title="画像读取未完成" :description="error" class="mb-3" />
+        <YdLoading v-if="detailLoading" text="正在读取画像详情" />
+        <YdLoadingOverlay :loading="loading || saving || analyzingAll">
+          <YdResponsiveEnhancedTable row-key="id" :columns="columns" :data="rows" :actions="rowActions" empty-text="暂无记忆画像">
+            <template #card="{ row }">
+              <YdCard class="mp-mobile-card">
+                <div class="mp-mobile-identity">
+                  <YdAvatar :src="row.avatar || ''" :fallback="initial(row)" class="mp-avatar" />
+                  <div class="mp-card-title"><strong>{{ displayName(row) }}</strong><span class="mp-sub">消息身份 {{ row.platformUserId || '—' }}</span></div>
+                </div>
+                <div class="mp-table-summary">
+                  <p>{{ row.summary || row.personality || '暂无画像内容，可审阅后生成或维护。' }}</p>
+                  <div v-if="row.tags.length" class="mp-tags"><YdTag v-for="tag in row.tags.slice(0, 4)" :key="tag" variant="secondary">{{ tag }}</YdTag></div>
+                  <span class="mp-sub">事实 {{ row.facts.filter(fact => fact.key !== SYSTEM_FACT_KEY).length }} · 观察 {{ row.observedMessageCount }} · 完成率 {{ formatPercent(row.replyCompletedCount, row.replyTriggeredCount) }}</span>
+                </div>
+                <div class="mp-mobile-status"><YdTag :variant="row.enabled ? 'default' : 'secondary'">{{ row.enabled ? '已启用' : '已停用' }}</YdTag><span class="mp-sub">最后活动 {{ formatDateTime(row.lastActivityAt) }}</span></div>
+                <div class="mp-mobile-actions">
+                  <YdButton variant="outline" :disabled="busy" @click="openReview(row)">审阅画像</YdButton>
+                  <YdButton variant="outline" :disabled="busy" @click="toggle(row)">{{ row.enabled ? '停用' : '启用' }}</YdButton>
+                  <YdButton variant="destructive" :disabled="busy" @click="remove(row)">删除</YdButton>
+                </div>
+              </YdCard>
+            </template>
+            <template #cell-identity="{ row }">
+              <div class="mp-identity">
+                <YdAvatar :src="row.original.avatar || ''" :fallback="initial(row.original)" class="mp-avatar" />
+                <div class="mp-card-title"><strong>{{ displayName(row.original) }}</strong><span class="mp-sub">消息身份 {{ row.original.platformUserId || '—' }}</span></div>
               </div>
-              <YdTag :variant="row.enabled ? 'default' : 'secondary'">{{ row.enabled ? '已启用' : '已停用' }}</YdTag>
-            </header>
-            <p class="mp-summary" :class="{ empty: !row.summary && !row.personality }">{{ row.personality || row.summary || '暂无画像内容，点击审阅后可由 AI 生成或人工维护。' }}</p>
-            <div v-if="row.tags.length" class="mp-tags">
-              <YdTag v-for="tag in row.tags.slice(0, 4)" :key="tag" variant="secondary">{{ tag }}</YdTag>
-              <span v-if="row.tags.length > 4" class="mp-sub">+{{ row.tags.length - 4 }}</span>
-            </div>
-            <div class="mp-meta">
-              <span>事实 {{ row.facts.filter(fact => fact.key !== SYSTEM_FACT_KEY).length }}</span>
-              <span>观察 {{ row.observedMessageCount }}</span>
-              <span>完成率 {{ formatPercent(row.replyCompletedCount, row.replyTriggeredCount) }}</span>
-              <span>{{ formatDateTime(row.lastActivityAt) }}</span>
-            </div>
-            <footer class="mp-actions">
-              <YdButton size="sm" @click="openReview(row)">审阅画像</YdButton>
-              <YdButton size="sm" variant="outline" @click="toggle(row)">{{ row.enabled ? '停用' : '启用' }}</YdButton>
-              <YdButton size="sm" variant="destructive" @click="remove(row)">删除</YdButton>
-            </footer>
-          </article>
-        </div></YdLoadingOverlay>
-        <p v-else class="mp-empty">{{ loading ? '加载中…' : '暂无记忆画像' }}</p>
+            </template>
+            <template #cell-summary="{ row }">
+              <div class="mp-table-summary">
+                <p>{{ row.original.personality || row.original.summary || '暂无画像内容，可审阅后生成或维护。' }}</p>
+                <div v-if="row.original.tags.length" class="mp-tags"><YdTag v-for="tag in row.original.tags.slice(0, 4)" :key="tag" variant="secondary">{{ tag }}</YdTag></div>
+                <span class="mp-sub">事实 {{ row.original.facts.filter(fact => fact.key !== SYSTEM_FACT_KEY).length }} · 观察 {{ row.original.observedMessageCount }} · 完成率 {{ formatPercent(row.original.replyCompletedCount, row.original.replyTriggeredCount) }}</span>
+              </div>
+            </template>
+            <template #cell-enabled="{ row }"><YdTag :variant="row.original.enabled ? 'default' : 'secondary'">{{ row.original.enabled ? '已启用' : '已停用' }}</YdTag></template>
+            <template #cell-activity="{ row }">{{ formatDateTime(row.original.lastActivityAt) }}</template>
+          </YdResponsiveEnhancedTable>
+        </YdLoadingOverlay>
         <YdPagination v-model:page="pager.page" v-model:size="pager.size" :total="pager.total" class="mt-3" @page-change="load" @size-change="load" />
       </YdPageMain>
     </template>
@@ -172,12 +211,13 @@ onMounted(load)
     <template v-else-if="draft && selected">
       <YdPageHeader :title="`${displayName(selected)} 的画像审阅`" description="人工审阅与维护画像内容；AI 生成的内容需确认后再保存。">
         <div class="mp-head-actions">
-          <YdButton variant="outline" :loading="analyzing" @click="analyze">AI 重新分析</YdButton>
-          <YdButton variant="outline" @click="backToList">返回列表</YdButton>
+          <YdButton variant="outline" :disabled="busy" @click="backToList">返回列表</YdButton>
+          <YdButton variant="outline" :loading="analyzing" :disabled="saving" @click="analyze">AI 重新分析</YdButton>
+          <YdButton :loading="saving" :disabled="analyzing || detailLoading" @click="saveProfile">保存画像</YdButton>
         </div>
       </YdPageHeader>
       <YdPageMain>
-        <div class="mp-review">
+        <YdLoadingOverlay :loading="saving || analyzing"><div class="mp-review">
           <aside class="mp-side">
             <div class="mp-side-head">
               <YdAvatar :src="selected.avatar || ''" :fallback="initial(selected)" class="mp-avatar large" />
@@ -185,7 +225,7 @@ onMounted(load)
               <YdTag :variant="selected.enabled ? 'default' : 'secondary'">{{ selected.enabled ? '已启用' : '已停用' }}</YdTag>
             </div>
             <dl class="mp-info">
-              <div><dt>QQ</dt><dd>{{ selected.platformUserId || '—' }}</dd></div>
+              <div><dt>消息身份</dt><dd>{{ selected.platformUserId || '—' }}</dd></div>
               <div><dt>群聊范围</dt><dd>{{ selected.channelId || '—' }}</dd></div>
               <div><dt>观察消息</dt><dd>{{ selected.observedMessageCount }}</dd></div>
               <div><dt>回复触发 / 完成 / 失败</dt><dd>{{ selected.replyTriggeredCount }} / {{ selected.replyCompletedCount }} / {{ selected.replyFailedCount }}</dd></div>
@@ -194,7 +234,7 @@ onMounted(load)
               <div><dt>上次 AI 分析</dt><dd>{{ formatDateTime(selected.lastAnalyzedAt) }}</dd></div>
             </dl>
             <div class="mp-side-actions">
-              <YdButton size="sm" variant="outline" @click="toggle(selected).then(load)">{{ selected.enabled ? '停用画像' : '启用画像' }}</YdButton>
+              <YdButton size="sm" variant="outline" @click="toggle(selected)">{{ selected.enabled ? '停用画像' : '启用画像' }}</YdButton>
               <YdButton size="sm" variant="destructive" @click="remove(selected)">删除画像</YdButton>
             </div>
           </aside>
@@ -233,12 +273,8 @@ onMounted(load)
               </div>
             </section>
 
-            <div class="mp-savebar">
-              <YdButton variant="outline" @click="backToList">取消</YdButton>
-              <YdButton :loading="saving" @click="saveProfile">保存画像</YdButton>
-            </div>
           </div>
-        </div>
+        </div></YdLoadingOverlay>
       </YdPageMain>
     </template>
   </section>

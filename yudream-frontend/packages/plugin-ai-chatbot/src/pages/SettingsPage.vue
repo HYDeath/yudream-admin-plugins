@@ -1,134 +1,315 @@
 <script setup lang="ts">
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { AiAgent, AiProviderOption, GroupPolicy, Option } from '../types'
-import {computed, onMounted, reactive, ref } from 'vue'
-import { YdAction, YdButton, YdCollapsible, YdIcon, YdInput, YdLoadingOverlay, YdNumberField, YdPageHeader, YdSelect, YdSwitch, YdTextarea, YdMultiSelect, YdSettingsLayout, YdSettingsSection } from '@yudream/components'
+import { computed, onMounted, reactive, ref } from 'vue'
+import {
+  YdAlert, YdButton, YdEmpty, YdFilterSelect, YdForm, YdFormItem, YdInput,
+  YdListToolbar, YdLoadingOverlay, YdMultiSelect, YdNumberField, YdPageHeader,
+  YdResponsiveEnhancedTable, YdSelect, YdSettingsLayout, YdSettingsSection,
+  YdSwitch, YdTag, YdTextarea, useYdToast, type ActionMenuItem, type TableColumn,
+} from '@yudream/components'
 import { createAiChatbotApi } from '../api/ai-chatbot-api'
 import { resolveGroupAgentCode, toGroupAgentOptions } from '../config/group-agent-options'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createAiChatbotApi(props.sdk)
+const toast = useYdToast()
 type PolicyForm = Omit<GroupPolicy, 'quietHoursStart' | 'quietHoursEnd'> & { quietHoursStart: string; quietHoursEnd: string }
+const form = reactive<PolicyForm>({ connectionId: '', channelId: '', enabled: true, randomProbability: 0.03, groupContextLimit: 12, personalContextLimit: 16, contextExpansionLimit: 12, cooldownSeconds: 30, hourlyReplyLimit: 30, quietHoursStart: '', quietHoursEnd: '', systemPrompt: '你是 YuDream 群聊助手，回答简短、友好、准确。', persona: '', randomToolCallingEnabled: false, longTermMemoryEnabled: false, semanticMemoryTopK: 5, agentCode: 'builtin-group-chatbot', providerCode: '', modelCode: '', profileProviderCode: '', profileModelCode: '', profileAnalysisMessageCount: 20, profileAutoAnalysisIntervalMinutes: 0, groupToolOpenAccess: true, mentionReplyInjection: '' })
 const saving = ref(false)
 const loading = ref(false)
-const message = ref('')
+const reading = ref(false)
+const groupsLoading = ref(false)
+const ready = ref(false)
+const policyReadFailed = ref(false)
+const error = ref('')
+const groupError = ref('')
 const policies = ref<GroupPolicy[]>([])
-const connections = ref<Option[]>([]), groups = ref<Option[]>([])
+const connections = ref<Option[]>([])
+const groups = ref<Option[]>([])
 const agents = ref<AiAgent[]>([])
 const aiProviders = ref<AiProviderOption[]>([])
-const connectionIds = ref<string[]>([]), channelIds = ref<string[]>([])
+const connectionIds = ref<string[]>([])
+const channelIds = ref<string[]>([])
 const extraGroupId = ref('')
+const keyword = ref('')
+const status = ref('all')
+let groupRequest = 0
+let policyRequest = 0
+
+const activeSection = ref('targets')
+const sectionList = [
+  { icon: 'i-ri:team-line', label: '目标群聊', value: 'targets' },
+  { icon: 'i-ri:chat-3-line', label: '回复与频率', value: 'reply' },
+  { icon: 'i-ri:file-text-line', label: '上下文与人设', value: 'context' },
+  { icon: 'i-ri:user-heart-line', label: '画像分析', value: 'profiles' },
+  { icon: 'i-ri:brain-line', label: '工具与记忆', value: 'memory' },
+]
+const busy = computed(() => loading.value || reading.value || saving.value)
+const canSave = computed(() => ready.value && !busy.value && !groupsLoading.value && !groupError.value && !policyReadFailed.value && connectionIds.value.length > 0 && channelIds.value.length > 0)
 function protocolLabel(item: Option) {
-  if (item.protocol === 'official') {
-    return '官方 QQ'
-  }
-  if (item.protocol === 'milky') {
-    return 'Milky'
-  }
-  return item.platform || '未知平台'
+  return item.protocol === 'official' ? '官方 QQ' : item.protocol === 'milky' ? 'Milky' : item.platform || '未知平台'
 }
+function connectionName(id: string) { return connections.value.find(item => item.id === id)?.name || id }
+function groupName(id: string) { return groups.value.find(item => item.id === id)?.name || id }
 const connectionOptions = computed(() => connections.value.map(item => ({ label: `${item.name}（${protocolLabel(item)}）`, value: item.id })))
 const groupOptions = computed(() => {
-  const known = groups.value.map(item => ({ label: `${item.name}（${item.id}）`, value: item.id }))
-  const knownIds = new Set(known.map(item => item.value))
-  const extras = channelIds.value.filter(id => id && !knownIds.has(id)).map(id => ({ label: id, value: id }))
-  return [...known, ...extras]
+  const options = new Map(groups.value.map(item => [item.id, { label: item.name && item.name !== item.id ? `${item.name}（${item.id}）` : item.id, value: item.id }]))
+  for (const item of policies.value.filter(item => connectionIds.value.includes(item.connectionId))) {
+    if (!options.has(item.channelId)) options.set(item.channelId, { label: item.channelId, value: item.channelId })
+  }
+  for (const id of channelIds.value) if (!options.has(id)) options.set(id, { label: id, value: id })
+  return [...options.values()]
+})
+const targetSummary = computed(() => {
+  if (!connectionIds.value.length || !channelIds.value.length) return '尚未选择保存目标，请先在「目标群聊」选择连接和群聊。'
+  if (connectionIds.value.length === 1 && channelIds.value.length === 1) return `当前目标：${connectionName(connectionIds.value[0])} / ${groupName(channelIds.value[0])}`
+  return `当前目标：${connectionIds.value.length} 个连接 × ${channelIds.value.length} 个群聊，将批量应用同一套配置。`
 })
 const agentOptions = computed(() => toGroupAgentOptions(agents.value))
-const profileProviderOptions = computed(() => [{ label: '跟随对话模型/宿主默认', value: '' }, ...aiProviders.value.map(provider => ({ label: provider.name || provider.code, value: provider.code }))])
-const profileModelOptions = computed(() => {
-  const provider = aiProviders.value.find(item => item.code === form.profileProviderCode)
-  return provider ? provider.models.map(model => ({ label: model.name || model.code, value: model.code })) : []
+const profileProviderOptions = computed(() => [{ label: '跟随对话模型 / 宿主默认', value: '' }, ...aiProviders.value.map(provider => ({ label: provider.name || provider.code, value: provider.code }))])
+const profileModelOptions = computed(() => [
+  { label: '使用供应商默认模型', value: '' },
+  ...(aiProviders.value.find(item => item.code === form.profileProviderCode)?.models || []).map(model => ({ label: model.name || model.code, value: model.code })),
+])
+const filteredPolicies = computed(() => {
+  const text = keyword.value.trim().toLocaleLowerCase()
+  return policies.value.filter(item => (status.value === 'all' || String(item.enabled) === status.value)
+    && (!text || [connectionName(item.connectionId), item.connectionId, item.channelId].some(value => value.toLocaleLowerCase().includes(text))))
+    .sort((a, b) => connectionName(a.connectionId).localeCompare(connectionName(b.connectionId), 'zh-CN', { numeric: true }) || a.channelId.localeCompare(b.channelId, 'zh-CN', { numeric: true }))
 })
-const form = reactive<PolicyForm>({ connectionId: '', channelId: '', enabled: true, randomProbability: 0.03, groupContextLimit: 12, personalContextLimit: 16, contextExpansionLimit: 12, cooldownSeconds: 30, hourlyReplyLimit: 30, quietHoursStart: '', quietHoursEnd: '', systemPrompt: '你是 YuDream 群聊助手，回答简短、友好、准确。', persona: '', randomToolCallingEnabled: false, longTermMemoryEnabled: false, semanticMemoryTopK: 5, agentCode: 'builtin-group-chatbot', providerCode: '', modelCode: '', profileProviderCode: '', profileModelCode: '', profileAnalysisMessageCount: 20, profileAutoAnalysisIntervalMinutes: 0, groupToolOpenAccess: true, mentionReplyInjection: '' })
+const columns: TableColumn<GroupPolicy>[] = [
+  { id: 'target', header: '连接 / 群聊', fixed: 'left', minWidth: 220 },
+  { id: 'enabled', header: '状态', width: 100 },
+  { accessorKey: 'randomProbability', header: '随机回复概率', width: 130 },
+]
+const rowActions: ActionMenuItem<GroupPolicy>[] = [{ label: '读取配置', onClick: item => selectPolicy(item), disabled: () => busy.value || groupsLoading.value }]
 
-function apply(policy: GroupPolicy) { Object.assign(form, policy, { quietHoursStart: policy.quietHoursStart ?? '', quietHoursEnd: policy.quietHoursEnd ?? '' }) }
-async function loadPolicies() { loading.value = true; try { policies.value = await api.policies() } catch (error) { message.value = error instanceof Error ? error.message : '加载配置失败' } finally { loading.value = false } }
-async function loadPolicy() { if (connectionIds.value.length !== 1 || channelIds.value.length !== 1) { message.value = '读取已有配置时请选择一个连接和一个群聊'; return } loading.value = true; try { apply(await api.policy(connectionIds.value[0], channelIds.value[0])); message.value = '' } catch (error) { message.value = error instanceof Error ? error.message : '读取群配置失败' } finally { loading.value = false } }
-async function loadGroups() { channelIds.value = []; extraGroupId.value = ''; groups.value = connectionIds.value.length === 1 ? await api.groups(connectionIds.value[0]) : [] }
+function apply(policy: GroupPolicy) {
+  Object.assign(form, policy, { profileProviderCode: policy.profileProviderCode || '', profileModelCode: policy.profileModelCode || '', mentionReplyInjection: policy.mentionReplyInjection || '', quietHoursStart: policy.quietHoursStart ?? '', quietHoursEnd: policy.quietHoursEnd ?? '' })
+}
+function resetReadState() {
+  policyRequest += 1
+  reading.value = false
+  policyReadFailed.value = false
+  error.value = ''
+}
+async function initialize() {
+  if (busy.value) return
+  loading.value = true
+  ready.value = false
+  error.value = ''
+  try {
+    const [saved, connectionValues, agentValues, providerValues] = await Promise.all([api.policies(), api.connections(), api.agents(), api.aiProviders()])
+    policies.value = saved
+    connections.value = connectionValues
+    agents.value = agentValues
+    aiProviders.value = providerValues
+    form.agentCode = resolveGroupAgentCode(agentOptions.value, form.agentCode)
+    ready.value = true
+  }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : '加载配置和选项失败，请重试后再保存。' }
+  finally { loading.value = false }
+}
+async function loadGroups() {
+  const request = ++groupRequest
+  groupError.value = ''
+  groups.value = []
+  if (!connectionIds.value.length) { groupsLoading.value = false; return }
+  const selectedConnections = [...connectionIds.value]
+  groupsLoading.value = true
+  try {
+    const result = await Promise.all(selectedConnections.map(connectionId => api.groups(connectionId)))
+    if (request === groupRequest) groups.value = [...new Map(result.flat().map(group => [group.id, group])).values()]
+  }
+  catch (cause) {
+    if (request === groupRequest) groupError.value = cause instanceof Error ? cause.message : '加载群聊选项失败'
+  }
+  finally { if (request === groupRequest) groupsLoading.value = false }
+}
+function changeConnections() {
+  resetReadState()
+  channelIds.value = []
+  extraGroupId.value = ''
+  void loadGroups()
+}
+function changeChannels() { resetReadState() }
 function addExtraGroup() {
   const id = extraGroupId.value.trim()
-  if (!id) return
+  if (!id || !connectionIds.value.length || busy.value || groupsLoading.value || !ready.value) return
+  resetReadState()
   if (!channelIds.value.includes(id)) channelIds.value = [...channelIds.value, id]
   extraGroupId.value = ''
 }
-async function loadOptions() { const [connectionValues, agentValues, providerValues] = await Promise.all([api.connections(), api.agents(), api.aiProviders()]); connections.value = connectionValues; agents.value = agentValues; aiProviders.value = providerValues; form.agentCode = resolveGroupAgentCode(agentOptions.value, form.agentCode) }
-async function save() { saving.value = true; message.value = ''; try { const policy = { ...form, quietHoursStart: form.quietHoursStart || null, quietHoursEnd: form.quietHoursEnd || null }; if (connectionIds.value.length && channelIds.value.length) await api.saveBatch(connectionIds.value, channelIds.value, policy); else apply(await api.save(policy)); await loadPolicies(); message.value = '已保存，下一条群消息立即按新策略处理。' } catch (error) { message.value = error instanceof Error ? error.message : '保存失败' } finally { saving.value = false } }
-onMounted(async () => { await Promise.all([loadPolicies(), loadOptions()]) })
-/** 设置页分区：单分区页保持统一骨架 */
-const activeSection = ref('main')
-const sectionList: { icon?: string, label: string, value: string }[] = [
-  { label: "群聊策略", value: 'main' },
-]
-/** 已配置群聊折叠区：默认收起，点击已保存群可读回表单 */
-const configuredOpen = ref(false)
+async function selectPolicy(policy: GroupPolicy) {
+  if (busy.value) return
+  resetReadState()
+  connectionIds.value = [policy.connectionId]
+  channelIds.value = [policy.channelId]
+  extraGroupId.value = ''
+  apply(policy)
+  await loadGroups()
+  toast.success('已读取该群配置，保存目标已同步切换')
+}
+async function loadPolicy() {
+  if (connectionIds.value.length !== 1 || channelIds.value.length !== 1 || busy.value) return
+  const request = ++policyRequest
+  const connectionId = connectionIds.value[0]
+  const channelId = channelIds.value[0]
+  reading.value = true
+  policyReadFailed.value = true
+  error.value = ''
+  try {
+    const policy = await api.policy(connectionId, channelId)
+    if (request !== policyRequest) return
+    apply(policy)
+    policyReadFailed.value = false
+    toast.success('已读取该群配置')
+  }
+  catch (cause) {
+    if (request === policyRequest) error.value = cause instanceof Error ? cause.message : '读取群配置失败，请重试后再保存。'
+  }
+  finally { if (request === policyRequest) reading.value = false }
+}
+async function save() {
+  if (!canSave.value) return
+  const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/
+  if ([form.quietHoursStart, form.quietHoursEnd].some(value => value && !timePattern.test(value))) {
+    error.value = '静默时间请使用 HH:mm 格式，例如 22:30。'
+    activeSection.value = 'reply'
+    return
+  }
+  if (Boolean(form.quietHoursStart) !== Boolean(form.quietHoursEnd)) {
+    error.value = '请同时填写静默开始和结束时间，或同时留空。'
+    activeSection.value = 'reply'
+    return
+  }
+  saving.value = true
+  error.value = ''
+  try {
+    const policy = { ...form, quietHoursStart: form.quietHoursStart || null, quietHoursEnd: form.quietHoursEnd || null }
+    const saved = await api.saveBatch([...connectionIds.value], [...channelIds.value], policy)
+    const updated = new Map(policies.value.map(item => [`${item.connectionId}:${item.channelId}`, item]))
+    for (const item of saved) updated.set(`${item.connectionId}:${item.channelId}`, item)
+    policies.value = [...updated.values()]
+    if (saved.length === 1) apply(saved[0])
+    toast.success('配置已保存，下一条群消息立即按新策略处理')
+  }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : '保存失败，请重试。' }
+  finally { saving.value = false }
+}
+onMounted(initialize)
 </script>
 
 <template>
-  <div class="settings-page-shell">
-  <YdPageHeader title="AI 群聊机器人配置" class="mb-0">
-    <YdButton variant="outline" :loading="loading" @click="loadPolicies">刷新</YdButton>
-    <YdButton :loading="saving" @click="save">保存配置</YdButton>
-  </YdPageHeader>
-  <YdLoadingOverlay :loading="loading">
+  <div class="ac-settings-page">
+    <YdPageHeader title="AI 群聊机器人配置" description="先选择目标群聊，再分区设置回复、上下文、画像和工具；保存会应用所有分区。">
+      <YdButton variant="outline" :loading="loading" :disabled="reading || saving" @click="initialize">重新加载</YdButton>
+      <YdButton :loading="saving" :disabled="!canSave" @click="save">保存配置</YdButton>
+    </YdPageHeader>
+    <div class="ac-settings-notices">
+      <YdAlert v-if="error" variant="destructive" title="配置操作未完成" :description="error" />
+      <p class="ac-target-summary">{{ targetSummary }}</p>
+    </div>
+    <YdLoadingOverlay :loading="loading || reading || saving">
+      <YdSettingsLayout v-model="activeSection" :list="sectionList" surface width-class="max-w-6xl">
+        <template #targets>
+          <YdSettingsSection title="目标群聊" description="读取已有配置会同时切换保存目标。选择多个群聊后，保存会将当前表单批量应用到所选群聊。">
+            <YdForm :model="form" :disabled="busy || !ready" class="ac-settings-form">
+              <div class="ac-form-grid">
+                <YdFormItem label="机器人连接（可多选）">
+                  <YdMultiSelect v-model="connectionIds" :options="connectionOptions" placeholder="选择连接" @change="changeConnections" />
+                </YdFormItem>
+                <YdFormItem label="群聊（可多选）" extra="群聊选项来自所选连接的群消息及已保存配置；多个连接会合并群聊选项，并按连接与群聊组合批量保存。">
+                  <YdMultiSelect v-model="channelIds" :options="groupOptions" placeholder="选择群聊" :disabled="!connectionIds.length || groupsLoading || busy || !ready" @change="changeChannels" />
+                </YdFormItem>
+                <YdFormItem label="补充官方群 openid" extra="官方 QQ 没有历史群列表；无法找到目标群时，可粘贴已知群 openid 添加。">
+                  <div class="ac-inline-input">
+                    <YdInput v-model="extraGroupId" placeholder="输入群 openid" :disabled="!connectionIds.length || groupsLoading || busy || !ready" @keydown.enter.prevent="addExtraGroup" />
+                    <YdButton variant="outline" :disabled="!extraGroupId.trim() || !connectionIds.length || groupsLoading || busy || !ready" @click="addExtraGroup">添加</YdButton>
+                  </div>
+                </YdFormItem>
+              </div>
+            </YdForm>
+            <YdAlert v-if="groupError" variant="destructive" title="群聊选项加载失败" :description="groupError">
+              <YdButton size="sm" variant="outline" :loading="groupsLoading" @click="loadGroups">重试加载群聊</YdButton>
+            </YdAlert>
+            <div class="ac-settings-actions">
+              <YdButton variant="outline" :loading="reading || groupsLoading" :disabled="connectionIds.length !== 1 || channelIds.length !== 1 || busy || !ready || !!groupError" @click="loadPolicy">读取此群配置</YdButton>
+              <span class="ac-field-help">未读取时，当前表单可作为批量配置模板。</span>
+            </div>
+            <YdListToolbar v-model:keyword="keyword" title="已配置群聊" placeholder="搜索连接名称 / 群聊标识">
+              <template #filters>
+                <YdFilterSelect v-model="status" :width="200" :options="[{ label: '全部状态', value: 'all' }, { label: '已启用', value: 'true' }, { label: '已停用', value: 'false' }]" aria-label="配置状态" />
+              </template>
+            </YdListToolbar>
+            <YdResponsiveEnhancedTable :columns="columns" :data="filteredPolicies" :actions="rowActions" :row-key="(row: GroupPolicy) => `${row.connectionId}:${row.channelId}`" empty-text="没有匹配的群配置">
+              <template #cell-target="{ row }">
+                <div class="ac-target-cell"><strong>{{ connectionName(row.original.connectionId) }}</strong><span>{{ row.original.channelId }}</span></div>
+              </template>
+              <template #cell-enabled="{ row }"><YdTag :variant="row.original.enabled ? 'default' : 'secondary'">{{ row.original.enabled ? '已启用' : '已停用' }}</YdTag></template>
+              <template #empty><YdEmpty :description="policies.length ? '没有匹配的群配置' : '尚未保存任何群配置'" /></template>
+            </YdResponsiveEnhancedTable>
+          </YdSettingsSection>
+        </template>
 
-  <YdSettingsLayout
-    v-model="activeSection"
-    :list="sectionList"
-    surface
-    scroll
-    width-class="max-w-[880px]"
-  >
-    <template #main>
-      <YdSettingsSection
-        title="群聊策略"
-        description="连接选择、回复策略与 AI 模型配置。"
-      >
+        <template #reply>
+          <YdSettingsSection title="回复与频率" description="控制机器人启用状态、随机回复频率与静默时段。">
+            <YdForm :model="form" :disabled="busy || !ready" class="ac-settings-form">
+              <YdFormItem label="启用机器人"><YdSwitch v-model="form.enabled" /></YdFormItem>
+              <div class="ac-form-grid">
+                <YdFormItem label="随机回复概率（0–1）"><YdNumberField v-model="form.randomProbability" :min="0" :max="1" :step="0.01" /></YdFormItem>
+                <YdFormItem label="冷却时间（秒）" extra="仅限制随机回复。"><YdNumberField v-model="form.cooldownSeconds" :min="1" :max="3600" /></YdFormItem>
+                <YdFormItem label="每小时回复上限"><YdNumberField v-model="form.hourlyReplyLimit" :min="1" :max="1000" /></YdFormItem>
+                <YdFormItem label="Agent 应用" extra="对话模型和工作流由已发布 Agent 统一编排。"><YdSelect v-model="form.agentCode" :options="agentOptions" placeholder="选择已发布 Agent" /></YdFormItem>
+                <YdFormItem label="静默开始（HH:mm）" extra="开始与结束同时留空时，不启用静默时段。"><YdInput v-model="form.quietHoursStart" placeholder="22:30" /></YdFormItem>
+                <YdFormItem label="静默结束（HH:mm）"><YdInput v-model="form.quietHoursEnd" placeholder="08:00" /></YdFormItem>
+              </div>
+            </YdForm>
+          </YdSettingsSection>
+        </template>
 
-    <form class="grid max-w-4xl gap-4" @submit.prevent="save">
-        <p v-if="message" class="rounded border px-3 py-2 text-sm">{{ message }}</p>
-        <section class="grid gap-3 rounded border p-4">
-          <h3>目标群聊</h3>
-          <div class="grid grid-cols-1 gap-3 md:grid-cols-2"><label class="grid gap-2">机器人连接（可多选）<YdMultiSelect v-model="connectionIds" :options="connectionOptions" placeholder="选择连接" class="w-full" @change="loadGroups" /></label><label class="grid gap-2">群聊（可多选）<YdMultiSelect v-model="channelIds" :options="groupOptions" placeholder="选择群聊" class="w-full" :disabled="connectionIds.length !== 1" /><YdInput v-model="extraGroupId" class="w-full" placeholder="官方群 openid，回车添加" :disabled="connectionIds.length !== 1" @keydown.enter.prevent="addExtraGroup" /><span class="text-xs text-muted-foreground">官方 QQ 没有历史群列表，选项来自本进程收到过的群消息；已保存的群会保留，也可粘贴群 openid。</span></label></div>
-          <div class="flex flex-wrap gap-2"><YdButton type="button" variant="outline" :loading="loading" @click="loadPolicy">读取此群配置</YdButton><YdSwitch v-model="form.enabled">启用机器人</YdSwitch></div>
-        </section>
-        <section class="grid gap-3 rounded border p-4">
-          <h3>回复策略</h3>
-          <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <label class="grid gap-2">随机回复概率（0-1）<YdNumberField v-model="form.randomProbability" :min="0" :max="1" :step="0.01" class="w-full" /></label>
-            <label class="grid gap-2">冷却秒数（仅随机回复）<YdNumberField v-model="form.cooldownSeconds" :min="1" :max="3600" class="w-full" /></label>
-            <label class="grid gap-2">每小时上限<YdNumberField v-model="form.hourlyReplyLimit" :min="1" :max="1000" class="w-full" /></label>
-            <label class="grid gap-2">Agent 应用<YdSelect v-model="form.agentCode" :options="agentOptions" placeholder="选择已发布 Agent" class="w-full" /></label>
-            <label class="grid min-w-0 gap-2">画像分析供应商<YdSelect :model-value="form.profileProviderCode" :options="profileProviderOptions" placeholder="跟随对话模型/宿主默认" class="w-full" @change="(value: unknown) => { form.profileProviderCode = typeof value === 'string' ? value : ''; form.profileModelCode = '' }" /></label>
-            <label class="grid min-w-0 gap-2">画像分析模型<YdSelect v-model="form.profileModelCode" :options="profileModelOptions" placeholder="选择模型" :disabled="!form.profileProviderCode" class="w-full" /></label>
-            <label class="grid gap-2">画像分析消息数<YdNumberField v-model="form.profileAnalysisMessageCount" :min="1" :max="200" /><span class="text-xs text-muted-foreground">每次分析从互动记录与近一天消息库各随机抽取不超过该条数；一键分析全部时证据不足该条数的用户跳过</span></label>
-            <label class="grid gap-2">画像自动更新间隔（分钟）<YdNumberField v-model="form.profileAutoAnalysisIntervalMinutes" :min="0" :max="10080" /><span class="text-xs text-muted-foreground">0 表示关闭；开启后插件每分钟检查一次，对证据充足且距上次分析超过该间隔的用户自动重新分析画像</span></label>
-          </div>
-        </section>
-        <section class="grid gap-3 rounded border p-4"><h3>上下文与人设</h3><div class="grid grid-cols-1 gap-3 md:grid-cols-3"><label class="grid gap-2">群聊上下文条数<YdInput v-model="form.groupContextLimit" type="number" /></label><label class="grid gap-2">个人上下文条数<YdInput v-model="form.personalContextLimit" type="number" /></label><label class="grid gap-2">扩展上下文条数<YdInput v-model="form.contextExpansionLimit" type="number" /></label><label class="grid gap-2">静默开始（HH:mm）<YdInput v-model="form.quietHoursStart" placeholder="22:30" /></label><label class="grid gap-2">静默结束（HH:mm）<YdInput v-model="form.quietHoursEnd" placeholder="08:00" /></label></div><label class="grid gap-2">系统提示词<YdTextarea v-model="form.systemPrompt" :rows="3" /></label><label class="grid gap-2">人设<YdTextarea v-model="form.persona" :rows="2" placeholder="例如：Minecraft 社群管理员，活泼但不过度打扰。" /></label><label class="grid gap-2">@ 回复注入<YdTextarea v-model="form.mentionReplyInjection" :rows="2" placeholder="仅在用户明确 @ 机器人时追加到提示词，例如：优先结合知识库回答并附上来源。" /></label><span class="text-sm text-muted-foreground">工具调用（含 Wiki 求助检索与配图）由所选 Agent 应用的工作流编排统一调度，无需在此配置。</span></section>
-        <section class="grid gap-3 rounded border p-4"><h3>工具调用与长期记忆</h3><div class="flex flex-wrap gap-4"><YdSwitch v-model="form.randomToolCallingEnabled">随机回复时允许调用工具</YdSwitch><YdSwitch v-model="form.longTermMemoryEnabled">启用长期向量记忆</YdSwitch><YdSwitch v-model="form.groupToolOpenAccess">群内开放只读工具（不要求绑定账号权限）</YdSwitch></div><label class="grid max-w-xs gap-2">记忆召回条数<YdNumberField v-model="form.semanticMemoryTopK" :min="1" :max="20" /></label></section>
-      </form>
-      <section class="grid gap-3 rounded border p-4">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h3>已配置群聊</h3>
-          <YdButton type="button" size="sm" variant="outline" @click="configuredOpen = !configuredOpen">
-            {{ configuredOpen ? '收起' : '展开' }}<YdIcon :name="configuredOpen ? 'i-ri:arrow-up-s-line' : 'i-ri:arrow-down-s-line'" />
-          </YdButton>
-        </div>
-        <YdCollapsible v-model="configuredOpen">
-          <div class="grid gap-2">
-            <YdAction v-for="item in policies" :key="`${item.connectionId}:${item.channelId}`" type="button" class="rounded border px-3 py-2 text-left" @click="apply(item)">
-              <span class="block text-sm">{{ item.connectionId }} / {{ item.channelId }}</span>
-              <span class="block text-xs text-muted-foreground">{{ item.enabled ? '已启用' : '已停用' }}，随机 {{ item.randomProbability }}</span>
-            </YdAction>
-            <span v-if="!policies.length" class="text-sm text-muted-foreground">尚未保存任何群配置。</span>
-          </div>
-        </YdCollapsible>
-      </section>
-      </YdSettingsSection>
-    </template>
-  </YdSettingsLayout>
-  </YdLoadingOverlay>
-</div>
+        <template #context>
+          <YdSettingsSection title="上下文与人设" description="设置消息上下文长度，以及机器人回复时使用的提示词。">
+            <YdForm :model="form" :disabled="busy || !ready" class="ac-settings-form">
+              <div class="ac-form-grid">
+                <YdFormItem label="群聊上下文条数"><YdNumberField v-model="form.groupContextLimit" :min="0" :max="32" /></YdFormItem>
+                <YdFormItem label="个人上下文条数"><YdNumberField v-model="form.personalContextLimit" :min="0" :max="32" /></YdFormItem>
+                <YdFormItem label="扩展上下文条数"><YdNumberField v-model="form.contextExpansionLimit" :min="0" :max="32" /></YdFormItem>
+              </div>
+              <YdFormItem label="系统提示词"><YdTextarea v-model="form.systemPrompt" :rows="5" /></YdFormItem>
+              <YdFormItem label="人设"><YdTextarea v-model="form.persona" :rows="3" placeholder="例如：Minecraft 社群管理员，活泼但不过度打扰。" /></YdFormItem>
+              <YdFormItem label="@ 回复注入" extra="仅在用户明确 @ 机器人时追加到提示词。"><YdTextarea v-model="form.mentionReplyInjection" :rows="3" placeholder="例如：优先结合知识库回答并附上来源。" /></YdFormItem>
+            </YdForm>
+          </YdSettingsSection>
+        </template>
 
+        <template #profiles>
+          <YdSettingsSection title="画像分析" description="为用户画像单独选择分析模型，并控制采样数量与自动更新周期。">
+            <YdForm :model="form" :disabled="busy || !ready" class="ac-settings-form">
+              <div class="ac-form-grid">
+                <YdFormItem label="画像分析供应商"><YdSelect :model-value="form.profileProviderCode" :options="profileProviderOptions" @update:model-value="(value: unknown) => { form.profileProviderCode = typeof value === 'string' ? value : ''; form.profileModelCode = '' }" /></YdFormItem>
+                <YdFormItem label="画像分析模型"><YdSelect v-model="form.profileModelCode" :options="profileModelOptions" :disabled="!form.profileProviderCode || busy || !ready" /></YdFormItem>
+                <YdFormItem label="画像分析消息数" extra="从互动记录与近一天消息库各随机抽取不超过该条数；批量分析时跳过证据不足的用户。"><YdNumberField v-model="form.profileAnalysisMessageCount" :min="1" :max="200" /></YdFormItem>
+                <YdFormItem label="画像自动更新间隔（分钟）" extra="0 表示关闭。开启后每分钟检查一次，对证据充足且超过该间隔的用户重新分析画像。"><YdNumberField v-model="form.profileAutoAnalysisIntervalMinutes" :min="0" :max="10080" /></YdFormItem>
+              </div>
+            </YdForm>
+          </YdSettingsSection>
+        </template>
+
+        <template #memory>
+          <YdSettingsSection title="工具与长期记忆" description="工具调用（含 Wiki 检索与配图）由所选 Agent 的工作流统一调度。">
+            <YdForm :model="form" :disabled="busy || !ready" class="ac-settings-form">
+              <YdFormItem label="随机回复时允许调用工具"><YdSwitch v-model="form.randomToolCallingEnabled" /></YdFormItem>
+              <YdFormItem label="群内开放只读工具" extra="开启后，群内成员使用只读工具不要求绑定账号权限。"><YdSwitch v-model="form.groupToolOpenAccess" /></YdFormItem>
+              <YdFormItem label="启用长期向量记忆"><YdSwitch v-model="form.longTermMemoryEnabled" /></YdFormItem>
+              <div class="ac-form-grid">
+                <YdFormItem label="记忆召回条数" extra="启用长期向量记忆时生效。"><YdNumberField v-model="form.semanticMemoryTopK" :min="1" :max="20" :disabled="!form.longTermMemoryEnabled || busy || !ready" /></YdFormItem>
+              </div>
+            </YdForm>
+          </YdSettingsSection>
+        </template>
+      </YdSettingsLayout>
+    </YdLoadingOverlay>
+  </div>
 </template>

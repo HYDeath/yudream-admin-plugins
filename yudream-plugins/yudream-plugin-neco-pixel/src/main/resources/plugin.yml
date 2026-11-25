@@ -6,7 +6,7 @@ main: online.yudream.base.plugin.necopixel.bootstrap.NecoPixelThemePlugin
 version: 2.0.14
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
-  category: appearance
+  category: content
 softdepend:
   - minecraft-server
   - minecraft-activity-proof

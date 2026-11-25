@@ -1,0 +1,5 @@
+name: marriage-lookup
+displayName: 婚契快照
+version: 0.1.0
+main: online.yudream.plugin.marriagelookup.bootstrap.MarriageLookupPlugin
+description: 显式导入的 YG-Marriage 快照的匿名读取；不连接游戏服数据库，公开输出只含玩家名。

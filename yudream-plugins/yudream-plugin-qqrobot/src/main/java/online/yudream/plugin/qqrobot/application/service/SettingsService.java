@@ -23,6 +23,23 @@ public class SettingsService {
         this.documents = documents;
     }
 
+    private static final String BRIDGE_SERVERS = "qqrobot-bridge-servers";
+
+    public List<java.util.Map<String, Object>> bridgeServers() {
+        return documents.findAll(BRIDGE_SERVERS, 1, 10000).stream()
+                .map(row -> java.util.Map.<String, Object>of("id", row.get("id"), "name", row.get("name")))
+                .toList();
+    }
+
+    public void saveBridgeServer(String id, String name, String digest) {
+        documents.save(BRIDGE_SERVERS, id, java.util.Map.of("id", id, "name", name, "digest", digest));
+    }
+
+    public String bridgeDigest(String id) {
+        return documents.findById(BRIDGE_SERVERS, id)
+                .map(row -> String.valueOf(row.get("digest"))).orElse("");
+    }
+
     public BindSettings bindSettings() {
         return documents.findById(COLLECTION, BIND_ID)
                 .map(BindSettings::fromDocument)
@@ -136,6 +153,13 @@ public class SettingsService {
         return documents.findAll(COLLECTION, 1, 10_000).stream()
                 .filter(document -> String.valueOf(document.getOrDefault("id", "")).startsWith(GROUP_PREFIX))
                 .count();
+    }
+
+    public List<GroupSettings> chatRelayGroups(String serverId) {
+        return documents.findByField(COLLECTION, "relayServerId", serverId, 1, 100).stream()
+                .map(GroupSettings::fromDocument)
+                .filter(group -> group.enabled() && !group.relayConnectionId().isBlank())
+                .toList();
     }
 
     private void validate(BindSettings settings) {

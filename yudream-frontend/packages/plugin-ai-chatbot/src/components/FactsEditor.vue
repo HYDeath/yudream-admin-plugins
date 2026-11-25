@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed } from 'vue'
-import { YdAction, YdButton, YdCheckbox, YdInput, YdSelect, YdSlider } from '@yudream/components'
+import { YdButton, YdCheckbox, YdEmpty, YdIcon, YdInput, YdSelect, YdSlider } from '@yudream/components'
 import type { MemoryFact } from '../types'
 
 const MAX_FACTS = 30
@@ -25,9 +25,9 @@ function confidencePercent(fact: MemoryFact) { return Math.round((fact.confidenc
   <div class="fe">
     <div v-for="(fact, index) in facts" :key="index" class="fe-row">
       <div class="fe-line">
-        <YdSelect :model-value="fact.key" :options="KEY_OPTIONS" class="fe-select" @update:model-value="patch(index, { key: String($event) })" />
-        <YdInput :model-value="fact.value" class="fe-value" placeholder="事实内容，例如：喜欢 Java" maxlength="500" @update:model-value="patch(index, { value: String($event) })" />
-        <YdAction type="button" class="fe-delete" title="删除事实" @click="remove(index)">×</YdAction>
+        <YdSelect :model-value="fact.key" :options="KEY_OPTIONS" class="fe-select" :aria-label="`第 ${index + 1} 条事实类型`" @update:model-value="patch(index, { key: String($event) })" />
+        <YdInput :model-value="fact.value" class="fe-value" :aria-label="`第 ${index + 1} 条事实内容`" placeholder="事实内容，例如：喜欢 Java" maxlength="500" @update:model-value="patch(index, { value: String($event) })" />
+        <YdButton type="button" size="icon" variant="ghost" class="fe-remove" :aria-label="`删除第 ${index + 1} 条事实`" @click="remove(index)"><YdIcon name="morph:x" /></YdButton>
       </div>
       <div class="fe-sub">
         <span class="fe-label">置信度</span>
@@ -36,7 +36,7 @@ function confidencePercent(fact: MemoryFact) { return Math.round((fact.confidenc
         <YdCheckbox :model-value="fact.approved ?? true" class="fe-approved" @update:model-value="value => patch(index, { approved: Boolean(value) })">已批准</YdCheckbox>
       </div>
     </div>
-    <p v-if="!facts.length" class="fe-empty">暂无事实，点击下方按钮添加</p>
+    <YdEmpty v-if="!facts.length" description="暂无事实，可添加需要维护的用户信息。" />
     <div class="fe-footer">
       <YdButton size="sm" variant="outline" :disabled="full" @click="add">添加事实</YdButton>
       <span class="fe-count">{{ facts.length }} / {{ MAX_FACTS }}</span>

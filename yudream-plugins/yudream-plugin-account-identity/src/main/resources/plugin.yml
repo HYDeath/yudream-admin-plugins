@@ -1,0 +1,8 @@
+name: account-identity
+displayName: 账号身份
+description: 统一站点用户、QQ、B站、正版 UUID、皮肤角色和 YGLogin 离线档案的身份关联。
+icon: i-ri:link
+main: online.yudream.base.plugin.accountidentity.bootstrap.AccountIdentityPlugin
+version: 0.1.0
+menu:
+  category: social

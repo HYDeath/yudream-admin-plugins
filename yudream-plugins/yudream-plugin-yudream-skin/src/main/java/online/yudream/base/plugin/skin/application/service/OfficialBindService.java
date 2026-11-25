@@ -47,6 +47,8 @@ public class OfficialBindService {
     private final PluginSecretStore secrets;
     private final java.util.function.Supplier<String> redirectOrigin;
     private final online.yudream.base.plugin.skin.infrastructure.official.OfficialTextureImporter textureImporter;
+    // All binding mutations and refreshes share the service monitor. No per-UUID lock registry.
+    private String syncCursor = "";
 
     public OfficialBindService(OfficialBindDocumentRepository binds, YuDreamSkinRepository players,
                                PluginSecretStore secrets, java.util.function.Supplier<String> redirectOrigin) {
@@ -57,7 +59,7 @@ public class OfficialBindService {
         this.textureImporter = new online.yudream.base.plugin.skin.infrastructure.official.OfficialTextureImporter(players);
     }
 
-    public Map<String, Object> settings() {
+    public synchronized Map<String, Object> settings() {
         Map<String, Object> body = new LinkedHashMap<>(binds.settings());
         body.put("redirectUri", redirectUriOrNull());
         body.put("clientSecretConfigured", configuredClientSecret() != null);
@@ -69,9 +71,15 @@ public class OfficialBindService {
     }
 
     /** clientSecret 仅在传入非空值时更新；留空表示保持现有凭据不变。 */
-    public Map<String, Object> saveSettings(boolean enabled, String clientId, String clientSecret) {
+    public synchronized Map<String, Object> saveSettings(boolean enabled, String clientId, String clientSecret) {
         if (enabled && (clientId == null || clientId.isBlank())) {
             throw new IllegalArgumentException("启用正版绑定必须先填写 Azure 应用 client_id（public client + PKCE）");
+        }
+        String normalizedClientId = clientId == null ? "" : clientId.trim();
+        if (!normalizedClientId.equals(binds.settings().get("clientId"))
+                && binds.findActiveBinds().stream().anyMatch(bind ->
+                    METHOD_MICROSOFT_OAUTH.equals(bind.verificationMethod()))) {
+            throw new IllegalArgumentException("现有 Microsoft OAuth 绑定仍属于当前 Azure client_id，请先解绑再更换应用");
         }
         if (enabled) {
             assertSecretStoreWritable();
@@ -94,7 +102,7 @@ public class OfficialBindService {
     }
 
     /** 发起绑定：安全校验 → 生成 state/verifier → 返回官方授权页 URL。 */
-    public Map<String, Object> start(String ownerId, long now) {
+    public synchronized Map<String, Object> start(String ownerId, long now) {
         Map<String, Object> settings = binds.settings();
         if (!Boolean.TRUE.equals(settings.get("enabled"))) {
             throw new IllegalArgumentException("正版绑定未开放（管理面未启用或未配置 Azure 应用）");
@@ -108,7 +116,7 @@ public class OfficialBindService {
         String state = randomHex(16);
         String verifier = randomHex(48);
         String challenge = base64Url(claimSha256(verifier.getBytes(StandardCharsets.UTF_8)));
-        binds.saveState(state, ownerId, verifier, now + STATE_TTL);
+        binds.saveState(state, ownerId, verifier, now + STATE_TTL, clientId);
         MicrosoftIdentityChain chain = chain(clientId);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("authorizeUrl", chain.authorizeUrl(state, challenge));
@@ -117,7 +125,7 @@ public class OfficialBindService {
     }
 
     /** 官方回调（公开端点）：一次性 state 兑换 code → 全链验证 → 落绑定与官方角色。 */
-    public Map<String, Object> callback(String state, String code, long now) {
+    public synchronized Map<String, Object> callback(String state, String code, long now) {
         Map<String, Object> settings = binds.settings();
         if (!Boolean.TRUE.equals(settings.get("enabled"))) {
             throw new IllegalArgumentException("正版绑定未开放");
@@ -126,6 +134,10 @@ public class OfficialBindService {
         Optional<Map<String, Object>> stateDoc = binds.consumeState(state == null ? "" : state, now);
         if (stateDoc.isEmpty()) {
             throw new IllegalArgumentException("绑定会话无效、已过期或已被使用");
+        }
+        Object stateClientId = stateDoc.get().get("clientId");
+        if (stateClientId != null && !stateClientId.equals(settings.get("clientId"))) {
+            throw new IllegalArgumentException("Azure 应用已更换，请重新发起正版绑定");
         }
         String ownerId = String.valueOf(stateDoc.get().get("ownerId"));
         String verifier = String.valueOf(stateDoc.get().get("codeVerifier"));
@@ -145,6 +157,10 @@ public class OfficialBindService {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new IllegalArgumentException("Microsoft 未返回 refresh_token，无法启用自带续签；请确认 Azure 应用允许 offline_access 后重试");
         }
+        if (binds.findBindsByOwner(ownerId).stream()
+                .anyMatch(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()))) {
+            throw new IllegalArgumentException("已存在生效中的正版绑定，请先解绑");
+        }
         assertOfficialBindAvailable(ownerId, profile, now);
         // 先探测安全存储可用性，避免创建官方角色后才发现无法续签。
         assertSecretStoreWritable();
@@ -163,7 +179,7 @@ public class OfficialBindService {
      * 已有生效绑定且官方 UUID 一致时视为会话续推（刷新直通会话与角色名快照），不一致拒绝；
      * 会话凭据入 SecretStore，续签依赖启动器重新登录推送（本通道无 Microsoft refresh_token）。
      */
-    public Map<String, Object> bindOfficialFromLauncher(String ownerId, String accessToken, Long expiresAt) {
+    public synchronized Map<String, Object> bindOfficialFromLauncher(String ownerId, String accessToken, Long expiresAt) {
         Map<String, Object> settings = binds.settings();
         if (!Boolean.TRUE.equals(settings.get("enabled"))) {
             throw new IllegalArgumentException("正版绑定未开放（管理面未启用）");
@@ -193,10 +209,11 @@ public class OfficialBindService {
                 throw new IllegalArgumentException("已存在生效中的正版绑定（"
                         + bind.officialNameLast() + "），请先解绑后再绑定其他账号");
             }
+            assertOfficialBindAvailable(ownerId, profile, now);
             assertSecretStoreWritable();
             syncOfficialPlayer(ownerId, profile, now);
             storeLauncherSession(profile.id(), accessToken.trim(), expires);
-            saved = binds.saveBind(bind.withName(profile.name(), bind.xuid(), false));
+            saved = binds.saveBind(bind.withName(profile.name(), bind.xuid(), bind.msRefreshStored()));
         } else {
             assertOfficialBindAvailable(ownerId, profile, now);
             assertSecretStoreWritable();
@@ -211,7 +228,7 @@ public class OfficialBindService {
         return body;
     }
 
-    public Map<String, Object> status(String ownerId) {
+    public synchronized Map<String, Object> status(String ownerId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("settingsEnabled", Boolean.TRUE.equals(binds.settings().get("enabled")));
         binds.findBindsByOwner(ownerId).stream()
@@ -224,7 +241,7 @@ public class OfficialBindService {
     }
 
     /** 解绑：删除续签凭据、释放官方 UUID 角色和默认角色引用；纹理资产仍按内容寻址保留。 */
-    public void unbind(String ownerId) {
+    public synchronized void unbind(String ownerId) {
         binds.findBindsByOwner(ownerId).stream()
                 .filter(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()))
                 .forEach(bind -> {
@@ -246,7 +263,7 @@ public class OfficialBindService {
     }
 
     /** 正版会话直通（自带续签）：用 SecretStore 的 refresh token 静默重领官方 access_token。 */
-    public Map<String, Object> mintOfficialSession(String ownerId) {
+    public synchronized Map<String, Object> mintOfficialSession(String ownerId) {
         OfficialBind bind = binds.findBindsByOwner(ownerId).stream()
                 .filter(item -> OfficialBind.STATUS_ACTIVE.equals(item.status()))
                 .findFirst()
@@ -259,19 +276,15 @@ public class OfficialBindService {
         String refreshToken = safeStore(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX)
                 .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
                 .orElseThrow(() -> new IllegalArgumentException("续签凭据缺失，请重新发起一次正版绑定"));
-        MicrosoftIdentityChain.TokenGrant grant = chain.refresh(refreshToken);
+        MicrosoftIdentityChain.TokenGrant grant = refreshAndPersist(chain, bind, refreshToken);
         MicrosoftIdentityChain.OfficialSession session = chainLogin(chain, grant);
         if (!bind.officialUuid().equalsIgnoreCase(session.profile().id())) {
             disableBindingAndReleasePlayer(bind);
             throw new IllegalArgumentException("续签账号与已绑定正版角色不一致，已停用绑定，请重新授权");
         }
-        String rotatedRefresh = grant.refreshToken() == null || grant.refreshToken().isBlank()
-                ? refreshToken : grant.refreshToken();
         assertOfficialBindAvailable(ownerId, session.profile(), System.currentTimeMillis());
         syncOfficialPlayer(ownerId, session.profile(), System.currentTimeMillis());
         binds.saveBind(bind.withName(session.profile().name(), bind.xuid(), true));
-        safeStore(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX,
-                rotatedRefresh.getBytes(StandardCharsets.UTF_8));
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("accountKind", "microsoft-java");
         body.put("minecraftAccessToken", session.accessToken());
@@ -281,6 +294,101 @@ public class OfficialBindService {
             body.put("msAccount", grant.accountHint());
         }
         return body;
+    }
+
+    /**
+     * 后台定时同步：刷新生效中绑定的官方档案，修正角色名与皮肤漂移（玩家在官方侧改名/换肤）。
+     * 单条失败不影响其余绑定，返回本轮统计。
+     */
+    public synchronized Map<String, Object> syncBoundProfiles(int limit) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("同步数量必须大于零");
+        }
+        Map<String, Object> stats = new LinkedHashMap<>();
+        if (!Boolean.TRUE.equals(binds.settings().get("enabled"))) {
+            stats.put("skipped", true);
+            stats.put("scanned", 0);
+            stats.put("refreshed", 0);
+            stats.put("failed", 0);
+            return stats;
+        }
+        int scanned = 0;
+        int refreshed = 0;
+        int failed = 0;
+        var active = binds.findActiveBinds().stream()
+                .sorted(java.util.Comparator.comparing(OfficialBind::officialUuid)).toList();
+        String cursor = syncCursor;
+        var ordered = java.util.stream.Stream.concat(
+                active.stream().filter(bind -> bind.officialUuid().compareTo(cursor) > 0),
+                active.stream().filter(bind -> bind.officialUuid().compareTo(cursor) <= 0)).toList();
+        for (OfficialBind bind : ordered) {
+            if (scanned >= Math.min(limit, 200) || Thread.currentThread().isInterrupted()) {
+                break;
+            }
+            syncCursor = bind.officialUuid();
+            scanned++;
+            try {
+                if (refreshBoundProfile(bind)) {
+                    refreshed++;
+                }
+            } catch (RuntimeException ignored) {
+                failed++;
+            }
+        }
+        stats.put("skipped", false);
+        stats.put("scanned", scanned);
+        stats.put("refreshed", refreshed);
+        stats.put("failed", failed);
+        return stats;
+    }
+
+    /** 刷新单条绑定：令牌轮换写回 SecretStore，官方 UUID 不一致时停用绑定。 */
+    private boolean refreshBoundProfile(OfficialBind bind) {
+        if (METHOD_LAUNCHER_SESSION.equals(bind.verificationMethod())) {
+            Map<String, Object> session = mintLauncherSession(bind);
+            MicrosoftIdentityChain.OfficialProfile profile = verifiedProfile(
+                    String.valueOf(session.get("minecraftAccessToken")));
+            if (!bind.officialUuid().equalsIgnoreCase(profile.id())) {
+                disableBindingAndReleasePlayer(bind);
+                return false;
+            }
+            assertOfficialBindAvailable(bind.ownerId(), profile, System.currentTimeMillis());
+            syncOfficialPlayer(bind.ownerId(), profile, System.currentTimeMillis());
+            binds.saveBind(bind.withName(profile.name(), bind.xuid(), bind.msRefreshStored()));
+            return true;
+        }
+        if (!METHOD_MICROSOFT_OAUTH.equals(bind.verificationMethod()) || !bind.msRefreshStored()) {
+            return false;
+        }
+        String refreshToken = safeStore(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX)
+                .map(bytes -> new String(bytes, StandardCharsets.UTF_8))
+                .orElse(null);
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return false;
+        }
+        MicrosoftIdentityChain chain = chain(String.valueOf(binds.settings().get("clientId")));
+        MicrosoftIdentityChain.TokenGrant grant = refreshAndPersist(chain, bind, refreshToken);
+        MicrosoftIdentityChain.OfficialSession session = chainLogin(chain, grant);
+        long now = System.currentTimeMillis();
+        if (!bind.officialUuid().equalsIgnoreCase(session.profile().id())) {
+            disableBindingAndReleasePlayer(bind);
+            return false;
+        }
+        assertOfficialBindAvailable(bind.ownerId(), session.profile(), now);
+        syncOfficialPlayer(bind.ownerId(), session.profile(), now);
+        binds.saveBind(bind.withName(session.profile().name(), bind.xuid(), true));
+        return true;
+    }
+
+    private MicrosoftIdentityChain.TokenGrant refreshAndPersist(MicrosoftIdentityChain chain,
+                                                                OfficialBind bind, String refreshToken) {
+        MicrosoftIdentityChain.TokenGrant grant = chain.refresh(refreshToken);
+        // Rotation must survive a later Xbox/profile/import failure.
+        if (grant.refreshToken() != null && !grant.refreshToken().isBlank()) {
+            safeStore(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX,
+                    grant.refreshToken().getBytes(StandardCharsets.UTF_8));
+        }
+        return grant;
     }
 
     /** 启动器推送会话的所有权验证：access_token 直连官方 profile（404 = 无 Java profile）。 */
@@ -377,7 +485,8 @@ public class OfficialBindService {
 
     /** 同步正版角色名与官方皮肤；皮肤导入失败不影响已验证的账号绑定。 */
     private void syncOfficialPlayer(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now) {
-        String skinHash = textureImporter.importOfficialSkin(profile.skinUrl(), profile.skinModel(), ownerId, profile.name())
+        String skinHash = profile.skinUrl() == null || profile.skinUrl().isBlank() ? null
+                : textureImporter.importOfficialSkin(profile.skinUrl(), profile.skinModel(), ownerId, profile.name())
                 .orElseGet(() -> players.findPlayerByUuid(profile.id()).map(SkinPlayer::skinHash).orElse(null));
         players.savePlayer(new SkinPlayer(profile.id(), ownerId, profile.name(),
                 profile.name().toLowerCase(java.util.Locale.ROOT), skinHash, null, null, now,

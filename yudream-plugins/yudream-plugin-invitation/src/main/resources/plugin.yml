@@ -1,0 +1,11 @@
+name: invitation
+displayName: 邀请系统
+description: 邀请关系、有效在线门槛、里程碑状态与奖励事件联动。
+icon: i-ri:user-add-line
+main: online.yudream.base.plugin.invitation.bootstrap.InvitationPlugin
+version: 0.1.0
+menu:
+  category: social
+softdepend:
+  - account-risk
+  - reward-delivery

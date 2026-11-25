@@ -38,6 +38,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * 不在日志或前端回显。
  */
 public class BridgeHub {
+    private online.yudream.plugin.qqrobot.application.service.WebsiteGameBinding websiteBinding;
+
+    public void attachWebsiteBinding(online.yudream.plugin.qqrobot.application.service.WebsiteGameBinding value) {
+        this.websiteBinding = value;
+    }
     public static final String PATH = "/bridge";
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -52,7 +57,6 @@ public class BridgeHub {
     private final ItemCardRenderer items;
     private final PluginSecretStore secrets;
     private final java.util.function.Consumer<String> notice;
-    private volatile String token;
     private final online.yudream.plugin.qqrobot.application.service.AvatarService avatars = new online.yudream.plugin.qqrobot.application.service.AvatarService(true);
 
     public BridgeHub(SettingsService settings, BindCodeService codes, BindingService bindings,
@@ -65,109 +69,51 @@ public class BridgeHub {
         this.items = items;
         this.secrets = secrets;
         this.notice = notice == null ? message -> { } : notice;
+		bindings.onUnbound(record -> {
+			codes.cancelPlayer(record.playerName());
+			broadcast("bind.invalidated", Map.of("player", record.playerName(), "uuid", record.playerUuid()));
+		});
     }
 
-    public boolean authorized(String token) {
-        return token != null && !token.isBlank() && token.equals(bridgeToken());
-    }
-
-    public String bridgeToken() {
-        String cached = token;
-        if (cached != null) {
-            return cached;
-        }
-        synchronized (this) {
-            if (token != null) {
-                return token;
-            }
-            String stored = null;
-            try {
-                stored = secrets.get("bridge-token")
-                        .map(String::new)
-                        .filter(value -> !value.isBlank())
-                        .orElse(null);
-            } catch (RuntimeException exception) {
-                // 宿主未配置密钥存储（如缺少 YUDREAM_CREDENTIAL_KEY）时降级为进程内令牌，
-                // 页面不应因为拿不到令牌而 500。
-                secretPersistent = false;
-            }
-            if (stored != null) {
-                token = stored;
-                return token;
-            }
-            String value = randomToken();
-            token = value;
-            try {
-                secrets.put("bridge-token", value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                secretPersistent = true;
-            } catch (RuntimeException exception) {
-                secretPersistent = false;
-            }
-            generatedAt = Instant.now();
-            // 通知流是公开只读接口，令牌片段同样属于凭证信息，只写“已生成”，不写指纹。
-            notice.accept("令牌|桥接令牌已自动生成，请到「桥接」页复制并同步到服务端插件 config.yml；"
-                    + (secretPersistent ? "" : "密钥存储不可用，重启后台后令牌会变化。"));
-            return token;
+    private static String digest(String token) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(token.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
-    private volatile boolean secretPersistent = true;
-    private volatile Instant generatedAt = Instant.now();
-    private volatile String rotatedBy = "";
-
-    /** 令牌指纹：只暴露前后各 4 位，其他程序用它确认“换的是哪一个”而不用拿明文。 */
-    public static String fingerprint(String value) {
-        if (value == null || value.length() < 12) {
-            return "****";
-        }
-        return value.substring(0, 4) + "…" + value.substring(value.length() - 4);
+    public boolean authorized(String id, String supplied) {
+        if (id == null || id.isBlank() || id.length() > 128 || supplied == null || supplied.length() != 43) return false;
+        String expected = settings.bridgeDigest(id);
+        return java.security.MessageDigest.isEqual(expected.getBytes(java.nio.charset.StandardCharsets.US_ASCII),
+                digest(supplied).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
 
-    public Map<String, Object> tokenMetadata() {
-        String value = bridgeToken();
-        Map<String, Object> meta = new java.util.LinkedHashMap<>();
-        meta.put("fingerprint", fingerprint(value));
-        meta.put("persistent", secretPersistent);
-        meta.put("generatedAt", generatedAt.toString());
-        if (!rotatedBy.isBlank()) {
-            meta.put("rotatedBy", rotatedBy);
-        }
-        return meta;
-    }
-
-    /** 令牌是否已持久化；false 表示重启后服务端插件需要重新配置令牌。 */
-    public boolean tokenPersistent() {
-        return secretPersistent;
-    }
-
-    private static String randomToken() {
+    public synchronized Map<String, String> issueServerToken(String id, String name) {
+        if (name.isBlank() || name.length() > 128 || id.length() > 128)
+            throw QqRobotException.badRequest("请选择服务器或填写服务器名称");
+        String key = id.isBlank() ? java.util.UUID.randomUUID().toString() : id;
         byte[] bytes = new byte[32];
         new java.security.SecureRandom().nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    public String rotateToken() {
-        return rotateToken("");
-    }
-
-    public String rotateToken(String operator) {
-        synchronized (this) {
-            String value = randomToken();
-            try {
-                secrets.put("bridge-token", value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                secretPersistent = true;
-            } catch (RuntimeException exception) {
-                secretPersistent = false;
+        String value = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        settings.saveBridgeServer(key, name, digest(value));
+        for (BridgeSession session : List.copyOf(sessions.values())) {
+            if (session.serverId().equals(key)) {
+                sessions.remove(session.id(), session);
+                session.close(1008, "本服令牌已轮换");
             }
-            token = value;
-            generatedAt = Instant.now();
-            rotatedBy = operator == null ? "" : operator;
-            sessions.values().forEach(session -> session.close(1008, "桥接令牌已轮换"));
-            notice.accept("令牌|桥接令牌已轮换"
-                    + (rotatedBy.isBlank() ? "" : "，操作人 " + rotatedBy)
-                    + "；已连接的服务端会被断开，需更新 config.yml 后重连。");
-            return value;
         }
+        return Map.of("id", key, "name", name, "token", value);
+    }
+
+    public synchronized void authenticateAndOpen(PluginWsSession socket, String id, String name, String supplied) {
+        if (!authorized(id, supplied)) {
+            socket.close(4401, "服务器或令牌无效");
+            return;
+        }
+        open(socket, id, name);
     }
 
     public void open(PluginWsSession socket, String serverId, String serverName) {
@@ -223,8 +169,10 @@ public class BridgeHub {
                 case "bind.verify" -> handleBindVerify(session, requestId, data);
                 case "bind.unbind" -> handleUnbind(session, requestId, data);
                 case "bind.query" -> handleQuery(session, requestId, data);
+                case "bind.admission" -> handleAdmission(session, requestId, data);
                 case "player.quit" -> handleQuit(session, data);
                 case "player.card" -> handleCard(session, data);
+                case "chat.game" -> groups.relayFromGame(session.serverId(), text(data, "player"), text(data, "message"));
                 case "inventory.render" -> handleInventory(session, requestId, data);
                 case "inventory.error" -> handleInventoryError(requestId, data);
                 case "papi.result" -> handlePapiResult(requestId, data);
@@ -306,6 +254,16 @@ public class BridgeHub {
         return sessions.values().stream().filter(session -> session.serverId().equals(serverId)).findFirst();
     }
 
+    public void relayFromGroup(String groupId, String connectionId, String sender, String message) {
+        if (connectionId == null || message.startsWith("/") || message.length() > 240
+                || message.matches("[0-9]{4,12}")) return;
+        settings.configuredGroup(groupId).filter(group -> group.enabled() && !group.relayServerId().isBlank()
+                && connectionId.equals(group.relayConnectionId()))
+                .flatMap(group -> session(group.relayServerId()))
+                .ifPresent(target -> write(target, frame("chat.qq",
+                        Map.of("message", "[QQ群] " + sender + "：" + message))));
+    }
+
     public void broadcast(String type, Map<String, Object> data) {
         String payload = frame(type, data);
         sessions.values().forEach(session -> write(session, payload));
@@ -335,55 +293,237 @@ public class BridgeHub {
         });
     }
 
-    private void handleBindRequest(BridgeSession session, String requestId, JsonNode data) {
-        String player = text(data, "player");
-        String socialId = text(data, "socialId");
-        String socialName = text(data, "socialName");
+    private synchronized void handleBindRequest(BridgeSession session, String requestId, JsonNode data) {
+		String player = BindingService.normalizePlayer(text(data, "player"), settings.bindSettings().forbidChinese());
+		if (playerBinding(data).isPresent()) {
+			handleQuery(session, requestId, data);
+			return;
+		}
         BindSettings current = settings.bindSettings();
-        BindCodeService.PendingCode code = codes.issue(player, session.serverId(), socialId, socialName, current);
+        String uuid = trustedUuid(data);
+        BindCodeService.PendingCode code = uuid.isBlank()
+                ? codes.issue(player, session.serverId(), "", "", current)
+                : codes.forAdmission(player, uuid, session.serverId(), current);
         write(session, frame("bind.code", Map.of(
                 "requestId", nullToEmpty(requestId),
                 "player", player,
                 "code", code.code(),
                 "expiresAt", code.expiresAt().toString(),
                 "commonPrefix", current.commonPrefix(),
-                "keyword", current.bindKeyword()
+                "keyword", current.bindKeyword(),
+                // 踢出文案由后台统一渲染，服务端只负责显示：管理员改模板即可改玩家看到的提示。
+                "kickMessage", redeemInstruction(current, code.code(), player)
         )));
     }
 
-    private void handleBindVerify(BridgeSession session, String requestId, JsonNode data) {
-        String code = text(data, "code");
-        String player = text(data, "player");
-        String socialId = text(data, "socialId");
-        String socialName = text(data, "socialName");
-        Optional<BindCodeService.PendingCode> pending = codes.takeForPlayer(code, player, session.serverId());
-        if (pending.isEmpty()) {
-            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", false,
-                    "player", player, "message", "绑定码无效、已过期或与玩家不匹配")));
-            return;
-        }
-        BindCodeService.PendingCode value = pending.get();
-        if (value.socialId() == null || value.socialId().isBlank()) {
-            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", false,
-                    "player", player, "message", "请先在 QQ 账号服务群发送「绑定 游戏ID」申请绑定码")));
-            return;
-        }
-        try {
-            var record = bindings.bind(value.socialId(), value.socialName(), player, session.serverId(),
-                    value.groupId(), value.connectionId());
-            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", true,
-                    "player", record.playerName(), "socialId", record.socialId(),
-                    "message", renderMessage(settings.bindSettings().bindSuccessMessage(), record.socialId(), player))));
-            runBindCommands(session, record.playerName(), record.socialId(), record.socialName());
-            if (groups != null && settings.bindSettings().renameOnBindSuccess()) {
-                groups.syncCard(record.connectionId(), record.groupId(), record.socialId(), "", Map.of(), bindings, true);
+    private synchronized void handleAdmission(BridgeSession session, String requestId, JsonNode data) {
+        if (requestId.isBlank()) return;
+        var decision = evaluateAdmission(text(data, "player"), trustedUuid(data), session.serverId());
+        write(session, frame("bind.admission.result", Map.of("requestId", requestId,
+                "allowed", decision.allowed(), "message", decision.message())));
+    }
+
+    public AdmissionDecision proxyAdmission(String player, String uuid, String serverId) {
+        if (!settings.bindSettings().isForced(serverId)) return new AdmissionDecision(true, "");
+        return evaluateAdmission(player, BindingService.canonicalUuid(uuid), serverId);
+    }
+
+    public record AdmissionDecision(boolean allowed, String message) {}
+
+    private synchronized AdmissionDecision evaluateAdmission(String player, String uuid, String serverId) {
+        if (!uuid.isBlank() && websiteBinding != null) {
+            try {
+                var primary = websiteBinding.primaryAdmission(player, uuid);
+                if (primary.isPresent()) return new AdmissionDecision(primary.get(),
+                        primary.get() ? "" : "官网主号当前未获准入，请返回官网查看审核状态。");
+            } catch (RuntimeException | LinkageError error) {
+                return new AdmissionDecision(false, "官网主号审核暂不可用，请稍后重试。");
             }
-        } catch (QqRobotException exception) {
-            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", false,
-                    "message", renderMessage(settings.bindSettings().bindFailMessage(), socialId, player)
-                            .replace("#why", exception.getMessage()))));
+        }
+        var existing = uuid.isBlank() ? Optional.<BindingRecord>empty() : bindings.findByPlayerUuid(uuid);
+        if (existing.isPresent() && websiteBinding != null && !websiteBinding.reviewAllows(existing.get())) {
+            return new AdmissionDecision(false, "当前账号尚未通过官网注册审核，请返回官网查看审核状态。");
+        }
+        boolean allowed = existing.isPresent();
+        String websiteHint = "";
+        if (!allowed && !uuid.isBlank() && websiteBinding != null) {
+            try {
+                allowed = websiteBinding.initialBinding(player, uuid, serverId).isPresent();
+            } catch (QqRobotException exception) {
+                websiteHint = "\n&c" + exception.getMessage();
+            } catch (RuntimeException exception) {
+                websiteHint = "\n&c官网身份暂不可查询，请稍后重试。";
+            }
+        }
+        String message = "";
+        if (!allowed) {
+            BindSettings current = settings.bindSettings();
+            if (uuid.isBlank()) {
+                message = "&c服务器暂时无法验证游戏身份，请联系管理员。";
+            } else {
+                message = renderMessage(current.unboundKickMessage(), "", player).replace("#code", "")
+                        + "\n&f新玩家请在官网完成注册和 QQ 验证。";
+                if (BindSettings.MODE_DUAL.equals(current.bindMode())) {
+                    try {
+                        var code = codes.forAdmission(player, uuid, serverId, current);
+                        message = redeemInstruction(current, code.code(), player)
+                                + "\n&f新玩家也可在官网完成注册和 QQ 验证。";
+                    } catch (QqRobotException exception) {
+                        message += "\n&c" + exception.getMessage();
+                    }
+                }
+            }
+        }
+        return new AdmissionDecision(allowed, message + websiteHint);
+    }
+
+    private static String trustedUuid(JsonNode data) {
+        String uuid = text(data, "uuid");
+        return data.path("trustedIdentity").asBoolean(false)
+                && uuid.matches("(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+                ? uuid.toLowerCase(java.util.Locale.ROOT) : "";
+    }
+
+    private Optional<BindingRecord> playerBinding(JsonNode data) {
+        if (data.has("uuid")) return bindings.findByPlayerUuid(trustedUuid(data));
+        return bindings.findByPlayer(text(data, "player"));
+    }
+
+    /**
+     * 玩家进服被拦时看到的完整提示。模板里写了 {@code #code} 就只做替换，
+     * 没写就把验证码和「在群里发送」的说明追加在后面，避免旧配置漏掉验证码。
+     */
+    private String redeemInstruction(BindSettings bind, String code, String player) {
+        String template = bind.unboundKickMessage() == null ? "" : bind.unboundKickMessage();
+        String rendered = renderMessage(template, "", player).replace("#code", code);
+        if (template.contains("#code")) {
+            return rendered;
+        }
+        String hint = "&8[&a!&8] &f请加入 QQ 群并发送验证码：&a" + code
+                + "\n&8[&a!&8] &7" + bind.codeTtlMinutes() + " 分钟内有效，发送后重新进入服务器即可。";
+        return rendered + (rendered.isBlank() ? "" : "\n") + hint.replace('&', '§');
+    }
+
+    /** 该验证码是否由一个已连入的服务端签发、且尚未兑换。 */
+    public Optional<BindCodeService.PendingCode> pendingCode(String rawCode) {
+        if (codes == null || rawCode == null || rawCode.isBlank()) {
+            return Optional.empty();
+        }
+		return codes.peek(rawCode).filter(code -> !code.serverId().isBlank() && code.socialId().isBlank());
+    }
+
+    /**
+     * 群内兑换验证码：服务端在玩家进服时签发验证码，玩家把它发到群里完成绑定。
+     *
+     * <p>与 {@link #handleBindVerify} 的方向相反：那条是「群里拿码、游戏内兑」，
+     * 这条是「游戏内拿码、群里兑」。两条共用同一份 {@link BindCodeService}，
+     * 一个码只能被兑走一次，先到的方向生效。</p>
+     *
+     * <p>兑换成功后立刻向签发该码的服务端推送 {@code bind.released}，
+     * 服务端据此把玩家标记为已绑定并放行。</p>
+     *
+     * @return 空表示没有这个待兑换的验证码，调用方应继续按普通指令处理
+     */
+	public Optional<RedeemResult> redeem(String rawCode, String socialId, String socialName,
+			String groupId, String connectionId) {
+		return redeem(rawCode, socialId, socialName, groupId, connectionId, "");
+	}
+
+	public synchronized Optional<RedeemResult> redeem(String rawCode, String socialId, String socialName,
+			String groupId, String connectionId, String protocol) {
+		if (socialId == null || socialId.isBlank()) {
+			return Optional.of(new RedeemResult(false, "无法识别发送者身份，请重新发送验证码。", "", ""));
+		}
+		return codes.takeFromServer(rawCode).map(value -> completeBinding(value, socialId, socialName,
+				groupId, connectionId, protocol, value.serverId(), value.playerUuid()));
+	}
+
+	/** 仅显式信任模式允许消息身份直接认领玩家名；双向模式必须完成验证码确认。 */
+	public synchronized RedeemResult bindTrusted(String player, String socialId, String groupId,
+			String connectionId, String protocol) {
+		BindSettings current = settings.bindSettings();
+		if (!BindSettings.MODE_TRUST.equals(current.bindMode())) {
+			throw QqRobotException.conflict("双向模式须在游戏中确认验证码");
+		}
+		var value = new BindCodeService.PendingCode("", player, "", socialId, "", groupId,
+				connectionId, Instant.now(), current, protocol);
+		return completeBinding(value, socialId, "", groupId, connectionId, protocol, "", "");
+	}
+
+	private RedeemResult completeBinding(BindCodeService.PendingCode value, String socialId, String socialName,
+			String groupId, String connectionId, String protocol, String serverId, String uuid) {
+		BindingService.BindOutcome outcome;
+		BindSettings current = settings.bindSettings();
+		try {
+			if (websiteBinding != null && !websiteBinding.reviewAllows(socialId, protocol, connectionId, groupId)) {
+                throw QqRobotException.conflict("请先关联官网账号并通过注册审核");
+            }
+            outcome = bindings.bindWithResult(socialId, socialName, value.playerName(), serverId,
+					groupId, connectionId, protocol, uuid);
+		} catch (QqRobotException exception) {
+			return new RedeemResult(false, renderMessage(current.bindFailMessage(), socialId, value.playerName())
+					.replace("#why", exception.getMessage()), value.playerName(), socialId);
+		}
+		BindingRecord record = outcome.record();
+		codes.cancelPlayer(record.playerName());
+		String message = renderMessage(current.bindSuccessMessage(), record.socialId(), record.playerName());
+		broadcast("bind.released", Map.of("player", record.playerName(), "socialId", record.socialId(),
+				"socialName", record.socialName(), "message", message));
+		// Persistence has succeeded. Delivery/card failures must never restore the code or repeat rewards.
+		if (outcome.created()) {
+			try {
+				runBindCommandsOn(serverId, record.playerName(), record.socialId(), record.socialName());
+				syncCard(record);
+			} catch (RuntimeException exception) {
+				notice.accept("绑定|绑定已保存，但成功联动未完成，请检查服务端与消息连接。");
+			}
+		}
+		return new RedeemResult(true, message, record.playerName(), record.socialId());
+	}
+
+    public synchronized void unlinkSiteAlt(Long owner, String player) {
+        var row = bindings.siteRecords(owner).stream().filter(record -> record.playerName().equalsIgnoreCase(player))
+                .findFirst().orElseThrow(() -> QqRobotException.notFound("找不到这个小号"));
+        unbindOwned(row.socialId(), row.protocol(), row.connectionId(), row.groupId(), row.playerName());
+    }
+
+    public synchronized void bindSiteAlt(Long owner, String player) {
+        var outcome = websiteBinding.addProfile(owner, player);
+        if (outcome.created()) {
+            try { syncCard(outcome.record()); }
+            catch (RuntimeException error) { notice.accept("绑定|绑定已保存，群名片同步未完成"); }
         }
     }
+
+    private void syncCard(BindingRecord record) {
+		if (groups != null && settings.bindSettings().renameOnBindSuccess()) {
+			groups.syncCard(record.connectionId(), record.groupId(), record.socialId(), "", Map.of(), bindings, true);
+		}
+	}
+
+    /** 兑换结果；{@code success=false} 时 {@code message} 是给群的失败文案。 */
+    public record RedeemResult(boolean success, String message, String player, String socialId) {
+    }
+
+    private void runBindCommandsOn(String serverId, String player, String socialId, String socialName) {
+        session(serverId).ifPresent(target -> runBindCommands(target, player, socialId, socialName));
+    }
+
+	private synchronized void handleBindVerify(BridgeSession session, String requestId, JsonNode data) {
+		String player = text(data, "player");
+		var pendingCode = codes.takeForPlayer(text(data, "code"), player, session.serverId());
+		if (pendingCode.isEmpty()) {
+			write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "action", "bind",
+					"success", false, "player", player, "message", "绑定码无效、已过期或与玩家不匹配")));
+			return;
+		}
+		var value = pendingCode.get();
+		RedeemResult result = completeBinding(value, value.socialId(), value.socialName(), value.groupId(),
+				value.connectionId(), value.protocol(), session.serverId(), trustedUuid(data));
+		write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "action", "bind",
+				"success", result.success(), "player", result.player(), "socialId", result.socialId(),
+				"message", result.message())));
+	}
 
     /**
      * 绑定成功联动命令：后台配置里每行一条，{@code $player/$account/$name}
@@ -403,29 +543,48 @@ public class BridgeHub {
         }
     }
 
-    private void handleUnbind(BridgeSession session, String requestId, JsonNode data) {
-        BindSettings current = settings.bindSettings();
-        if (!current.allowUnbind()) {
-            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", false,
-                    "message", "管理员已关闭解绑")));
+	public synchronized Optional<BindingRecord> unbindOwned(String socialId, String protocol,
+			String connectionId, String groupId, String player) {
+		if (!settings.bindSettings().allowUnbind()) throw QqRobotException.conflict("管理员已关闭解绑");
+		var removed = bindings.unbindOwned(socialId, protocol, connectionId, groupId, player);
+		removed.ifPresent(record -> {
+			try { syncCard(record); }
+			catch (RuntimeException exception) { notice.accept("解绑|绑定已解除，但群名片同步未完成。"); }
+		});
+		return removed;
+	}
+
+	private synchronized void handleUnbind(BridgeSession session, String requestId, JsonNode data) {
+		String player = text(data, "player");
+		BindSettings current = settings.bindSettings();
+		if (!current.allowUnbind()) {
+			write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "action", "unbind",
+					"player", player, "success", false, "message", "管理员已关闭解绑")));
+			return;
+		}
+		// The authenticated game bridge proves its actual player; it cannot nominate a QQ owner.
+		var previous = bindings.findByPlayerUuid(trustedUuid(data));
+        boolean removed = false;
+        try {
+            if (previous.isPresent()) {
+                var row = previous.get();
+                removed = unbindOwned(row.socialId(), row.protocol(), row.connectionId(), row.groupId(), row.playerName()).isPresent();
+            }
+        } catch (QqRobotException error) {
+            write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "action", "unbind",
+                    "player", player, "success", false, "message", error.getMessage())));
             return;
         }
-        String socialId = text(data, "socialId");
-        String player = text(data, "player");
-        var previous = bindings.find(socialId, player);
-        boolean removed = bindings.unbind(socialId, player);
-        if (removed && previous.isPresent() && groups != null && settings.bindSettings().renameOnBindSuccess()) {
-            BindingRecord record = previous.get();
-            groups.syncCard(record.connectionId(), record.groupId(), record.socialId(), "", Map.of(), bindings, true);
-        }
-        write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "success", removed,
-                "message", renderMessage(removed ? current.unbindSuccessMessage() : current.unbindFailMessage(),
-                socialId, player).replace("#why", removed ? "" : "未找到绑定记录"))));
-    }
+		write(session, frame("bind.result", Map.of("requestId", nullToEmpty(requestId), "action", "unbind",
+				"player", player, "success", removed,
+				"message", renderMessage(removed ? current.unbindSuccessMessage() : current.unbindFailMessage(),
+				previous.map(BindingRecord::socialId).orElse(""), player)
+						.replace("#why", removed ? "" : "未找到绑定记录"))));
+	}
 
     private void handleQuery(BridgeSession session, String requestId, JsonNode data) {
         String player = text(data, "player");
-        var record = bindings.findByPlayer(player);
+        var record = playerBinding(data);
         ObjectNode result = mapper.createObjectNode();
         result.put("requestId", nullToEmpty(requestId));
         result.put("player", player);
@@ -524,6 +683,14 @@ public class BridgeHub {
      * @param index  潜影盒序号，0 表示全部
      */
     public Optional<PendingRender> requestContainer(String player, String action, int index) {
+        return requestContainer(player, "", action, index);
+    }
+
+    public Optional<PendingRender> requestContainer(String player, String uuid, String action, int index) {
+        return requestContainer(player, uuid, action, index, "");
+    }
+
+    public Optional<PendingRender> requestContainer(String player, String uuid, String action, int index, String serverId) {
         String type = switch (action) {
             case "inventory" -> "inventory";
             case "ender_chest" -> "ender_chest";
@@ -534,10 +701,12 @@ public class BridgeHub {
             return Optional.empty();
         }
         for (BridgeSession session : sessions.values().stream()
+                .filter(session -> serverId.isBlank() || serverId.equals(session.serverId()))
                 .sorted(java.util.Comparator.comparing(session -> !hasPlayer(session, player))).toList()) {
             if (!session.open()) continue;
             Map<String, Object> data = new java.util.LinkedHashMap<>();
             data.put("player", player);
+            data.put("uuid", uuid);
             data.put("type", type);
             data.put("index", index);
             String requestId = java.util.UUID.randomUUID().toString();

@@ -105,7 +105,7 @@ class JoinVerificationServiceTest {
 
     @Test
     void websiteAdmissionCannotBeBypassedByAnswerOrAi() {
-        for (boolean approved : List.of(false, true)) {
+        for (var decision : JoinVerificationService.Decision.values()) {
             InMemoryDocuments documents = new InMemoryDocuments();
             AutomationPolicyService policies = new AutomationPolicyService(documents);
             policies.saveDefaults(new AutomationPolicy("website-bot", "", true, false, "", true,
@@ -115,10 +115,22 @@ class JoinVerificationServiceTest {
             documents.save("automation-policy-default", "website-bot", saved);
             AtomicReference<String> method = new AtomicReference<>();
             FrameworkServices framework = framework("website-bot", true, method, new AtomicReference<>(), "ALLOW", documents);
-            new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> approved)
+            new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> decision)
                     .handle(new PluginEvent("", "group_request", "milky", "member", "review-group", "allow", null, null,
-                            Map.of("requestId", "web-" + approved), "GROUP_JOIN_REQUEST", Map.of(), "website-bot", "self", "web-" + approved));
-            assertEquals(approved ? "set_group_add_request" : null, method.get());
+                            Map.of("requestId", "web-" + decision), "GROUP_JOIN_REQUEST", Map.of(), "website-bot", "self", "web-" + decision));
+            assertEquals(decision == JoinVerificationService.Decision.UNDECIDED ? null : "set_group_add_request", method.get());
+        }
+    }
+
+    @Test void officialMemberRequiresTheVerifiedGroupAndConnection() {
+        var expected = new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity(
+                "official", "member_openid", "local-qa", "app", "group", "connection");
+        assertTrue(WebsiteAdmissionService.matches(expected, expected));
+        for (var other : List.of(
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "other", "connection"),
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "group", "other"),
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "user_openid", "local-qa", "app", "group", "connection"))) {
+            assertTrue(!WebsiteAdmissionService.matches(other, expected));
         }
     }
 

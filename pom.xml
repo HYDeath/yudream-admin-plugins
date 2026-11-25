@@ -91,10 +91,16 @@
         <module>yudream-plugins/yudream-plugin-account-identity</module>
         <module>yudream-plugins/yudream-plugin-account-risk</module>
         <module>yudream-plugins/yudream-plugin-registration-review</module>
+        <module>yudream-plugins/yudream-plugin-registration-provision</module>
     </modules>
 
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>online.yudream.plugins</groupId>
+                <artifactId>yudream-plugin-registration-provision</artifactId>
+                <version>0.3.2</version>
+            </dependency>
             <dependency>
                 <groupId>online.yudream.plugins</groupId>
                 <artifactId>yudream-plugin-bilibili-triple</artifactId>

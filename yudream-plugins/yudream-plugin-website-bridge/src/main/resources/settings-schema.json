@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "code": "status",
+      "title": "在线状态探测",
+      "description": "首页状态卡通过 Minecraft 状态协议直接查询游戏服，不依赖 minecraft-server 插件。",
+      "fields": [
+        { "key": "status.enabled", "label": "启用状态探测", "type": "switch", "default": true },
+        { "key": "status.cacheSeconds", "label": "结果缓存秒数", "type": "number", "default": 30, "min": 5, "max": 600, "help": "公开页每次刷新都会触发探测，缓存用于保护游戏服。" },
+        { "key": "status.timeoutMillis", "label": "探测超时（毫秒）", "type": "number", "default": 3000, "min": 500, "max": 10000 }
+      ]
+    },
+    {
+      "code": "content",
+      "title": "内容展示",
+      "description": "管理团队墙与建筑图集来自显式导入的快照。",
+      "fields": [
+        { "key": "staff.enabled", "label": "展示管理团队墙", "type": "switch", "default": true },
+        { "key": "gallery.enabled", "label": "展示建筑图集", "type": "switch", "default": true }
+      ]
+    }
+  ]
+}

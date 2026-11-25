@@ -1,0 +1,8 @@
+name: account-risk
+displayName: 账号风控
+description: 统一收集 QQ、B站、正版和离线身份关联信号，提供风险决策和人工复核基础能力。
+icon: i-ri:shield-check-line
+main: online.yudream.base.plugin.accountrisk.bootstrap.AccountRiskPlugin
+version: 0.1.0
+menu:
+  category: social

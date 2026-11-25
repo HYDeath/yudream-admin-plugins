@@ -1,0 +1,9 @@
+{
+  "name": "@yudream/plugin-bilibili-triple",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "build": "vite build", "typecheck": "vue-tsc --noEmit --pretty false --skipLibCheck --ignoreDeprecations 6.0" },
+  "dependencies": { "@yudream/components": "catalog:", "@yudream/plugin-sdk": "catalog:", "qrcode": "^1.5.4", "vue": "catalog:" },
+  "devDependencies": { "@vitejs/plugin-vue": "catalog:", "@vue/tsconfig": "catalog:", "typescript": "catalog:", "vite": "catalog:", "vue-tsc": "catalog:" }
+}

@@ -82,6 +82,14 @@ public class GroupService {
         return settings.countGroups();
     }
 
+    public void relayFromGame(String serverId, String player, String message) {
+        if (message.isBlank() || serverId.isBlank()) return;
+        for (var group : settings.chatRelayGroups(serverId)) {
+            send(group.relayConnectionId(), group.groupId(), "[游戏] " + player + "："
+                    + message.substring(0, Math.min(240, message.length())));
+        }
+    }
+
     public GroupSettings save(GroupSettings group) {
         return settings.saveGroup(group);
     }
@@ -182,7 +190,7 @@ public class GroupService {
         if (ignoredMember(global, memberData)) {
             return CompletableFuture.completedFuture(false);
         }
-        List<BindingRecord> records = bindings.bySocial(socialId, 1, 200);
+		List<BindingRecord> records = bindings.owned(socialId, protocol(connectionId), connectionId, groupId);
         if (records.isEmpty()) {
             return CompletableFuture.completedFuture(false);
         }

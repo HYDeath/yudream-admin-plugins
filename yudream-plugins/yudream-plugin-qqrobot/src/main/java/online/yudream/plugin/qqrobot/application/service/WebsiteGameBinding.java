@@ -1,0 +1,173 @@
+package online.yudream.plugin.qqrobot.application.service;
+
+import online.yudream.base.plugin.skin.api.PluginSkinProfile;
+import online.yudream.base.plugin.skin.api.PluginSkinService;
+import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
+import online.yudream.plugin.qqrobot.domain.BindingRecord;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+/** Uses only verified messaging identities and profiles owned by the same site account. */
+public final class WebsiteGameBinding {
+    private static final String SKIN = "yudream-skin";
+
+    private final PluginContext context;
+    private final RegistrationReviewIntegration review;
+    private final BindingService bindings;
+
+    public WebsiteGameBinding(PluginContext context, RegistrationReviewIntegration review, BindingService bindings) {
+        this.context = context;
+        this.review = review;
+        this.bindings = bindings;
+    }
+
+    public Optional<BindingRecord> initialBinding(String player, String uuid, String serverId) {
+        return skin().flatMap(skin -> skin.findProfileByName(player)
+                .filter(profile -> uuid.equals(BindingService.canonicalUuid(profile.uuid())))
+                .flatMap(profile -> {
+                    Long owner = ownerId(profile.ownerId());
+                    if (owner == null || skin.findProfilesByOwner(profile.ownerId()).size() != 1) {
+                        return Optional.empty();
+                    }
+                    var identities = context.framework().users().listMessagingIdentities(owner).stream()
+                            .filter(WebsiteGameBinding::usable)
+                            .filter(identity -> confirmedOwner(identity, owner))
+                            .distinct()
+                            .toList();
+                    if (identities.size() != 1 || !reviewAllows(identities.getFirst())) return Optional.empty();
+                    return bindings.linkInitialProfile(identities.getFirst(), profile.name(), uuid, serverId);
+                }));
+    }
+
+    /** Empty indicates a legacy player or an unprovisioned extra role. */
+    public Optional<Boolean> primaryAdmission(String player, String uuid) {
+        if (!context.dependencyAvailable("registration-provision")) return Optional.empty();
+        var api = context.service("registration-provision",
+                online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class);
+        if (api.isEmpty()) throw QqRobotException.unavailable("官网主号审核暂不可用");
+        return switch (api.get().decision(player, uuid)) {
+            case UNKNOWN -> Optional.empty();
+            case APPROVED -> Optional.of(true);
+            case DENIED -> Optional.of(false);
+        };
+    }
+
+    public BindingService.BindOutcome addProfile(PluginMessagingIdentity identity, String playerName) {
+        if (!usable(identity)) throw QqRobotException.badRequest("请先在官网验证当前 QQ 身份");
+        Long owner = context.framework().users().findByMessagingIdentity(identity).map(profile -> profile.id())
+                .orElseThrow(() -> QqRobotException.conflict("请先在官网验证当前 QQ 身份"));
+        boolean registered = context.framework().users().listMessagingIdentities(owner).stream()
+                .anyMatch(value -> sameMessagingIdentity(value, identity));
+        if (!registered) throw QqRobotException.conflict("请先在官网验证当前 QQ 身份");
+        if (!reviewAllows(identity)) throw QqRobotException.conflict("请先完成官网注册审核");
+        List<PluginSkinProfile> profiles = skin()
+                .orElseThrow(() -> QqRobotException.unavailable("官网游戏角色服务暂不可用"))
+                .findProfilesByOwner(owner.toString());
+        PluginSkinProfile profile = profiles.stream().filter(row -> owner.toString().equals(row.ownerId())
+                && row.name().equalsIgnoreCase(playerName)).findFirst()
+                .orElseThrow(() -> QqRobotException.notFound("官网账号下没有这个游戏角色，请先在官网验证或创建角色"));
+        String uuid = BindingService.canonicalUuid(profile.uuid());
+        if (uuid.isBlank()) throw QqRobotException.conflict("角色缺少有效 UUID，请联系管理员");
+        if (!profile.name().equalsIgnoreCase(primaryName(owner))) {
+            try {
+                roles().ensureAlt(owner.toString(), profile.name(), null);
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                throw QqRobotException.conflict(error.getMessage());
+            }
+        }
+        return bindings.bindWithResult(identity.identity(), "", profile.name(), "", identity.groupOpenid(),
+                identity.connectionId(), identity.protocol(), uuid);
+    }
+
+    private online.yudream.base.plugin.registrationprovision.api.WebsiteRoles roles() {
+        return context.service("registration-provision", online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class)
+                .orElseThrow(() -> QqRobotException.unavailable("官网角色建档服务暂不可用"));
+    }
+
+    public String primaryName(Long owner) {
+        return roles().primaryName(owner.toString());
+    }
+
+    public boolean reviewAllows(BindingRecord record) {
+        return reviewAllows(record.socialId(), record.protocol(), record.connectionId(), record.groupId());
+    }
+
+    public boolean reviewAllows(String socialId, String protocol, String connectionId, String groupId) {
+        if (!review.settings().registrationReviewEnabled()) return true;
+        if (!"official".equals(protocol) && !"milky".equals(protocol)) return false;
+        var identity = new PluginMessagingIdentity(protocol, "milky".equals(protocol) ? "qq" : "member_openid",
+                socialId, null, groupId, connectionId);
+        if (!usable(identity)) return false;
+        return context.framework().users().findByMessagingIdentity(identity)
+                .filter(user -> context.framework().users().listMessagingIdentities(user.id()).stream()
+                        .anyMatch(stored -> sameMessagingIdentity(stored, identity)))
+                .isPresent() && reviewAllows(identity);
+    }
+
+    public java.util.Map<String, Object> options(Long owner) {
+        var records = bindings.siteRecords(owner);
+        var profiles = skin().orElseThrow(() -> QqRobotException.unavailable("官网角色服务暂不可用"))
+                .findProfilesByOwner(owner.toString()).stream()
+                .filter(row -> owner.toString().equals(row.ownerId()))
+                .map(PluginSkinProfile::name).toList();
+        return java.util.Map.of("primary", bindings.protectedPrimary(owner, records), "bound", records.stream().map(BindingRecord::playerName).toList(),
+                "profiles", profiles, "history", bindings.unlinkHistory(owner),
+                "allowUnbind", bindings.allowSelfUnbind());
+    }
+
+    public BindingService.BindOutcome addProfile(Long owner, String player) {
+        var ids = context.framework().users().listMessagingIdentities(owner).stream()
+                .filter(WebsiteGameBinding::usable).filter(value -> confirmedOwner(value, owner)).distinct().toList();
+        if (ids.isEmpty()) throw QqRobotException.conflict("请先在官网验证机器人消息身份");
+        if (ids.size() > 1) {
+            var existing = bindings.siteRecords(owner);
+            if (!existing.isEmpty()) {
+                var primary = existing.getFirst();
+                ids = ids.stream().filter(id -> primary.ownedBy(id.identity(), id.protocol(), id.connectionId(), id.groupOpenid())).toList();
+            }
+            if (ids.size() != 1) throw QqRobotException.conflict("已关联多个消息身份，请在目标群发送「添加小号 游戏ID」");
+        }
+        return addProfile(ids.getFirst(), player);
+    }
+
+    private boolean reviewAllows(PluginMessagingIdentity identity) {
+        return !review.settings().registrationReviewEnabled() || review.status(identity).approved();
+    }
+
+    private boolean confirmedOwner(PluginMessagingIdentity identity, Long owner) {
+        return context.framework().users().findByMessagingIdentity(identity)
+                .map(profile -> Objects.equals(owner, profile.id())).orElse(false);
+    }
+
+    private Optional<PluginSkinService> skin() {
+        return context.dependencyAvailable(SKIN) ? context.service(SKIN, PluginSkinService.class) : Optional.empty();
+    }
+
+    private static Long ownerId(String id) {
+        if (id == null || !id.matches("[1-9][0-9]{0,18}")) return null;
+        try {
+            return Long.valueOf(id);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    static boolean usable(PluginMessagingIdentity identity) {
+        if (identity == null || identity.identity() == null || identity.identity().isBlank()) return false;
+        if ("milky".equals(identity.protocol())) return "qq".equals(identity.identityType());
+        return "official".equals(identity.protocol()) && "member_openid".equals(identity.identityType())
+                && identity.groupOpenid() != null && !identity.groupOpenid().isBlank()
+                && identity.connectionId() != null && !identity.connectionId().isBlank();
+    }
+
+    static boolean sameMessagingIdentity(PluginMessagingIdentity stored, PluginMessagingIdentity incoming) {
+        if (!usable(stored) || !stored.protocol().equals(incoming.protocol())
+                || !stored.identity().equals(incoming.identity())) return false;
+        return "milky".equals(stored.protocol()) || (stored.connectionId().equals(incoming.connectionId())
+                && stored.groupOpenid().equals(incoming.groupOpenid())
+                && (incoming.appId() == null || incoming.appId().isBlank() || Objects.equals(stored.appId(), incoming.appId())));
+    }
+}

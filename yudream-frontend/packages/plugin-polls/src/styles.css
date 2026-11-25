@@ -1,0 +1,114 @@
+.polls-plugin {
+  --polls-accent: var(--primary-6, #1289f4);
+}
+
+.polls-card {
+  border: 1px solid var(--color-border-2, rgb(0 0 0 / 8%));
+  border-radius: 10px;
+  padding: 16px;
+  background: var(--color-bg-2, #fff);
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.polls-card:hover {
+  border-color: var(--polls-accent);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 6%);
+}
+
+.polls-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.polls-card-desc {
+  margin-top: 4px;
+  color: var(--color-text-3, #86909c);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.polls-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 10px;
+  color: var(--color-text-3, #86909c);
+  font-size: 12px;
+}
+
+.polls-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.polls-form-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.polls-form-label {
+  flex: 0 0 168px;
+  padding-top: 6px;
+  color: var(--color-text-2, #4e5969);
+  font-size: 13px;
+}
+
+.polls-form-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.polls-muted {
+  color: var(--color-text-3, #86909c);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.polls-option-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.polls-bar {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-fill-2, #f2f3f5);
+  overflow: hidden;
+}
+
+.polls-bar-inner {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--polls-accent);
+  transition: width 0.3s ease;
+}
+
+.polls-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.polls-table th,
+.polls-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border-1, rgb(0 0 0 / 6%));
+}
+
+.polls-table th {
+  color: var(--color-text-3, #86909c);
+  font-weight: 500;
+  background: var(--color-fill-1, #f7f8fa);
+}
+
+.polls-empty {
+  padding: 48px 0;
+  color: var(--color-text-3, #86909c);
+  text-align: center;
+}

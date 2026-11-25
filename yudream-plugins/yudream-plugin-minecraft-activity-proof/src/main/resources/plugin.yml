@@ -6,7 +6,7 @@ main: online.yudream.base.plugin.activityproof.bootstrap.MinecraftActivityProofP
 version: 2.9.1
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
-  category: campus
+  category: mc
 depend:
   - yudream-student-info
 softdepend:

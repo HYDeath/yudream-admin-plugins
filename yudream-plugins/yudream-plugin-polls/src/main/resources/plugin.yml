@@ -1,0 +1,9 @@
+name: polls
+displayName: 投票
+description: 单选/多选投票、玩家提案审核与参与资格校验，支持功能开关、参数配置与统一风控（限频、每日额度、冷却、IP 黑名单）。
+icon: i-ri:bar-chart-2-line
+main: online.yudream.base.plugin.polls.bootstrap.PollsPlugin
+version: 0.1.2
+menu:
+  # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
+  category: mc

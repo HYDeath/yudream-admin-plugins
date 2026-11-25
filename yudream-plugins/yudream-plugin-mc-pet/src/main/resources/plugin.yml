@@ -5,6 +5,6 @@ main: online.yudream.base.plugin.mcpet.bootstrap.McPetPlugin
 version: 1.1.7
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
-  category: play
+  category: mc
 softdepend:
   - yudream-skin

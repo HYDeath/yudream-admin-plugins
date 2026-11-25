@@ -51,6 +51,11 @@ public class OfficialBindDocumentRepository {
         return pageAll(BINDS, "ownerId", ownerId).stream().map(this::toBind).toList();
     }
 
+    /** 定时同步用：全站生效中的绑定（不分所有者）。 */
+    public List<OfficialBind> findActiveBinds() {
+        return pageAll(BINDS, "status", OfficialBind.STATUS_ACTIVE).stream().map(this::toBind).toList();
+    }
+
     public void deleteBind(String officialUuid) {
         documents.delete(BINDS, normalize(officialUuid));
     }
@@ -63,7 +68,12 @@ public class OfficialBindDocumentRepository {
     // ---- bind states（一次性，10 分钟 TTL）----
 
     public void saveState(String state, String ownerId, String codeVerifier, long expiresAt) {
+        saveState(state, ownerId, codeVerifier, expiresAt, null);
+    }
+
+    public void saveState(String state, String ownerId, String codeVerifier, long expiresAt, String clientId) {
         Map<String, Object> document = new LinkedHashMap<>();
+        document.put("clientId", clientId);
         document.put("ownerId", ownerId);
         document.put("codeVerifier", codeVerifier);
         document.put("expiresAt", expiresAt);

@@ -26,6 +26,7 @@ const toast = useYdToast()
 const modal = useYdModal()
 const groups = ref<GroupSettings[]>([])
 const connections = ref<ConnectionOption[]>([])
+const relayServers = ref<{ label: string, value: string }[]>([])
 const connectionId = ref('')
 const page = ref(1)
 const size = ref(10)
@@ -40,19 +41,29 @@ let optionsSequence = 0
 const editorOpen = ref(false)
 const draft = ref<GroupSettings>(emptyGroup())
 
+let listRequest = 0
+
 async function load() {
+  const request = ++listRequest
   loading.value = true
   loadError.value = ''
   try {
     const result = await api.groups(page.value, size.value)
+    if (request !== listRequest) return
     groups.value = result.records
     total.value = result.total
+    const lastPage = Math.max(1, Math.ceil(result.total / size.value))
+    if (page.value > lastPage) {
+      page.value = lastPage
+      await load()
+    }
   }
   catch (error) {
+    if (request !== listRequest) return
     loadError.value = String((error as Error)?.message ?? '加载群组失败')
   }
   finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -65,6 +76,18 @@ async function loadConnections() {
     connections.value = []
   }
 }
+
+async function loadRelayServers() {
+  try {
+    const state = await api.servers()
+    relayServers.value = state.servers.map(server => ({ label: server.name || server.id, value: server.id }))
+  }
+  catch {
+    relayServers.value = []
+  }
+}
+
+onMounted(loadRelayServers)
 
 function openCreate() {
   editing.value = false
@@ -127,13 +150,14 @@ function displayName(group: GroupSettings) {
 watch(connectionId, async (id) => {
   const request = ++optionsSequence
   availableGroups.value = []
+  if (editorOpen.value && !editing.value) draft.value.groupId = ''
   if (!id) { optionsLoading.value = false; return }
   optionsLoading.value = true
   try {
     const rows = await api.availableGroups(id)
     if (request === optionsSequence) availableGroups.value = rows
   } catch (error) {
-    if (request === optionsSequence) toast.error(String((error as Error)?.message ?? '群列表加载失败，可手动填写群号'))
+    if (request === optionsSequence) toast.error(String((error as Error)?.message ?? '群列表加载失败，请检查消息连接'))
   } finally {
     if (request === optionsSequence) optionsLoading.value = false
   }
@@ -186,11 +210,11 @@ onMounted(async () => {
       <div class="qqrobot-toolbar-actions"><YdButton variant="outline" size="sm" @click="applyRole('account')">账号服务群</YdButton><YdButton variant="outline" size="sm" @click="applyRole('review')">审核迎新群</YdButton></div>
       <div class="qqrobot-grid">
         <label v-if="!editing" class="qqrobot-field qqrobot-wide"><span>从消息连接读取可选群</span><YdSelect v-model="connectionId" :options="connections.map(item => ({ label: item.name, value: item.id }))" placeholder="选择消息连接" /><small class="qqrobot-muted">连接仅用于读取群列表；策略按群号保存。</small></label>
-        <label v-if="!editing && availableGroups.length" class="qqrobot-field qqrobot-wide"><span>选择群</span><YdSelect v-model="draft.groupId" :disabled="optionsLoading" :options="availableGroups.map(item => ({ label: `${item.name}（${item.id}）`, value: item.id }))" /></label>
-        <label class="qqrobot-field">
-          <span>群号</span>
-          <YdInput v-model="draft.groupId" :disabled="editing" placeholder="例如 123456789" />
+        <label v-if="!editing" class="qqrobot-field qqrobot-wide"><span>选择群聊</span>
+          <YdSelect v-model="draft.groupId" :disabled="optionsLoading || !availableGroups.length" :options="availableGroups.map(item => ({ label: item.name || item.id, value: item.id }))"
+            :placeholder="optionsLoading ? '正在读取群聊' : availableGroups.length ? '选择群聊' : '此连接暂无可选群聊'" />
         </label>
+        <div v-else class="qqrobot-field"><span>群聊</span><strong>{{ draft.displayName || draft.groupId }}</strong></div>
         <label class="qqrobot-field">
           <span>显示名称</span>
           <YdInput v-model="draft.displayName" placeholder="聊天大厅" />
@@ -198,11 +222,24 @@ onMounted(async () => {
         <label class="qqrobot-field qqrobot-switch"><span>启用该群策略</span><YdSwitch v-model="draft.enabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>允许群内绑定</span><YdSwitch v-model="draft.bindEnabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>允许背包与玩家查询</span><YdSwitch v-model="draft.queryEnabled" /></label>
+        <label v-if="draft.queryEnabled" class="qqrobot-field qqrobot-switch"><span>允许查询他人的背包与容器</span><YdSwitch v-model="draft.queryOtherInventories" /></label>
+        <label v-if="draft.queryEnabled" class="qqrobot-field">
+          <span>物品查询服务器</span>
+          <YdSelect v-model="draft.inventoryServerId" :options="[{ label: '自动选择', value: '' }, ...relayServers]" />
+        </label>
         <label class="qqrobot-field qqrobot-switch"><span>允许密码服务</span><YdSwitch v-model="draft.passwordEnabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>欢迎新人入群</span><YdSwitch v-model="draft.welcomeEnabled" /></label>
         <label v-if="draft.welcomeEnabled" class="qqrobot-field qqrobot-wide"><span>欢迎消息（#mention 提及新人，#name / #group）</span><YdTextarea v-model="draft.welcomeMessage" :rows="4" /><small class="qqrobot-muted">仅收到真实成员入群事件时发送；加入机器人不会触发新人欢迎。</small></label>
         <label class="qqrobot-field qqrobot-switch"><span>同步群名片</span><YdSwitch v-model="draft.cardEnabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>退群提示</span><YdSwitch v-model="draft.quitNoticeEnabled" /></label>
+        <label class="qqrobot-field">
+          <span>群服互通连接</span>
+          <YdSelect v-model="draft.relayConnectionId" :options="[{ label: '停用', value: '' }, ...connections.map(item => ({ label: item.name, value: item.id }))]" />
+        </label>
+        <label v-if="draft.relayConnectionId" class="qqrobot-field">
+          <span>互通服务器</span>
+          <YdSelect v-model="draft.relayServerId" :options="relayServers" />
+        </label>
         <label class="qqrobot-field qqrobot-wide">
           <span>退群消息（#name / #group）</span>
           <YdTextarea v-model="draft.quitMessage" />

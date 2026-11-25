@@ -141,8 +141,8 @@ public class QqRobotController {
     }
 
     @PluginHttpEndpoint(method = "POST", path = "/admin/bridge/rotate-token", permission = MANAGE)
-    public PluginHttpResponse rotateToken() {
-        return http.rotateToken();
+    public PluginHttpResponse rotateToken(PluginHttpRequest request) {
+        return http.rotateToken(request);
     }
 
     @PluginHttpEndpoint(method = "POST", path = "/admin/bridge/kick", permission = MANAGE)
@@ -219,6 +219,11 @@ public class QqRobotController {
     }
 
     /** 桥接服务端上报模板渲染结果（如群在线列表），供 QQ 侧取图片地址。 */
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/admission", permission = "")
+    public PluginHttpResponse proxyAdmission(PluginHttpRequest request) {
+        return http.proxyAdmission(request);
+    }
+
     @PluginHttpEndpoint(method = "POST", path = "/bridge/template-render", permission = MANAGE)
     public PluginHttpResponse bridgeTemplateRender(PluginHttpRequest request) {
         return http.bridgeTemplateRender(request);
@@ -227,5 +232,14 @@ public class QqRobotController {
     @PluginHttpEndpoint(method = "GET", path = "/notices", permission = "")
     public PluginHttpResponse notices() {
         return http.notices();
+    }
+    @PluginHttpEndpoint(method = "GET", path = "/admin/templates/{id}/original", permission = MANAGE)
+    public PluginHttpResponse originalTemplate(PluginHttpRequest request) {
+        return http.originalTemplate(request);
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/template-assets/{asset}", permission = "")
+    public PluginHttpResponse originalTemplateAsset(PluginHttpRequest request) {
+        return http.originalTemplateAsset(request);
     }
 }

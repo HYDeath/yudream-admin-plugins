@@ -79,12 +79,18 @@ public class TemplateService {
     public void seedDefaults() {
         // 按 id 逐个补齐：旧环境可能只留下部分内置模板（例如运营删掉过「玩家信息卡」），
         // 只要集合非空就整体跳过会让缺失的模板永远回不来。自定义模板仍不受影响。
-        for (ImageTemplate template : BuiltinTemplates.all()) {
+        for (ImageTemplate template : bundledTemplates()) {
             if (find(template.id()).isEmpty()) {
                 documents.save(COLLECTION, template.id(), template.toDocument());
             }
         }
         upgradeBuiltinServerList();
+    }
+
+    private static List<ImageTemplate> bundledTemplates() {
+        var templates = new ArrayList<>(BuiltinTemplates.all());
+        templates.addAll(EasyBotImageTemplates.all());
+        return templates;
     }
 
     /**
@@ -143,7 +149,8 @@ public class TemplateService {
                 existing == null ? UUID.randomUUID().toString() : existing.id(),
                 template.name(), template.version(), template.description(), template.author(),
                 template.category(), template.tags(),
-                template.cover().isBlank() && existing != null ? existing.cover() : template.cover(),
+                (template.cover() == null || template.cover().isBlank()) && existing != null
+                        ? existing.cover() : template.cover(),
                 template.background(),
                 html, width, settings,
                 existing == null ? now : existing.createdAt(),
@@ -245,30 +252,41 @@ public class TemplateService {
      */
     public PluginRenderedImage render(String id, Map<String, Object> variables, Map<String, Object> draftSettings) {
         ImageTemplate template = find(id).orElseThrow(() -> QqRobotException.notFound("模板不存在"));
-        if (draftSettings != null && !draftSettings.isEmpty() && "builtin-server-list".equals(template.id())) {
+        if (draftSettings != null && !draftSettings.isEmpty()) {
             Map<String, Object> settings = ServerListSchema.merge(template.settings(), draftSettings);
+            boolean generated = "builtin-server-list".equals(id);
             template = new ImageTemplate(template.id(), template.name(), template.version(),
                     template.description(), template.author(), template.category(), template.tags(),
-                    template.cover(), template.background(), ServerListSchema.html(settings),
-                    ServerListSchema.widthOf(settings), settings, template.createdAt(), template.updatedAt());
+                    template.cover(), template.background(), generated ? ServerListSchema.html(settings) : template.html(),
+                    generated ? ServerListSchema.widthOf(settings) : template.width(), settings, template.createdAt(), template.updatedAt());
         }
         Map<String, Object> scope;
         if (variables == null || variables.isEmpty()) {
             // 没传变量时按模板配置生成示例：服务器列表优先用真实服务器台账。
-            scope = servers != null && "builtin-server-list".equals(template.id())
+            scope = servers != null && ("builtin-server-list".equals(template.id())
+                    || EasyBotImageTemplates.ONLINE.equals(template.id()))
                     ? servers.variables(template.settings())
                     : BuiltinTemplates.sampleVariables(template.id(), avatars);
             boolean emptyServers = !(scope.get("servers") instanceof List<?> rows) || rows.isEmpty();
-            if (emptyServers) {
+            if (emptyServers && !EasyBotImageTemplates.ONLINE.equals(template.id())
+                    && !"builtin-server-list".equals(template.id())) {
                 scope = BuiltinTemplates.sampleVariables(template.id(), avatars);
             }
         } else {
             scope = fillBindingState(template.id(), variables);
         }
+        if ((variables == null || variables.isEmpty()) && EasyBotImageTemplates.PERFORMANCE.equals(id)) {
+            Object excluded = template.settings().get("excludedServers");
+            List<?> excludedIds = excluded instanceof List<?> list ? list : List.of();
+            scope = EasyBotImageTemplates.performance(bridge == null ? List.of() : bridge.snapshot().stream()
+                    .filter(row -> !excludedIds.contains(row.get("serverId"))).toList());
+        }
+        if (EasyBotImageTemplates.STATISTICS.equals(id)) scope = EasyBotImageTemplates.statisticsInputs(scope);
         scope = withBackground(template, scope);
         scope = applyApiSelection(template.settings(), scope);
         scope = fillAvatars(scope);
         scope = fillPlaceholders(scope);
+        if (EasyBotImageTemplates.STATISTICS.equals(id)) scope = EasyBotImageTemplates.statistics(scope);
         String html = apply(template.html(), scope);
         PluginRenderedImage image = render.html(html, "#template-root", "图片模板");
         cachePreview(template.id(), image);
@@ -284,17 +302,44 @@ public class TemplateService {
         if (current != null && !String.valueOf(current).isBlank()) {
             return variables;
         }
-        String source = template.background();
-        if (source == null || source.isBlank()) {
+        String mode = backgroundMode(template);
+        if ("none".equals(mode)) {
             return variables;
         }
-        String dataUri = backgrounds.dataUri(source);
+        boolean random = "random".equals(mode);
+        String source = random ? randomBackgroundUrl(template.settings())
+                : String.valueOf(template.settings().getOrDefault("backgroundFixedUrl", template.background()));
+        String dataUri = backgrounds.dataUri(source, random);
         if (dataUri.isBlank()) {
             return variables;
         }
         Map<String, Object> result = new LinkedHashMap<>(variables);
         result.put("background", dataUri);
         return result;
+    }
+
+    private static String backgroundMode(ImageTemplate template) {
+        var settings = template.settings();
+        String mode = String.valueOf(settings.getOrDefault("backgroundSource",
+                template.background().isBlank() ? "random" : "url"));
+        if ("builtin-server-list".equals(template.id()) && "none".equals(mode)
+                && !settings.containsKey("backgroundFixedUrl") && template.background().isBlank()
+                && String.valueOf(settings.getOrDefault("backgroundApi", "")).isBlank()) {
+            return "random";
+        }
+        return mode;
+    }
+
+    static String randomBackgroundUrl(Map<String, Object> settings) {
+        String api = String.valueOf(settings.getOrDefault("backgroundApi", "")).strip();
+        String category = String.valueOf(settings.getOrDefault("backgroundCategory", "")).strip();
+        if (api.isBlank()) api = ServerListSchema.DEFAULT_RANDOM_API;
+        if (category.isBlank() || "二次元".equals(category)) category = ServerListSchema.DEFAULT_RANDOM_CATEGORY;
+        if (api.equalsIgnoreCase(ServerListSchema.DEFAULT_RANDOM_API)
+                || api.equalsIgnoreCase(ServerListSchema.DEFAULT_RANDOM_API + "/")) {
+            return ServerListSchema.DEFAULT_RANDOM_API + "/" + java.net.URLEncoder.encode(category, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        return api.replace("{category}", java.net.URLEncoder.encode(category, java.nio.charset.StandardCharsets.UTF_8));
     }
 
     /**
@@ -443,7 +488,7 @@ public class TemplateService {
      */
     public void warmCovers() {
         Thread thread = new Thread(() -> {
-            for (ImageTemplate template : BuiltinTemplates.all()) {
+            for (ImageTemplate template : bundledTemplates()) {
                 if (cachedPreview(template.id()).isPresent()) {
                     continue;
                 }

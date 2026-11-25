@@ -4,6 +4,19 @@ import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.plugin.qqrobot.domain.BindSettings;
 import org.junit.jupiter.api.Test;
 
+import online.yudream.base.plugin.spi.annotation.PluginHttpEndpoint;
+import online.yudream.base.plugin.spi.http.PluginHttpRequest;
+import online.yudream.base.plugin.spi.system.ai.PluginAiExecutionContext;
+import online.yudream.base.plugin.spi.system.ai.PluginAiToolCall;
+import online.yudream.base.plugin.spi.system.ai.PluginAiToolRisk;
+import online.yudream.base.plugin.spi.system.security.PluginPrincipal;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
+import online.yudream.base.plugin.spi.system.user.PluginUserService;
+import online.yudream.plugin.qqrobot.interfaces.controller.MyGameAccountsController;
+
+import java.lang.reflect.Proxy;
+import java.util.Set;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,6 +29,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BindingServiceTest {
+    @Test
+    void legacyBindingCanOnlyAcquireUuidThroughTheSameVerifiedOwnerAndUnlinkBlocksAutomaticRestore() {
+        InMemoryDocuments documents = new InMemoryDocuments();
+        BindingService service = new BindingService(documents, new SettingsService(documents));
+        String uuid = "4d4aa887-c09b-49ad-9335-3afaba57afa2";
+        service.bind("91000", "User", "Alex", "survival");
+        assertTrue(service.findByPlayerUuid(uuid).isEmpty());
+        assertThrows(QqRobotException.class,
+                () -> service.bindWithResult("92000", "", "Alex", "survival", "", "", "milky", uuid));
+        var identity = new PluginMessagingIdentity("milky", "qq", "91000", "", "", "");
+        assertEquals(uuid, service.linkInitialProfile(identity, "Alex", uuid, "survival").orElseThrow().playerUuid());
+        assertTrue(service.findByPlayerUuid(uuid).isPresent());
+        assertTrue(service.unbind("91000", "Alex"));
+        assertTrue(service.findByPlayerUuid(uuid).isEmpty());
+        assertTrue(service.linkInitialProfile(identity, "Alex", uuid, "survival").isEmpty());
+    }
     @Test
     void enforcesPerSocialLimitAndUnbind() {
         InMemoryDocuments documents = new InMemoryDocuments();
@@ -94,6 +123,159 @@ class BindingServiceTest {
         assertTrue(service.find("member", "Legacy").isPresent());
         assertFalse(service.find("member", "Target204").isPresent());
         assertTrue(service.unbindInGroup("member", "connection", "group").isEmpty());
+    }
+
+	@Test
+	void personalAccountsUseAllOwnedIdentityPagesAndPreserveStringIds() {
+		var documents = new InMemoryDocuments();
+		var bindings = new BindingService(documents, new SettingsService(documents));
+		for (int index = 0; index < 105; index++) seed(documents, "member", "Other" + index, "group", "other");
+		for (int index = 0; index < 205; index++) seed(documents, "member", "Own" + index, "group", "connection");
+		seed(documents, "member", "WrongGroup", "other", "connection");
+		seed(documents, "member", "Unscoped", "", "");
+		var ids = List.of(identity("official", "member", "group", "connection"),
+				identity("official", "member", "group", "connection"));
+		var calls = new ArrayList<Long>();
+		var service = new MyGameAccountsService(users(Map.of(42L, ids), calls), bindings);
+		var accounts = service.list(42L);
+		assertEquals(205, accounts.size());
+		assertTrue(accounts.contains(Map.of("player", "Own204", "serverId", "server")));
+		assertEquals(List.of(42L), calls);
+		assertTrue(service.list(99L).isEmpty());
+		assertEquals(401, assertThrows(QqRobotException.class, () -> service.list(null)).status());
+	}
+
+	@Test
+	void numericOpenidCannotCrossProtocolConnectionOrGroupAndUnlinkIsOwned() {
+		var documents = new InMemoryDocuments();
+		var settings = new SettingsService(documents);
+		var bindings = new BindingService(documents, settings);
+		bindings.bindWithResult("123456789", "", "Official", "9223372036854775807", "group", "connection", "official");
+		bindings.bindWithResult("123456789", "", "Milky", "server", "other", "other", "milky");
+		seed(documents, "123456789", "Legacy", "", "");
+		assertTrue(bindings.owned("123456789", "official", "wrong", "group").isEmpty());
+		assertTrue(bindings.owned("123456789", "official", "connection", "wrong").isEmpty());
+		assertEquals(List.of("Official"), bindings.owned("123456789", "official", "connection", "group").stream()
+				.map(record -> record.playerName()).toList());
+		assertEquals(2, bindings.owned("123456789", "milky", null, null).size());
+		assertTrue(bindings.unbindOwned("123456789", "milky", "connection", "group", "Official").isEmpty());
+		assertEquals(409, assertThrows(QqRobotException.class, () -> bindings.bindWithResult(
+				"123456789", "", "Official", "server", "group", "connection", "milky")).status());
+		var service = new MyGameAccountsService(users(Map.of(42L,
+				List.of(identity("official", "123456789", "group", "connection"))), new ArrayList<>()), bindings);
+		assertEquals(List.of(Map.of("player", "Official", "serverId", "9223372036854775807")), service.list(42L));
+		assertTrue(bindings.unbindOwned("123456789", "official", "connection", "group", "official").isPresent());
+		assertTrue(bindings.find("123456789", "Milky").isPresent());
+	}
+
+	@Test
+	void httpPrincipalAlwaysControlsOwnerEvenWithAdminAndInjectedSelectors() throws Exception {
+		var documents = new InMemoryDocuments();
+		seed(documents, "mine", "Mine", "", "");
+		seed(documents, "other", "Other", "", "");
+		var calls = new ArrayList<Long>();
+		var service = new MyGameAccountsService(users(Map.of(
+				42L, List.of(identity("milky", "mine", "", "")),
+				99L, List.of(identity("milky", "other", "", ""))), calls),
+				new BindingService(documents, new SettingsService(documents)));
+		var controller = new MyGameAccountsController(service);
+		for (var permissions : List.of(List.of("plugin:qqrobot:view"),
+				List.of("plugin:qqrobot:view", "plugin:qqrobot:manage"), List.of("*"))) {
+			var request = new PluginHttpRequest("GET", "/me/game-accounts", Map.of(),
+					Map.of("userId", List.of("99"), "ownerId", List.of("99")), "{\"userId\":\"99\"}",
+					new PluginPrincipal(42L, permissions));
+			assertEquals(Map.of("accounts", List.of(Map.of("player", "Mine", "serverId", "server"))),
+					controller.gameAccounts(request).body());
+		}
+		assertEquals(List.of(42L, 42L, 42L), calls);
+		assertEquals(401, controller.gameAccounts(null).status());
+		assertEquals(401, controller.gameAccounts(new PluginHttpRequest("GET", "/me/game-accounts",
+				Map.of(), Map.of(), "", null)).status());
+		assertEquals(401, controller.gameAccounts(new PluginHttpRequest("GET", "/me/game-accounts",
+				Map.of(), Map.of(), "", new PluginPrincipal(null, List.of("*")))).status());
+		assertEquals(List.of(42L, 42L, 42L), calls);
+		var endpoint = MyGameAccountsController.class.getMethod("gameAccounts", PluginHttpRequest.class)
+				.getAnnotation(PluginHttpEndpoint.class);
+		assertEquals("GET", endpoint.method());
+		assertEquals("/me/game-accounts", endpoint.path());
+		assertEquals("plugin:qqrobot:view", endpoint.permission());
+	}
+
+	@Test
+	void aiSharesPersonalQueryAndKeepsReadDescriptorAndGroupGate() {
+		var documents = new InMemoryDocuments();
+		seed(documents, "mine", "Mine", "", "");
+		var calls = new ArrayList<Long>();
+		var settings = new SettingsService(documents);
+		var service = new MyGameAccountsService(users(Map.of(42L,
+				List.of(identity("milky", "mine", "", ""))), calls), new BindingService(documents, settings));
+		var tool = new MyGameAccountsAiTool(service, settings);
+		var call = new PluginAiToolCall("qqrobot.my_accounts", Map.of("userId", "99", "ownerId", "99"));
+		var execution = new PluginAiExecutionContext(42L, "qq", "connection", "", "message", "MENTION", "trace",
+				List.of("plugin:qqrobot:view"));
+		assertEquals(Map.of("accounts", service.list(42L)), tool.execute(execution, call).payload());
+		assertEquals("denied", tool.execute(null, call).action());
+		var group = new LinkedHashMap<String, Object>(online.yudream.plugin.qqrobot.domain.GroupSettings.defaults("group").toDocument());
+		group.put("queryEnabled", false);
+		documents.save("qqrobot-settings", "group:group", group);
+		var denied = new PluginAiExecutionContext(42L, "qq", "connection", "group", "message", "MENTION", "trace", List.of("*"));
+		assertEquals("denied", tool.execute(denied, call).action());
+		assertEquals(List.of(42L, 42L), calls);
+		assertEquals("qqrobot.my_accounts", tool.descriptor().name());
+		assertEquals("查询当前登录用户绑定的游戏账号，不接受其他用户标识", tool.descriptor().description());
+		assertEquals("plugin:qqrobot:view", tool.descriptor().permissionCode());
+		assertEquals(PluginAiToolRisk.READ, tool.descriptor().risk());
+		assertEquals(Set.of("MENTION"), tool.descriptor().allowedTriggers());
+		assertFalse(tool.descriptor().requiresConfirmation());
+	}
+
+	private static PluginMessagingIdentity identity(String protocol, String social, String group, String connection) {
+		return new PluginMessagingIdentity(protocol, "official".equals(protocol) ? "member_openid" : "qq",
+				social, "app", group, connection);
+	}
+
+	private static PluginUserService users(Map<Long, List<PluginMessagingIdentity>> identities, List<Long> calls) {
+		return (PluginUserService) Proxy.newProxyInstance(BindingServiceTest.class.getClassLoader(),
+				new Class<?>[]{PluginUserService.class}, (proxy, method, args) -> {
+			if (!"listMessagingIdentities".equals(method.getName())) throw new AssertionError(method.getName());
+			calls.add((Long) args[0]);
+			return identities.getOrDefault(args[0], List.of());
+		});
+	}
+
+    @Test
+    void siteAndBotShareOwnerLimitHistoryAndCooldownAcrossRestart() {
+        var documents = new InMemoryDocuments();
+        var settings = new SettingsService(documents);
+        settings.saveBindSettings(new BindSettings("dual", List.of(), 2, 5, 4, true, true, false, "",
+                "numeric", "绑定", "解绑", "a", "b", "c", "d", "e", List.of()));
+        var member = identity("official", "local-member", "group", "123");
+        var qq = identity("milky", "90100", "group", "321");
+        var users = (PluginUserService) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PluginUserService.class},
+                (proxy, method, args) -> switch(method.getName()) {
+                    case "listMessagingIdentities" -> List.of(member, qq);
+                    case "findByMessagingIdentity" -> Optional.of(new online.yudream.base.plugin.spi.system.user.PluginUserProfile(
+                            42L, "test", "", "", "", "", "", "ACTIVE"));
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var start = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        java.util.function.IntFunction<BindingService> day = n -> new BindingService(documents, settings, users,
+                java.time.Clock.fixed(start.plus(java.time.Duration.ofDays(n)), java.time.ZoneOffset.UTC));
+        String first = "00000000-0000-4000-8000-000000000001", second = "00000000-0000-4000-8000-000000000002";
+        String third = "00000000-0000-4000-8000-000000000003";
+        day.apply(0).bindWithResult("local-member", "", "Main", "A", "group", "123", "official", first);
+        day.apply(1).bindWithResult("90100", "", "Alt", "B", "group", "321", "milky", second);
+        assertThrows(QqRobotException.class, () -> day.apply(2).unbindOwned("local-member","official","123","group","Main"));
+        assertThrows(QqRobotException.class, () -> day.apply(2).bindWithResult("local-member","","Alt2","A","group","123","official",third));
+        assertTrue(day.apply(2).unbindOwned("90100","milky","321","group","Alt").isPresent());
+        assertTrue(day.apply(2).unbindOwned("90100","milky","321","group","Alt").isEmpty());
+        day.apply(2).bindWithResult("90100","","Alt","B","group","321","milky",second);
+        assertTrue(day.apply(2).unlinkHistory(42L).isEmpty());
+        day.apply(2).unbindOwned("90100","milky","321","group","Alt");
+        day.apply(2).bindWithResult("local-member","","Alt2","A","group","123","official",third);
+        assertThrows(QqRobotException.class, () -> day.apply(181).unbindOwned("local-member","official","123","group","Alt2"));
+        assertTrue(day.apply(182).unbindOwned("local-member","official","123","group","Alt2").isPresent());
+        assertEquals(1, day.apply(182).siteRecords(42L).size());
     }
 
     private static void seed(InMemoryDocuments documents, String socialId, String player,

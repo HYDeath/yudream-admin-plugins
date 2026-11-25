@@ -18,8 +18,20 @@ public record GroupSettings(
         boolean queryEnabled,
         boolean passwordEnabled,
         boolean welcomeEnabled,
-        String welcomeMessage
+        String welcomeMessage,
+        boolean queryOtherInventories,
+        String relayConnectionId,
+        String relayServerId,
+        String inventoryServerId
 ) {
+    public GroupSettings(String groupId, String displayName, boolean enabled, boolean bindEnabled,
+                         boolean cardEnabled, boolean quitNoticeEnabled, String quitMessage,
+                         String cardFormat, int cardMaxLength, boolean queryEnabled, boolean passwordEnabled,
+                         boolean welcomeEnabled, String welcomeMessage) {
+        this(groupId, displayName, enabled, bindEnabled, cardEnabled, quitNoticeEnabled, quitMessage,
+                cardFormat, cardMaxLength, queryEnabled, passwordEnabled, welcomeEnabled, welcomeMessage,
+                false, "", "", "");
+    }
     public GroupSettings(String groupId, String displayName, boolean enabled, boolean bindEnabled,
                          boolean cardEnabled, boolean quitNoticeEnabled, String quitMessage,
                          String cardFormat, int cardMaxLength) {
@@ -46,7 +58,10 @@ public record GroupSettings(
                 cardFormat == null || cardFormat.isBlank() ? base.cardFormat() : cardFormat,
                 Math.max(1, Math.min(64, cardMaxLength)),
                 queryEnabled, passwordEnabled, welcomeEnabled,
-                welcomeMessage == null ? base.welcomeMessage() : welcomeMessage.strip()
+                welcomeMessage == null ? base.welcomeMessage() : welcomeMessage.strip(), queryOtherInventories,
+                relayConnectionId == null ? "" : relayConnectionId.strip(),
+                relayServerId == null ? "" : relayServerId.strip(),
+                inventoryServerId == null ? "" : inventoryServerId.strip()
         );
     }
 
@@ -69,7 +84,11 @@ public record GroupSettings(
                 Map.entry("queryEnabled", value.queryEnabled()),
                 Map.entry("passwordEnabled", value.passwordEnabled()),
                 Map.entry("welcomeEnabled", value.welcomeEnabled()),
-                Map.entry("welcomeMessage", value.welcomeMessage())
+                Map.entry("welcomeMessage", value.welcomeMessage()),
+                Map.entry("queryOtherInventories", value.queryOtherInventories()),
+                Map.entry("relayConnectionId", value.relayConnectionId()),
+                Map.entry("relayServerId", value.relayServerId()),
+                Map.entry("inventoryServerId", value.inventoryServerId())
         );
     }
 
@@ -88,7 +107,11 @@ public record GroupSettings(
                 document.get("cardMaxLength") instanceof Number number ? number.intValue() : base.cardMaxLength(),
                 bool(document, "queryEnabled", true), bool(document, "passwordEnabled", true),
                 bool(document, "welcomeEnabled", false),
-                document.get("welcomeMessage") == null ? base.welcomeMessage() : String.valueOf(document.get("welcomeMessage"))
+                document.get("welcomeMessage") == null ? base.welcomeMessage() : String.valueOf(document.get("welcomeMessage")),
+                bool(document, "queryOtherInventories", false),
+                String.valueOf(document.getOrDefault("relayConnectionId", "")),
+                String.valueOf(document.getOrDefault("relayServerId", "")),
+                String.valueOf(document.getOrDefault("inventoryServerId", ""))
         ).normalized();
     }
 

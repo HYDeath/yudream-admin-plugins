@@ -20,6 +20,7 @@ import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createQqRobotApi } from '../api/qqrobot-api'
 import type { ImageTemplateDetail, ImageTemplateSummary, TemplateSchema } from '../types'
+import { originalDocument, type OriginalTemplate } from '../original-template'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createQqRobotApi(props.sdk)
@@ -40,6 +41,72 @@ const previewStamp = ref(Date.now())
 const activeGroup = ref('display')
 const serverRows = ref<{ id: string, name: string, online: string, edition: string }[]>([])
 const serverAvailable = ref(true)
+const nativeForm = ref<HTMLIFrameElement | null>(null)
+const nativeSource = ref<OriginalTemplate | null>(null)
+const nativeConfig = ref('')
+const nativePreview = ref('')
+const nativeNonce = ref('')
+const nativeTab = ref<'form' | 'preview'>('form')
+
+function isOriginal(id?: string) {
+  return id === 'easybot-online' || id === 'easybot-statistics' || id === 'easybot-performance'
+}
+
+function updateNativeDocuments() {
+  const template = nativeSource.value
+  const current = detail.value
+  if (!template || !current) return
+  const options = { ...(current.settings?.originalOptions as Record<string, unknown> | undefined) }
+  nativeConfig.value = originalDocument(template, 'form', current.id, options, nativeNonce.value)
+  nativePreview.value = originalDocument(template, 'preview', current.id, options, '')
+}
+
+async function onNativeSave(event: MessageEvent) {
+  const current = detail.value
+  const source = nativeForm.value?.contentWindow
+  const message = event.data
+  if (!current || !source || event.source !== source || event.origin !== 'null'
+    || !message || message.type !== 'yudream-template-save' || message.nonce !== nativeNonce.value
+    || !Number.isInteger(message.requestId)) return
+  const respond = (ok: boolean, previewDocument?: string) => source.postMessage({
+    nonce: message.nonce, requestId: message.requestId, ok, previewDocument,
+  }, '*')
+  if (saving.value || !message.options || typeof message.options !== 'object' || Array.isArray(message.options)
+    || JSON.stringify(message.options).length > 100_000) {
+    respond(false)
+    return
+  }
+  const originalOptions = message.options as Record<string, unknown>
+  const settings = {
+    ...(current.settings ?? {}),
+    originalOptions,
+    backgroundSource: originalOptions.backgroundMode === 'random' ? 'random'
+      : originalOptions.backgroundMode === 'custom' ? 'url' : 'none',
+    backgroundApi: String(originalOptions.randomBackgroundApi ?? ''),
+    backgroundCategory: String(originalOptions.randomBackgroundCategory === 'custom'
+      ? originalOptions.randomBackgroundCustomCategory ?? '' : originalOptions.randomBackgroundCategory ?? ''),
+    backgroundFixedUrl: String(originalOptions.backgroundUrl ?? ''),
+    excludedServers: toStringList(originalOptions.excludedServerTokens),
+    showOnlyOnline: originalOptions.onlyOnlineServers !== false,
+  }
+  saving.value = true
+  try {
+    const saved = await api.saveTemplate({
+      id: current.id, name: current.name, version: current.version, description: current.description,
+      author: current.author, category: current.category, tags: current.tags,
+      background: settings.backgroundFixedUrl, html: current.html, width: current.width, settings,
+    })
+    if (detail.value?.id === current.id && nativeForm.value?.contentWindow === source && nativeSource.value) {
+      detail.value.settings = saved.settings
+      nativePreview.value = originalDocument(nativeSource.value, 'preview', current.id, originalOptions, '')
+      respond(true, nativePreview.value)
+    }
+  } catch {
+    respond(false)
+  } finally {
+    saving.value = false
+  }
+}
 
 const isServerList = computed(() => detail.value?.id === 'builtin-server-list')
 
@@ -143,16 +210,21 @@ function toggleApi(key: string, enabled: boolean) {
   patch({ apiSources: next })
 }
 
+let listRequest = 0
+
 async function load() {
+  const request = ++listRequest
   loading.value = true
   loadError.value = ''
   try {
     const data = await api.templates(keyword.value, category.value === '全部' ? '' : category.value)
+    if (request !== listRequest) return
     records.value = data.records ?? []
   } catch (error) {
+    if (request !== listRequest) return
     loadError.value = String((error as Error)?.message ?? '模板列表加载失败')
   } finally {
-    loading.value = false
+    if (request === listRequest) loading.value = false
   }
 }
 
@@ -173,9 +245,25 @@ async function open(id: string) {
   try {
     const loaded = await api.template(id)
     if (request !== openSequence) return
+    const source = isOriginal(id)
+      ? await props.sdk.http.get<OriginalTemplate>(`/admin/templates/${encodeURIComponent(id)}/original`)
+      : null
+    if (request !== openSequence) return
+    loaded.settings = { ...(loaded.settings ?? {}) }
     detail.value = loaded
-    detail.value.settings = { ...(detail.value.settings ?? {}) }
+    if (id === 'builtin-server-list' && detail.value.settings.backgroundSource === 'none'
+      && !Object.hasOwn(detail.value.settings, 'backgroundFixedUrl')
+      && !detail.value.settings.backgroundApi && !detail.value.background) {
+      detail.value.settings.backgroundSource = 'random'
+    }
     activeGroup.value = 'display'
+    if (source) {
+      nativeSource.value = source
+      nativeTab.value = 'form'
+      nativeNonce.value = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      updateNativeDocuments()
+      return
+    }
     if (id === 'builtin-server-list') await loadServers()
     if (request === openSequence) await loadPreview()
   } catch (error) {
@@ -191,6 +279,10 @@ function closePreview() {
   previewUrl.value = ''
   previewError.value = ''
   previewLoading.value = false
+  nativeSource.value = null
+  nativeConfig.value = ''
+  nativePreview.value = ''
+  nativeNonce.value = ''
 }
 function close() {
   openSequence++
@@ -215,7 +307,7 @@ async function save() {
       background: backgroundUrl.value,
       html: detail.value.html,
       width: detail.value.width,
-      settings: detail.value.settings,
+      settings: { ...detail.value.settings, backgroundFixedUrl: detail.value.background },
     })
     if (request === openSequence && detail.value?.id === id) {
       detail.value = { ...detail.value, ...saved, settings: { ...(saved.settings ?? {}) } }
@@ -231,8 +323,6 @@ async function save() {
 }
 
 const backgroundUrl = computed(() => {
-  const source = value<string>('backgroundSource', 'none')
-  if (source === 'random') return value('backgroundApi', '')
   return detail.value?.background ?? ''
 })
 
@@ -254,7 +344,9 @@ async function loadPreview() {
   try {
     const response = await props.sdk.http.blob(
       `/templates/${encodeURIComponent(id)}/render?t=${stamp}`,
-      { method: 'POST', data: { variables: {}, settings: { ...detail.value.settings } } },
+      { method: 'POST', data: { variables: {}, settings: {
+        ...detail.value.settings, backgroundFixedUrl: detail.value.background,
+      } } },
     )
     if (request !== previewSequence || detail.value?.id !== id) return
     const next = URL.createObjectURL(response.data)
@@ -331,8 +423,14 @@ function toggleServer(id: string, keep: boolean) {
   else excludedServers.value = next
 }
 
-onMounted(load)
-onBeforeUnmount(close)
+onMounted(() => {
+  window.addEventListener('message', onNativeSave)
+  void load()
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('message', onNativeSave)
+  close()
+})
 </script>
 
 <template>
@@ -343,7 +441,7 @@ onBeforeUnmount(close)
     />
 
     <div class="qqrobot-body">
-      <div class="qqrobot-toolbar">
+      <div v-if="!detail" class="qqrobot-toolbar">
         <div class="qqrobot-toolbar-info">
           <strong>模板列表</strong>
           <span class="qqrobot-muted">共 {{ records.length }} 个模板，服务端插件可直接按 ID 调用渲染</span>
@@ -359,8 +457,8 @@ onBeforeUnmount(close)
       </div>
 
       <YdAlert v-if="loadError" variant="destructive" title="模板加载失败" :description="loadError" />
-      <div v-if="loading" class="qqrobot-empty">加载中…</div>
-      <div v-else-if="!records.length && !loadError && !detail" class="qqrobot-empty">还没有模板，点「新建模板」开始。</div>
+      <div v-if="loading && !detail" class="qqrobot-empty">加载中…</div>
+      <div v-else-if="!records.length && !loadError && !detail" class="qqrobot-empty">{{ keyword.trim() || category !== '全部' ? '没有匹配的模板。请调整筛选条件。' : '还没有模板。' }}</div>
       <div v-else-if="!detail" class="qqrobot-template-grid">
         <article v-for="item in records" :key="item.id" class="qqrobot-template-card">
           <YdAction class="qqrobot-template-cover" :aria-label="`配置模板：${item.name}`" @click="open(item.id)">
@@ -395,13 +493,26 @@ onBeforeUnmount(close)
           </div>
           <div class="qqrobot-tpl-head-actions">
             <YdFilePicker accept="image/png,image/jpeg,image/svg+xml" label="上传封面" @select="uploadCover"><template #default="{ open, triggerAttrs }"><YdButton v-bind="triggerAttrs" variant="outline" @click="open">上传封面</YdButton></template></YdFilePicker>
-            <YdButton variant="ghost" @click="close">关闭</YdButton>
-            <YdButton variant="outline" @click="refreshPreview">刷新预览</YdButton>
-            <YdButton :loading="saving" @click="save">保存配置</YdButton>
+            <YdButton v-if="!isOriginal(detail.id)" variant="outline" @click="refreshPreview">刷新预览</YdButton>
+            <YdButton v-if="!isOriginal(detail.id)" :loading="saving" @click="save">保存配置</YdButton>
           </div>
         </header>
 
-        <div class="qqrobot-tpl-body">
+        <div v-if="isOriginal(detail.id)" class="qqrobot-native-template">
+          <div class="qqrobot-toolbar-actions">
+            <YdButton :variant="nativeTab === 'form' ? 'default' : 'outline'" @click="nativeTab = 'form'">模板配置</YdButton>
+            <YdButton :variant="nativeTab === 'preview' ? 'default' : 'outline'" @click="nativeTab = 'preview'">实时预览</YdButton>
+            <a href="https://github.com/BaizhouziYou/easybot-image-templates" target="_blank" rel="noopener noreferrer">原模板源码</a>
+          </div>
+          <iframe v-if="nativeConfig" v-show="nativeTab === 'form'" ref="nativeForm"
+            class="qqrobot-native-frame" title="原版模板配置" sandbox="allow-scripts allow-forms allow-downloads"
+            referrerpolicy="no-referrer" :srcdoc="nativeConfig" />
+          <iframe v-if="nativePreview && nativeTab === 'preview'"
+            class="qqrobot-native-frame" title="原版模板实时预览" sandbox="allow-scripts"
+            referrerpolicy="no-referrer" :srcdoc="nativePreview" />
+        </div>
+
+        <div v-else class="qqrobot-tpl-body">
 
 
           <YdSettingsLayout v-model="activeGroup" :list="groups" surface align="start" class="qqrobot-tpl-form">
@@ -541,21 +652,21 @@ onBeforeUnmount(close)
               <div class="qqrobot-grid">
                 <label class="qqrobot-field">
                   <span>背景来源</span>
-                  <YdSelect :model-value="value<string>('backgroundSource', 'none')" :options="backgroundSourceOptions"
+                  <YdSelect :model-value="value<string>('backgroundSource', detail.background ? 'url' : 'random')" :options="backgroundSourceOptions"
                     @update:model-value="patch({ backgroundSource: $event })" />
                 </label>
-                <label v-if="value<string>('backgroundSource', 'none') === 'random'" class="qqrobot-field">
+                <label v-if="value<string>('backgroundSource', detail.background ? 'url' : 'random') === 'random'" class="qqrobot-field">
                   <span>随机图片分类</span>
-                  <YdInput :model-value="value('backgroundCategory', '二次元')"
+                  <YdInput :model-value="value('backgroundCategory', 'moez')"
                     @update:model-value="patch({ backgroundCategory: $event })" />
                 </label>
-                <label v-if="value<string>('backgroundSource', 'none') === 'random'" class="qqrobot-field qqrobot-wide">
+                <label v-if="value<string>('backgroundSource', detail.background ? 'url' : 'random') === 'random'" class="qqrobot-field qqrobot-wide">
                   <span>随机图片 API</span>
-                  <YdInput :model-value="value('backgroundApi', '')"
+                  <YdInput :model-value="value('backgroundApi', 'https://t.alcy.cc')"
                     placeholder="https://example.com/random?size=1920x1080"
                     @update:model-value="patch({ backgroundApi: $event })" />
                 </label>
-                <label v-if="value<string>('backgroundSource', 'none') === 'url'" class="qqrobot-field qqrobot-wide">
+                <label v-if="value<string>('backgroundSource', detail.background ? 'url' : 'random') === 'url'" class="qqrobot-field qqrobot-wide">
                   <span>背景图片地址</span>
                   <YdInput v-model="detail.background" placeholder="https://example.com/bg.jpg" />
                   <small class="qqrobot-muted">后台会先下载并转成 data URI；渲染容器不允许外链子资源</small>

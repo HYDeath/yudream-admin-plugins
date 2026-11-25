@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "code": "feature",
+      "title": "功能开关",
+      "description": "关闭后入口、页面与接口一致关闭，已有数据保留。",
+      "fields": [
+        { "key": "enabled", "label": "启用投票", "type": "switch", "default": true, "help": "关闭后玩家端不再展示投票列表，全部投票接口返回不可用。" },
+        { "key": "proposals.enabled", "label": "允许玩家发起投票", "type": "switch", "default": true, "help": "关闭后只保留管理员创建的投票。" },
+        { "key": "results.beforeEndDefault", "label": "默认提前公开结果", "type": "switch", "default": true, "help": "新建投票时的默认值，单个投票可覆盖。" },
+        { "key": "results.showVoterNamesDefault", "label": "默认公开投票人", "type": "switch", "default": false, "help": "新建投票时的默认值，单个投票可覆盖。" }
+      ]
+    },
+    {
+      "code": "vote",
+      "title": "投票参数",
+      "fields": [
+        { "key": "vote.minOptions", "label": "最少选项数", "type": "number", "default": 2, "min": 2, "max": 100 },
+        { "key": "vote.maxOptions", "label": "最多选项数", "type": "number", "default": 20, "min": 2, "max": 100 },
+        { "key": "vote.maxOptionTextLength", "label": "选项文字上限", "type": "number", "default": 200, "min": 10, "max": 2000 },
+        { "key": "vote.defaultDurationDays", "label": "默认投票天数", "type": "number", "default": 7, "min": 1, "max": 365 },
+        { "key": "vote.allowRevoteDefault", "label": "默认允许改票", "type": "switch", "default": false }
+      ]
+    },
+    {
+      "code": "proposal",
+      "title": "玩家提案",
+      "fields": [
+        { "key": "proposal.minRegisterDays", "label": "发起提案的最低注册天数", "type": "number", "default": 180, "min": 0, "max": 3650 },
+        { "key": "proposal.requireTodayLogin", "label": "要求当天登录过服务器", "type": "switch", "default": true },
+        { "key": "proposal.maxPendingPerUser", "label": "每人待审提案上限", "type": "number", "default": 2, "min": 0, "max": 100, "help": "0 表示不限制。" },
+        { "key": "proposal.maxActivePerUser", "label": "每人生效中的提案投票上限", "type": "number", "default": 2, "min": 0, "max": 100, "help": "0 表示不限制。" },
+        { "key": "proposal.defaultApproveDays", "label": "审核通过时的默认时长（天）", "type": "number", "default": 7, "min": 1, "max": 90 },
+        { "key": "proposal.maxTitleLength", "label": "提案标题上限", "type": "number", "default": 80, "min": 5, "max": 200 },
+        { "key": "proposal.maxDescriptionLength", "label": "提案说明上限", "type": "number", "default": 800, "min": 10, "max": 5000 }
+      ]
+    },
+    {
+      "code": "risk",
+      "title": "风控",
+      "description": "统一风控：按用户 / IP 两个维度做窗口限频、每日额度、冷却与黑名单。0 表示不限制。",
+      "fields": [
+        { "key": "risk.enabled", "label": "启用风控", "type": "switch", "default": true },
+        { "key": "risk.vote.windowSeconds", "label": "投票限频窗口（秒）", "type": "number", "default": 60, "min": 1, "max": 86400 },
+        { "key": "risk.vote.windowMax", "label": "窗口内最多投票次数", "type": "number", "default": 10, "min": 1, "max": 10000 },
+        { "key": "risk.vote.dailyQuota", "label": "每日投票额度", "type": "number", "default": 0, "min": 0, "max": 100000, "help": "0 表示不限制。" },
+        { "key": "risk.vote.cooldownSeconds", "label": "投票冷却（秒）", "type": "number", "default": 0, "min": 0, "max": 86400, "help": "同一用户两次投票之间的最小间隔。" },
+        { "key": "risk.propose.dailyQuota", "label": "每日提案额度", "type": "number", "default": 5, "min": 0, "max": 1000 },
+        { "key": "risk.propose.cooldownSeconds", "label": "提案冷却（秒）", "type": "number", "default": 30, "min": 0, "max": 86400 },
+        { "key": "risk.ip.dailyQuota", "label": "单 IP 每日投票额度", "type": "number", "default": 5, "min": 0, "max": 10000, "help": "0 表示不限制；按同一 IP 的投票人数计。" },
+        { "key": "risk.ip.blacklist", "label": "IP 黑名单", "type": "tags", "default": [], "help": "支持精确 IP 与 CIDR，例如 1.2.3.4、10.0.0.0/8。" },
+        { "key": "risk.ip.pinVoter", "label": "同一用户必须使用同一 IP", "type": "switch", "default": false, "help": "开启后同一账号换 IP 再次投票会被拒绝。" }
+      ]
+    }
+  ]
+}

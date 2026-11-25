@@ -27,9 +27,13 @@ class ReviewFlowTest {
         public Optional<QuestionBankResult> result(String userId,String sessionId){return Optional.of(new QuestionBankResult(sessionId,finished?"FINISHED":"ONGOING",5,finished?5:0,false,0));}
         public List<QuestionBankCategoryOption> categories(){return List.of();}
     };
+    java.util.function.Function<String, Optional<BilibiliTripleApi.Evidence>> proof = userId -> {
+        long now = System.currentTimeMillis();
+        return Optional.of(new BilibiliTripleApi.Evidence(userId, "100001", "BV1TEST00001", now, now + 60000));
+    };
     final BilibiliTripleApi bili=new BilibiliTripleApi(){
         public boolean enabled(){return true;}
-        public Optional<Evidence> evidence(String userId){long now=System.currentTimeMillis();return Optional.of(new Evidence(userId,"100001","BV1TEST00001",now,now+60000));}
+        public Optional<Evidence> evidence(String userId){return proof.apply(userId);}
     };
     PluginContext context=(PluginContext)Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{PluginContext.class},(p,m,a)->switch(m.getName()){
         case "dependencyAvailable" -> true;
@@ -72,5 +76,43 @@ class ReviewFlowTest {
         assertEquals(ReviewStatus.QUESTIONNAIRE_ONGOING,reviews.start("42","Synthetic User").status());
         var admission=reviews.admission("42").orElseThrow();
         assertEquals("approved",admission.status());assertTrue(admission.approved());assertTrue(admission.passed());
+    }
+    @Test void subsequentDecisionSupersedesHistoricalApproval() {
+        var reviews = service("triple");
+        var first = reviews.start("42", "Synthetic", "triple");
+        reviews.approve(first.id(), "99");
+        var second = reviews.start("42", "Synthetic", "triple");
+        reviews.reject(second.id(), "99", "人工复核未通过");
+        assertEquals("rejected", reviews.admission("42").orElseThrow().status());
+        var third = reviews.start("42", "Synthetic", "triple");
+        reviews.approve(third.id(), "99");
+        assertTrue(reviews.admission("42").orElseThrow().approved());
+    }
+    @Test void invalidEvidenceDoesNotCreateAnApplication() {
+        var reviews = service("triple");
+        long now = System.currentTimeMillis();
+        for (var value : List.of(Optional.<BilibiliTripleApi.Evidence>empty(),
+                Optional.of(new BilibiliTripleApi.Evidence("42", "100001", "BV1TEST00001", now-1000, now)),
+                Optional.of(new BilibiliTripleApi.Evidence("other", "100001", "BV1TEST00001", now, now+60000)))) {
+            proof = id -> value;
+            assertThrows(IllegalStateException.class, () -> reviews.start("42", "Synthetic", "triple"));
+            assertTrue(reviews.admission("42").isEmpty());
+        }
+    }
+
+    @Test void automaticApprovalUsesVerifiedResultsAndPreservesManualRejection() {
+        var reviews = service("quiz");
+        new SettingsService(docs,new JsonSupport(new ObjectMapper())).update(Map.of("autoApprove",true));
+        var rejected = reviews.start("42", "Returning");
+        reviews.reject(rejected.id(),"99","人工复核");
+        var second = reviews.start("42","Returning");
+        var fresh = reviews.start("43","Newcomer");
+        assertFalse(reviews.admission("43").orElseThrow().approved());
+        finished=true;
+        assertEquals(ReviewStatus.APPROVED,reviews.refreshMine("43",fresh.id()).status());
+        assertEquals(ReviewStatus.PASSED,reviews.refreshMine("42",second.id()).status());
+        assertFalse(reviews.admission("42").orElseThrow().approved());
+        reviews=service("triple");
+        assertEquals(ReviewStatus.APPROVED,reviews.start("44","Newcomer","triple").status());
     }
 }

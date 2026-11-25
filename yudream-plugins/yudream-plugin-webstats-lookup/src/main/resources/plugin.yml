@@ -1,0 +1,5 @@
+name: webstats-lookup
+displayName: 排行榜快照
+version: 0.1.0
+main: online.yudream.plugin.webstatslookup.bootstrap.WebstatsLookupPlugin
+description: 接收 YG-WebStats 推送的排行榜快照并向官网提供匿名只读接口；不连接游戏服数据库。

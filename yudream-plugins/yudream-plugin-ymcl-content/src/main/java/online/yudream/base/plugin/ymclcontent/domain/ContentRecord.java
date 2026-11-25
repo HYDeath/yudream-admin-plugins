@@ -8,10 +8,12 @@ import java.util.Map;
  * YMCL 内容分发的一条记录（公告/指引/在线内容）。
  * 消费方是启动器 helpers/ymcl-content.ts：updatedAt 必须是可 Date.parse 的 ISO-8601 文本，
  * 纯毫秒数字串会被 JS 引擎当作年份解析成远未来，导致公告永不生效。
+ * <p>category 是二级分类（公告用），可空 = 未分类；它不参与路由，与 kind 是两回事。
  */
 public record ContentRecord(
         String id,
         String kind,
+        String category,
         String title,
         String summary,
         String body,
@@ -35,6 +37,9 @@ public record ContentRecord(
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("id", id);
         record.put("kind", kind);
+        // 分类可空：空串表示「未分类」，与老记录（无该字段）行为一致
+        record.put("category", category == null ? "" : category);
+        record.put("categoryLabel", ContentCategories.labelOf(category));
         record.put("title", title == null ? "" : title);
         record.put("summary", summary == null ? "" : summary);
         record.put("body", body == null ? "" : body);
@@ -62,6 +67,7 @@ public record ContentRecord(
         return new ContentRecord(
                 stringOf(map.get("id")),
                 stringOf(map.get("kind")),
+                stringOf(map.get("category")),
                 stringOf(map.get("title")),
                 stringOf(map.get("summary")),
                 stringOf(map.get("body")),

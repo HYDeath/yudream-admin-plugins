@@ -38,10 +38,17 @@ import java.util.zip.ZipEntry;
  *   mrpack zip（modrinth.index.json + overrides + 可选 mip.json），服务端
  *   解包分流入库（CDN 引用只存 sources，overrides 入 CAS），mip.json 的
  *   features/policies 合并进 manifest（MIP §3.5）；
+ * - GET  /mip/api/packs/{packId}/ingest/objects  分批对象上传能力探测
+ *   （{"chunkBytes": 8388608}；启动器 2.1.1+ 先探测再决定走分批通道）
+ * - POST /mip/api/packs/{packId}/ingest/objects  分批对象上传：part
+ *   "objects" = JSON 数组 [{sha512, size, chunk}]，二进制按同序放在
+ *   "file0"、"file1"、…；服务端校验长度、拼接分块、重算 sha512 后入
+ *   CAS（去重：已存在同摘要则跳过写入仍计入 accepted）；
  * - POST /mip/api/packs/{packId}/ingest/delta  增量包：part "delta" = JSON
  *   索引 {baseVersion, version, channel, changed[], added[], deleted[],
- *   moved[]}，changed/added 条目的二进制按出现顺序放在 part
- *   "file0"、"file1"、…（避开用路径做 part name 的编码坑）；
+ *   moved[]}；changed/added 条目带 sha512 时按 CAS 命中装配（配合分批
+ *   上传），未命中才回落到 part "file0"、"file1"、…（避开用路径做 part
+ *   name 的编码坑）；
  * - GET  /mip/api/packs/{packId}/versions      版本列表（MIP §4：releasedAt
  *   倒序，支持 ?channel= 过滤；yank 过的版本不出现）
  * - POST /mip/api/packs/{packId}/versions/{v}/yank  撤销发布（MIP §4：列表
@@ -75,6 +82,15 @@ public class YmclMipPacksController {
     /** 首装留存的原始 mrpack：packs/{packId}@{version}.mrpack（同 versionKey 形态）。 */
     private static final String ARCHIVE_PREFIX = "packs/";
     private static final String ARCHIVE_SUFFIX = ".mrpack";
+    /**
+     * 分批对象上传的分块大小：8 MiB。启动器把该值当协议常量校验
+     * （不等即「分批上传协议不兼容」），改动须与启动器同步发版。
+     */
+    private static final long CHUNK_BYTES = 8L * 1024 * 1024;
+    /** 分批上传的临时分块键：ingest-parts/{sha512}/{chunk}，拼接入 CAS 后删除。 */
+    private static final String PARTIAL_PREFIX = "ingest-parts/";
+    /** delta 条目携带的摘要格式（小写化后比对）。 */
+    private static final Pattern SHA512_HEX = Pattern.compile("[0-9a-f]{128}");
     /** modrinth.index.json dependencies 里识别的加载器键（优先级即列出顺序）。 */
     private static final List<String> LOADER_DEPENDENCY_KEYS =
             List.of("neoforge", "forge", "fabric-loader", "quilt-loader", "cleanroom");
@@ -180,6 +196,227 @@ public class YmclMipPacksController {
         return PluginHttpResponse.rawJson(200, report);
     }
 
+    // ── Ingest objects：分批对象上传（YMCL 2.1.1+ 增量发布前置通道） ─────
+
+    /**
+     * GET /mip/api/packs/{packId}/ingest/objects：分批上传能力探测。
+     * 启动器先探测本端点取得 chunkBytes，再按批 POST 对象；无此端点时
+     * 启动器判定「适配器不支持分批上传」并中止发布（0.13.1 的 404 根因）。
+     * 数值必须与启动器常量一致（CHUNK_BYTES = 8 MiB），他值即协议不兼容。
+     */
+    @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/ingest/objects",
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse ingestObjectsLimits(PluginHttpRequest request) {
+        return PluginHttpResponse.rawJson(200, Map.of("chunkBytes", CHUNK_BYTES));
+    }
+
+    /**
+     * POST /mip/api/packs/{packId}/ingest/objects：分批对象上传（MIP 写路径）。
+     *
+     * <p>parts：{@code objects} = JSON 数组，元素 {sha512, size, chunk}；
+     * 二进制放在 {@code file0..fileN}，序号是「本批」内的下标（客户端每批
+     * 从 file0 重新编号，与数组同序一一对应）。{@code size} 为整文件声明
+     * 大小，{@code chunk} 为分块序号（缺省 0），因此单文件可跨多批推送：
+     * 本批只携带其中若干块。</p>
+     *
+     * <p>校验与入库：按声明大小算出该块应有长度（末块取余量），长度不符
+     * 即 400 size_mismatch；分块先落临时键 ingest-parts/{sha512}/{chunk}，
+     * 末块到达后按序拼接重算 sha512，与声明摘要不符则丢弃全部临时块并
+     * 返回 400 hash_mismatch；一致才写入 cas/{sha512}（CAS 天然去重，已
+     * 存在同摘要时跳过写入但仍计入 accepted，客户端按 accepted == 本批
+     * 条目数校验完整性）。</p>
+     */
+    @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest/objects",
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse ingestObjects(PluginHttpRequest request) {
+        PluginHttpPart objectsPart = request.parts().get("objects");
+        if (objectsPart == null || objectsPart.data().length == 0) {
+            return badRequest("invalid_body", "multipart part 'objects' is required");
+        }
+        List<Object> objects;
+        try {
+            objects = jsonList(objectsPart.text());
+        } catch (Exception error) {
+            return badRequest("invalid_body", "part 'objects' must be a JSON array");
+        }
+        if (objects.isEmpty()) {
+            return badRequest("invalid_body", "part 'objects' must not be empty");
+        }
+        // fileN 是「本批」内的序号（客户端每批从 file0 重新编号），因此按
+        // 已消费的 part 数取号，而不是用全局数组下标。
+        int[] partCursor = {0};
+        for (int index = 0; index < objects.size(); index++) {
+            Map<String, Object> item = objects.get(index) instanceof Map
+                    ? castMap(objects.get(index)) : null;
+            if (item == null) {
+                return badRequest("invalid_body", "objects[" + index + "] must be an object");
+            }
+            String declaredSha = str(item, "sha512");
+            if (declaredSha == null || !SHA512_HEX.matcher(declaredSha.toLowerCase(Locale.ROOT)).matches()) {
+                return badRequest("invalid_body", "objects[" + index + "].sha512 must be 128 hex chars");
+            }
+            String sha512 = declaredSha.toLowerCase(Locale.ROOT);
+            Long declaredSize = number(item.get("size"));
+            if (declaredSize == null || declaredSize < 0) {
+                return badRequest("invalid_body", "objects[" + index + "].size is required");
+            }
+            Long declaredChunk = item.get("chunk") == null ? Long.valueOf(0) : number(item.get("chunk"));
+            if (declaredChunk == null || declaredChunk < 0) {
+                return badRequest("invalid_body", "objects[" + index + "].chunk must be >= 0");
+            }
+            PluginHttpPart part = request.parts().get("file" + partCursor[0]);
+            if (part == null) {
+                return badRequest("invalid_body",
+                        "multipart part 'file" + partCursor[0] + "' is required for " + sha512);
+            }
+            partCursor[0]++;
+            long lastChunk = chunkCount(declaredSize) - 1;
+            if (declaredChunk > lastChunk) {
+                return badRequest("invalid_body", "objects[" + index + "].chunk out of range");
+            }
+            long expectedLength = Math.min(CHUNK_BYTES, declaredSize - declaredChunk * CHUNK_BYTES);
+            if (part.data().length != expectedLength) {
+                return badRequest("size_mismatch", "objects[" + index + "] chunk " + declaredChunk
+                        + " declared " + expectedLength + " bytes but got " + part.data().length);
+            }
+            // CAS 已有同摘要：整文件内容即已去重，跳过写入（含临时块）。
+            // 不主动清临时块——同文件的并发发布会把对方拼接中的分块删掉，
+            // 失败批次的残留由同一文件下次成功拼接时的 discardPartial 回收。
+            if (getOrNull(CAS_PREFIX + sha512) != null) {
+                continue;
+            }
+            String tempKey = PARTIAL_PREFIX + sha512 + "/" + declaredChunk;
+            files.put(tempKey, new ByteArrayInputStream(part.data()),
+                    (long) part.data().length, "application/octet-stream");
+            if (declaredChunk != lastChunk) {
+                continue;
+            }
+            // 末块到达：拼接全部分块、重算摘要，与声明比对后才入 CAS。
+            String assembled = assemblePartial(sha512, chunkCount(declaredSize));
+            if (assembled == null) {
+                return badRequest("invalid_body", "missing chunks for object " + sha512);
+            }
+            if (!assembled.equals(sha512)) {
+                discardPartial(sha512, chunkCount(declaredSize));
+                return badRequest("hash_mismatch", "declared sha512 does not match uploaded bytes");
+            }
+            discardPartial(sha512, chunkCount(declaredSize));
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("accepted", objects.size());
+        return PluginHttpResponse.rawJson(200, payload);
+    }
+
+    /** 声明大小对应的分块数（0 字节按 1 块计，与启动器 max(1) 口径一致）。 */
+    private static long chunkCount(long size) {
+        return size == 0 ? 1 : (size + CHUNK_BYTES - 1) / CHUNK_BYTES;
+    }
+
+    /**
+     * 按序拼接临时分块并流式写入 CAS，返回实算 sha512。
+     * 任一分块缺失返回 null（不抛，交给调用方给明确错误）；拼接走两遍
+     * 读（先算摘要、再写对象），避免把整文件驻留内存。
+     */
+    private String assemblePartial(String sha512, long chunks) {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-512");
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
+        long total = 0;
+        for (long index = 0; index < chunks; index++) {
+            String key = PARTIAL_PREFIX + sha512 + "/" + index;
+            PluginStoredFile stored = getOrNull(key);
+            if (stored == null) {
+                return null;
+            }
+            try (InputStream input = stored.inputStream()) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read);
+                    total += read;
+                }
+            } catch (IOException error) {
+                throw new IllegalStateException("分块读取失败：" + key, error);
+            }
+        }
+        String actual = hex(digest.digest());
+        if (!actual.equals(sha512)) {
+            return actual;
+        }
+        files.put(CAS_PREFIX + sha512, partialStream(sha512, chunks), total, "application/octet-stream");
+        return actual;
+    }
+
+    /** 顺序读临时分块的拼接流（逐个打开、读到尾即关闭，不并发持有句柄）。 */
+    private InputStream partialStream(String sha512, long chunks) {
+        return new InputStream() {
+            private long index;
+            private InputStream current;
+
+            /** 切到下一个仍可读的分块；全部分块读尽返回 false。 */
+            private boolean switchToNext() throws IOException {
+                while (current == null) {
+                    if (index >= chunks) {
+                        return false;
+                    }
+                    long chunk = index;
+                    index++;
+                    PluginStoredFile stored = getOrNull(PARTIAL_PREFIX + sha512 + "/" + chunk);
+                    if (stored == null) {
+                        throw new IOException("分块缺失：" + sha512 + "/" + chunk);
+                    }
+                    current = stored.inputStream();
+                }
+                return true;
+            }
+
+            @Override
+            public int read() throws IOException {
+                byte[] one = new byte[1];
+                int read = read(one, 0, 1);
+                return read < 0 ? -1 : one[0] & 0xFF;
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                if (length == 0) {
+                    return 0;
+                }
+                while (switchToNext()) {
+                    int read = current.read(buffer, offset, length);
+                    if (read > 0) {
+                        return read;
+                    }
+                    current.close();
+                    current = null;
+                }
+                return -1;
+            }
+
+            @Override
+            public void close() throws IOException {
+                if (current != null) {
+                    current.close();
+                    current = null;
+                }
+            }
+        };
+    }
+
+    /** 清掉一个对象的上传临时分块（上传完成或摘要不符时都不留残留）。 */
+    private void discardPartial(String sha512, long chunks) {
+        for (long index = 0; index < chunks; index++) {
+            try {
+                files.delete(PARTIAL_PREFIX + sha512 + "/" + index);
+            } catch (RuntimeException ignored) {
+                // 临时块缺失或删除失败都不影响结果：CAS 对象已就绪/已拒绝。
+            }
+        }
+    }
+
     // ── Ingest delta：增量包（multipart：JSON 索引 + file0..fileN） ───────
 
     @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest/delta",
@@ -221,6 +458,8 @@ public class YmclMipPacksController {
         Map<String, Object> manifest;
         try {
             manifest = composeDeltaManifest(baseManifest, body, request, origin);
+        } catch (MissingObjectException error) {
+            return badRequest("missing_object", String.valueOf(error.getMessage()));
         } catch (RuntimeException error) {
             return badRequest("invalid_file", String.valueOf(error.getMessage()));
         }
@@ -1333,6 +1572,12 @@ public class YmclMipPacksController {
         if (feature != null) {
             entry.put("feature", feature);
         }
+        var mirror = FtpDistribution.publishIfConfigured(bytes, sha512);
+        if (mirror != null) {
+            entry.put("sources", List.of(Map.of("type", "http", "url", mirror),
+                    Map.of("type", "cas", "url", origin + "/mip/objects/" + sha512)));
+            return entry;
+        }
         entry.put("sources", List.of(Map.of(
                 "type", "cas",
                 "url", origin + "/mip/objects/" + sha512)));
@@ -1372,18 +1617,18 @@ public class YmclMipPacksController {
                 }
             }
         }
-        int partIndex = 0;
+        int[] partCursor = {0};
         List<Map<String, Object>> newEntries = new ArrayList<>();
         for (Object item : listParam(body, "changed")) {
             if (item instanceof Map<?, ?> change) {
-                Map<String, Object> stored = storeDeltaEntry(castMap(change), request, partIndex++, origin);
+                Map<String, Object> stored = storeDeltaEntry(castMap(change), request, partCursor, origin);
                 files.put(String.valueOf(change.get("path")), stored);
                 newEntries.add(stored);
             }
         }
         for (Object item : listParam(body, "added")) {
             if (item instanceof Map<?, ?> added) {
-                Map<String, Object> stored = storeDeltaEntry(castMap(added), request, partIndex++, origin);
+                Map<String, Object> stored = storeDeltaEntry(castMap(added), request, partCursor, origin);
                 files.put(String.valueOf(added.get("path")), stored);
                 newEntries.add(stored);
             }
@@ -1489,19 +1734,73 @@ public class YmclMipPacksController {
         return manifestFeatures;
     }
 
-    /** delta 条目：二进制取自约定序号的 fileN part；policy/feature 从索引透传。 */
+    /** delta 条目：先按 sha512 命中 CAS（分批上传通道已入对象），否则取
+     * 约定序号的 fileN part；两者皆无即 missing_object——绝不把未经 CAS
+     * 校验的对象塞进 manifest（授权语义：只有 CAS 里存在的摘要可入清单）。
+     * part 游标只在真正消费二进制时前进，保证新旧客户端两种 part 布局都对齐。 */
     private Map<String, Object> storeDeltaEntry(
-            Map<String, Object> item, PluginHttpRequest request, int partIndex, String origin) {
+            Map<String, Object> item, PluginHttpRequest request, int[] partCursor, String origin) {
         String path = str(item, "path");
         if (path == null) {
             throw new IllegalArgumentException("delta entry without path");
         }
         checkUnsafePath(path);
-        PluginHttpPart part = request.parts().get("file" + partIndex);
-        if (part == null) {
-            throw new IllegalArgumentException("missing binary part file" + partIndex + " for " + path);
+        String declaredSha = str(item, "sha512");
+        if (declaredSha != null) {
+            String sha512 = declaredSha.toLowerCase(Locale.ROOT);
+            if (getOrNull(CAS_PREFIX + sha512) != null) {
+                return casEntryFromStored(path, sha512, declaredSize(item), str(item, "policy"),
+                        str(item, "feature"), origin);
+            }
+            PluginHttpPart part = request.parts().get("file" + partCursor[0]);
+            if (part == null) {
+                throw new MissingObjectException("missing_object " + sha512 + " for " + path
+                        + " (not in CAS and no file" + partCursor[0] + " part)");
+            }
+            partCursor[0]++;
+            if (!sha512(part.data()).equals(sha512)) {
+                throw new IllegalArgumentException("hash_mismatch for " + path
+                        + ": uploaded bytes do not match declared sha512");
+            }
+            return casEntry(path, part.data(), str(item, "policy"), str(item, "feature"), origin);
         }
+        PluginHttpPart part = request.parts().get("file" + partCursor[0]);
+        if (part == null) {
+            throw new MissingObjectException("missing_object for " + path
+                    + " (entry has no sha512 and no file" + partCursor[0] + " part)");
+        }
+        partCursor[0]++;
         return casEntry(path, part.data(), str(item, "policy"), str(item, "feature"), origin);
+    }
+
+    /** delta 条目携带的整文件声明大小；缺省按 0（只影响清单展示字段）。 */
+    private static long declaredSize(Map<String, Object> item) {
+        Long size = number(item.get("size"));
+        return size == null || size < 0 ? 0L : size;
+    }
+
+    /** CAS 已有对象的 manifest 条目装配（不重写 CAS，摘要与大小按声明回填）。 */
+    private Map<String, Object> casEntryFromStored(
+            String path, String sha512, long size, String policy, String feature, String origin) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("path", path);
+        entry.put("sha512", sha512);
+        entry.put("size", size);
+        entry.put("policy", policy == null ? "managed" : policy);
+        if (feature != null) {
+            entry.put("feature", feature);
+        }
+        entry.put("sources", List.of(Map.of(
+                "type", "cas",
+                "url", origin + "/mip/objects/" + sha512)));
+        return entry;
+    }
+
+    /** delta 需要但 CAS 与 part 都拿不到的对象：明确报 missing_object 而非 part 缺失。 */
+    private static final class MissingObjectException extends IllegalArgumentException {
+        private MissingObjectException(String message) {
+            super(message);
+        }
     }
 
     private Map<String, Object> buildManifest(
@@ -1691,6 +1990,27 @@ public class YmclMipPacksController {
                 });
     }
 
+    private List<Object> jsonList(String body) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper()
+                .readValue(body, new com.fasterxml.jackson.core.type.TypeReference<List<Object>>() {
+                });
+    }
+
+    /** JSON 数字转 long（接受 Integer/Long/Double 等数值形态）；非数值返回 null。 */
+    private static Long number(Object value) {
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Long.valueOf(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static PluginHttpResponse badRequest(String code, String message) {
         return badRequest(400, code, message);
     }
@@ -1704,14 +2024,17 @@ public class YmclMipPacksController {
 
     private static String sha512(byte[] bytes) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-512").digest(bytes);
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte item : digest) {
-                hex.append(String.format("%02x", item));
-            }
-            return hex.toString();
+            return hex(MessageDigest.getInstance("SHA-512").digest(bytes));
         } catch (Exception error) {
             throw new IllegalStateException(error);
         }
+    }
+
+    private static String hex(byte[] digest) {
+        StringBuilder hex = new StringBuilder(digest.length * 2);
+        for (byte item : digest) {
+            hex.append(String.format("%02x", item));
+        }
+        return hex.toString();
     }
 }

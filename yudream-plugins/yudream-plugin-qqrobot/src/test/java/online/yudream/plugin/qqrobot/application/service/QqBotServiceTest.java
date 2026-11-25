@@ -125,7 +125,8 @@ class QqBotServiceTest {
     @Test
     void myInventoryUsesBoundPlayerWithoutName() throws Exception {
         BindingService bindings = new BindingService(store, settings);
-        bindings.bind("OPENID-BOUND", "小明", "Steve", "survival-a");
+		bindings.bindWithResult("OPENID-BOUND", "小明", "Steve", "survival-a", "", "", "official",
+                "cdb99330-7572-451f-92af-551feed60119");
         QqBotService bound = new QqBotService(settings, codes, notices, null, bindings,
                 name -> Optional.empty(), new QqApiClient());
 
@@ -157,8 +158,8 @@ class QqBotServiceTest {
         enableAutoUnbind();
         settings.saveGroup(online.yudream.plugin.qqrobot.domain.GroupSettings.defaults("group-1"));
         BindingService bound = new BindingService(store, settings);
-        bound.bind("123456789", "User", "Steve", "survival", "group-1", "connection-1");
-        bound.bind("123456789", "User", "Alex", "creative", "group-2", "connection-2");
+		bound.bindWithResult("123456789", "User", "Steve", "survival", "group-1", "connection-1", "milky");
+		bound.bindWithResult("123456789", "User", "Alex", "creative", "group-2", "connection-2", "milky");
         bound.bind("987654321", "Admin", "Operator", "survival");
         QqBotService service = bindingBot(bound);
         PluginEvent event = leave("123456789", "group-1", "connection-1", "milky");
@@ -312,8 +313,10 @@ class QqBotServiceTest {
     void multiAccountChoiceIsScopedToGroupAndThenOpensSelectedShulker() throws Exception {
         enableAutoUnbind();
         BindingService bindings = new BindingService(store, settings);
-        bindings.bind("member", "User", "First", "survival", "group-a", "bot-a");
-        bindings.bind("member", "User", "Second", "survival", "group-a", "bot-a");
+		bindings.bindWithResult("member", "User", "First", "survival", "group-a", "bot-a", "official",
+                "cdb99330-7572-451f-92af-551feed60119");
+		bindings.bindWithResult("member", "User", "Second", "survival", "group-a", "bot-a", "official",
+                "cdb99330-7572-451f-92af-551feed60120");
         QqBotService service = bindingBot(bindings);
         java.util.List<online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest> sent = new java.util.ArrayList<>();
         var messaging = (online.yudream.base.plugin.spi.system.messaging.PluginMessagingService) java.lang.reflect.Proxy.newProxyInstance(
@@ -321,8 +324,8 @@ class QqBotServiceTest {
                 (proxy, method, args) -> { sent.add((online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest) args[0]); return java.util.concurrent.CompletableFuture.completedFuture(null); });
         service.attachMessaging(messaging);
         java.util.List<String> requested = new java.util.ArrayList<>();
-        service.attachBridge(new online.yudream.plugin.qqrobot.bridge.BridgeHub(null, null, null, null, null, null, null) {
-            @Override public Optional<PendingRender> requestContainer(String player, String action, int index) {
+		service.attachBridge(new online.yudream.plugin.qqrobot.bridge.BridgeHub(settings, codes, bindings, null, null, null, null) {
+            @Override public Optional<PendingRender> requestContainer(String player, String uuid, String action, int index) {
                 requested.add(player + ":" + action + ":" + index);
                 var result = mapper.createObjectNode().put("ok", true);
                 if (index == 0 && "shulker".equals(action)) result.putArray("choices").add("建材箱 · 背包 1").add("战利品箱 · 背包 5");
@@ -351,6 +354,230 @@ class QqBotServiceTest {
         assertTrue(String.valueOf(result.get("reply")).contains("该群不提供账号绑定服务"));
         assertEquals(0, codes.pendingCount());
     }
+
+	@Test
+	void qqCodeRequiresGameConfirmationAndSuccessRewardsAreIdempotentDespiteCardFailure() throws Exception {
+		configureBinding(Map.of("bindSuccessCommands", List.of("give $player diamond 1"), "accountsPerSocial", 10));
+		var bindings = new BindingService(store, settings);
+		var frames = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+		var groups = new GroupService(settings, null) {
+			@Override public java.util.concurrent.CompletableFuture<Boolean> syncCard(String connection, String group,
+					String social, String card, Map<String, Object> data, BindingService records, boolean force) {
+				throw new IllegalStateException("消息服务暂不可用");
+			}
+		};
+		var hub = testHub(bindings, frames, groups);
+		var code = codes.issue("Steve", "", "member", "", "group-a", "bot-a", settings.bindSettings(), "official");
+		assertTrue(hub.pendingCode(code.code()).isEmpty());
+		assertTrue(hub.redeem(code.code(), "other", "", "group-a", "bot-a", "official").isEmpty());
+		bridgeMessage(hub, "bind.verify", "wrong-player", Map.of("player", "Alex", "code", code.code()));
+		assertFalse(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+		assertEquals("wrong-player", lastFrame(frames, "bind.result").path("data").path("requestId").asText());
+		assertTrue(codes.peek(code.code()).isPresent());
+		bridgeMessage(hub, "bind.verify", "verify-1", Map.of("player", "Steve", "code", code.code()));
+		assertTrue(bindings.find("member", "Steve").isPresent());
+		assertTrue(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+		assertEquals("verify-1", lastFrame(frames, "bind.result").path("data").path("requestId").asText());
+		assertTrue(codes.peek(code.code()).isEmpty());
+		codes.restore(code);
+		assertTrue(codes.peek(code.code()).isEmpty(), "持久化成功后的联动失败不能恢复旧码");
+		bridgeMessage(hub, "bind.verify", "replay", Map.of("player", "Steve", "code", code.code()));
+		assertFalse(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+		var repeat = codes.issue("Steve", "", "member", "", "group-a", "bot-a", settings.bindSettings(), "official");
+		bridgeMessage(hub, "bind.verify", "idempotent", Map.of("player", "Steve", "code", repeat.code()));
+		assertTrue(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+		assertEquals(1, frames.stream().filter(frame -> "command.run".equals(frame.path("type").asText())).count());
+		assertEquals(1, bindings.count());
+		assertEquals(1, notices.active().stream()
+				.filter(notice -> String.valueOf(notice.get("message")).contains("成功联动未完成")).count());
+	}
+
+	@Test
+	void admissionUsesTrustedUuidAndRejectsAgainAfterUnbind() throws Exception {
+		var bindings = new BindingService(store, settings);
+		var frames = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+		var hub = testHub(bindings, frames, null);
+		String uuid = "51336c33-573e-495c-b04d-db1a0368abf0";
+		Map<String, Object> login = Map.of("player", "Steve", "uuid", uuid, "trustedIdentity", true);
+		bridgeMessage(hub, "bind.admission", "first", login);
+		var denied = lastFrame(frames, "bind.admission.result").path("data");
+		assertEquals("first", denied.path("requestId").asText());
+		assertFalse(denied.path("allowed").asBoolean());
+		var challenge = java.util.regex.Pattern.compile("(?<![0-9])[0-9]{4}(?![0-9])")
+				.matcher(denied.path("message").asText());
+		assertTrue(challenge.find());
+		assertTrue(hub.redeem(challenge.group(), "member", "", "group-a", "bot-a", "official").orElseThrow().success());
+		bridgeMessage(hub, "bind.admission", "second", login);
+		assertTrue(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
+		bridgeMessage(hub, "bind.admission", "untrusted", Map.of("player", "Steve", "uuid", uuid, "trustedIdentity", false));
+		assertFalse(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
+		assertTrue(bindings.unbind("member", "Steve"));
+		bridgeMessage(hub, "bind.admission", "revoked", login);
+		assertFalse(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
+	}
+
+	@Test
+	void serverCodeRoutesFromQqAndReturnsCorrelatedStatusCodeAndUnlinkResults() throws Exception {
+		configureBinding(Map.of("allowUnbind", true, "codeLength", 6));
+		var bindings = new BindingService(store, settings);
+		var frames = new java.util.ArrayList<com.fasterxml.jackson.databind.JsonNode>();
+		var hub = testHub(bindings, frames, null);
+		var service = bindingBot(bindings);
+		var sent = captureReplies(service);
+		service.attachBridge(hub);
+		var player = Map.<String,Object>of("player", "Steve", "uuid", "51336c33-573e-495c-b04d-db1a0368abf0", "trustedIdentity", true);
+        bridgeMessage(hub, "bind.request", "request-1", player);
+		var issued = lastFrame(frames, "bind.code").path("data");
+		assertEquals("request-1", issued.path("requestId").asText());
+		assertTrue(issued.path("code").asText().matches("G\\d{6}"));
+		service.onEvent(queryEvent("group-a", "绑定 " + issued.path("code").asText()));
+		assertTrue(sent.getLast().content().content().contains("成功"));
+		assertEquals("official", bindings.find("member", "Steve").orElseThrow().protocol());
+		assertTrue(codes.peek(issued.path("code").asText()).isEmpty());
+		bridgeMessage(hub, "bind.query", "query-1", Map.of("player", "Steve"));
+		assertEquals("query-1", lastFrame(frames, "bind.status").path("data").path("requestId").asText());
+		assertTrue(lastFrame(frames, "bind.status").path("data").path("bound").asBoolean());
+		bridgeMessage(hub, "bind.request", "existing", Map.of("player", "Steve"));
+		assertEquals("existing", lastFrame(frames, "bind.status").path("data").path("requestId").asText());
+		bridgeMessage(hub, "bind.unbind", "unlink-1", Map.of("player", "Steve", "socialId", "attacker"));
+		assertFalse(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+        bridgeMessage(hub, "bind.unbind", "unlink-2", player);
+        assertEquals("unlink-2", lastFrame(frames, "bind.result").path("data").path("requestId").asText());
+		assertEquals("unbind", lastFrame(frames, "bind.result").path("data").path("action").asText());
+		assertTrue(lastFrame(frames, "bind.result").path("data").path("success").asBoolean());
+		assertTrue(bindings.findByPlayer("Steve").isEmpty());
+		assertEquals("Steve", lastFrame(frames, "bind.invalidated").path("data").path("player").asText());
+	}
+
+	@Test
+	void multiAccountUnlinkRequiresChoiceAndCannotRemoveAnotherOfficialScope() {
+		configureBinding(Map.of("allowUnbind", true, "accountsPerSocial", 10));
+		var bindings = new BindingService(store, settings);
+		bindings.bindWithResult("member", "", "First", "survival", "group-a", "bot-a", "official");
+		bindings.bindWithResult("member", "", "Second", "survival", "group-a", "bot-a", "official");
+		bindings.bindWithResult("member", "", "Other", "survival", "group-b", "bot-a", "official");
+		var service = bindingBot(bindings);
+		var replies = captureReplies(service);
+		service.attachBridge(testHub(bindings, new java.util.ArrayList<>(), null));
+		service.onEvent(queryEvent("group-a", "解绑"));
+		assertTrue(replies.getLast().content().content().contains("多个游戏账号"));
+		assertEquals(3, bindings.count());
+		service.onEvent(queryEvent("group-a", "解绑 Other"));
+		assertTrue(replies.getLast().content().content().contains("未找到"));
+		assertTrue(bindings.find("member", "Other").isPresent());
+		service.onEvent(queryEvent("group-a", "解绑 First"));
+		assertTrue(bindings.find("member", "First").isEmpty());
+		service.onEvent(queryEvent("group-a", "解绑"));
+		assertTrue(bindings.find("member", "Second").isEmpty());
+		assertTrue(bindings.find("member", "Other").isPresent());
+	}
+
+	@Test
+	void siteSixDigitsUseHostOwnerAndOfficialC2cIsNotAGroupEvenWithChannelId() {
+		settings.saveGroup(new online.yudream.plugin.qqrobot.domain.GroupSettings("member", "", true, false,
+				false, false, "", "", 16));
+		var bindings = new BindingService(store, settings);
+		var service = bindingBot(bindings);
+		var replies = captureReplies(service);
+		var owners = new java.util.ArrayList<Long>();
+		var identities = new java.util.ArrayList<online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity>();
+		var consumed = new java.util.ArrayList<String>();
+		var users = (online.yudream.base.plugin.spi.system.user.PluginUserService) java.lang.reflect.Proxy.newProxyInstance(
+				getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.user.PluginUserService.class},
+				(proxy, method, args) -> {
+			if (!"bindMessagingIdentityOnce".equals(method.getName())) throw new AssertionError(method.getName());
+			owners.add((Long) args[0]);
+			identities.add((online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity) args[1]);
+			return null;
+		});
+		var site = (online.yudream.base.plugin.spi.system.user.PluginQqBindingService) java.lang.reflect.Proxy.newProxyInstance(
+				getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.user.PluginQqBindingService.class},
+				(proxy, method, args) -> {
+			if (!"consume".equals(method.getName())) throw new AssertionError(method.getName());
+			consumed.add((String) args[0]);
+			return 42L;
+		});
+		service.attachSiteBindings(users, site);
+		service.onEvent(new PluginEvent("1", "message_receive", "milky", "member", "member", "绑定 123456", null, null,
+				Map.of("protocol", "official", "identityType", "user_openid", "message_scene", "c2c"),
+				"C2C_MESSAGE_CREATE", null, "bot-a", "self", "message"));
+		assertEquals(List.of("123456"), consumed);
+		assertEquals(List.of(42L), owners);
+		assertEquals("official", identities.getFirst().protocol());
+		assertEquals("user_openid", identities.getFirst().identityType());
+		assertEquals("", identities.getFirst().groupOpenid());
+		assertEquals("bot-a", identities.getFirst().connectionId());
+		assertTrue(replies.getLast().content().content().contains("消息身份绑定成功"));
+		assertEquals(0, bindings.count());
+		service.onEvent(new PluginEvent("2", "message_receive", null, null, null, "123456", null, null,
+				null, null, null, null, null, null));
+		assertEquals(1, consumed.size(), "缺少发送者时不得消费官网验证码");
+		service.onEvent(queryEvent("group-a", "绑定 玩家 123456"));
+		assertEquals(1, consumed.size(), "显式玩家名不能进入官网身份码命名空间");
+		assertEquals(1, codes.pendingCount());
+	}
+
+	@Test
+	void onlyExplicitTrustModeCanBindANameWithoutGameProof() throws Exception {
+		var bindings = new BindingService(store, settings);
+		var hub = testHub(bindings, new java.util.ArrayList<>(), null);
+		var service = bindingBot(bindings);
+		captureReplies(service);
+		service.attachBridge(hub);
+		service.onEvent(queryEvent("group-a", "绑定 Steve"));
+		assertTrue(bindings.findByPlayer("Steve").isEmpty());
+		assertEquals(1, codes.pendingCount());
+		org.junit.jupiter.api.Assertions.assertThrows(QqRobotException.class,
+				() -> hub.bindTrusted("Other", "member", "group-a", "bot-a", "official"));
+		configureBinding(Map.of("bindMode", BindSettings.MODE_TRUST));
+		service.onEvent(queryEvent("group-a", "绑定 Alex"));
+		assertEquals("member", bindings.findByPlayer("Alex").orElseThrow().socialId());
+		assertEquals("official", bindings.findByPlayer("Alex").orElseThrow().protocol());
+		assertEquals(1, codes.pendingCount());
+	}
+
+	private void configureBinding(Map<String, Object> changes) {
+		var document = new LinkedHashMap<>(settings.bindSettings().toDocument());
+		document.putAll(changes);
+		settings.saveBindSettings(BindSettings.fromDocument(document));
+	}
+
+	private java.util.List<online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest> captureReplies(QqBotService service) {
+		var sent = new java.util.ArrayList<online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest>();
+		service.attachMessaging((online.yudream.base.plugin.spi.system.messaging.PluginMessagingService) java.lang.reflect.Proxy.newProxyInstance(
+				getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.messaging.PluginMessagingService.class},
+				(proxy, method, args) -> {
+			sent.add((online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest) args[0]);
+			return java.util.concurrent.CompletableFuture.completedFuture(null);
+		}));
+		return sent;
+	}
+
+	private online.yudream.plugin.qqrobot.bridge.BridgeHub testHub(BindingService bindings,
+			List<com.fasterxml.jackson.databind.JsonNode> frames, GroupService groups) {
+		var hub = new online.yudream.plugin.qqrobot.bridge.BridgeHub(settings, codes, bindings, groups, null, null,
+				message -> notices.publish("info", "绑定联动", message));
+		var socket = (online.yudream.base.plugin.spi.ws.PluginWsSession) java.lang.reflect.Proxy.newProxyInstance(
+				getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.ws.PluginWsSession.class},
+				(proxy, method, args) -> switch (method.getName()) {
+					case "id" -> "session";
+					case "isOpen" -> true;
+					case "sendText" -> { frames.add(mapper.readTree((String) args[0])); yield null; }
+					default -> null;
+				});
+		hub.open(socket, "survival", "Survival");
+		frames.clear();
+		return hub;
+	}
+
+	private void bridgeMessage(online.yudream.plugin.qqrobot.bridge.BridgeHub hub, String type,
+			String requestId, Map<String, Object> data) throws Exception {
+		hub.onText("session", mapper.writeValueAsString(Map.of("type", type, "requestId", requestId, "data", data)));
+	}
+
+	private static com.fasterxml.jackson.databind.JsonNode lastFrame(List<com.fasterxml.jackson.databind.JsonNode> frames, String type) {
+		return frames.stream().filter(frame -> type.equals(frame.path("type").asText())).reduce((left, right) -> right).orElseThrow();
+	}
 
     private static PluginEvent queryEvent(String group, String content) {
         return new PluginEvent("1", "message_receive", "milky", "member", group, content, null, null,

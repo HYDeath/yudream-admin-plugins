@@ -1,0 +1,5 @@
+name: website-bridge
+displayName: 官网桥接
+version: 0.1.0
+main: online.yudream.plugin.websitebridge.bootstrap.WebsiteBridgePlugin
+description: 承接旧官网没有归属插件的三个读取面（站点在线状态、管理团队墙、建筑图集）；状态探测直连游戏服，其余为显式导入快照。

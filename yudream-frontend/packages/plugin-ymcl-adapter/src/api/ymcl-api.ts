@@ -152,6 +152,14 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
       sdk.http.get<{ events: DownloadEventView[], total: number }>(`/v1/admin/download/stats/events?limit=${limit}`),
     downloadStatsPlayers: (limit = 20) =>
       sdk.http.get<{ players: DownloadPlayerView[] }>(`/v1/admin/download/stats/players?limit=${limit}`),
+    publishFile: async (packId: string, baseVersion: string, version: string, path: string, file: File) => {
+      const body = new FormData()
+      body.set('delta', new Blob([JSON.stringify({ version, baseVersion, changed: [{ path }] })], { type: 'application/json' }), 'delta.json')
+      body.set('file0', file)
+      return unwrap(await fetch(`${base}/mip/api/packs/${encodeURIComponent(packId)}/ingest/delta`, {
+        method: 'POST', headers: authHeaders(), body,
+      }))
+    },
     uploadBundle: (bundleId: string, version: string, zip: File) =>
       new Promise<{ saved: boolean, sha256: string, size: number }>((resolve, reject) => {
         const reader = new FileReader()

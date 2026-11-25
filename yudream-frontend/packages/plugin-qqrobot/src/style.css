@@ -1,5 +1,5 @@
 .qqrobot-page { display:flex; flex-direction:column; min-height:100%; min-width:0; color:var(--color-text-1); background:var(--color-bg-2); }
-.qqrobot-body { padding:0 24px 28px; display:flex; flex-direction:column; gap:20px; min-width:0; }
+.qqrobot-body { width:100%; max-width:1480px; margin-inline:auto; padding:0 clamp(16px,2vw,32px) 28px; display:flex; flex-direction:column; gap:20px; min-width:0; }
 .qqrobot-muted { color:var(--color-text-3); font-size:13px; line-height:1.65; overflow-wrap:anywhere; }
 .qqrobot-load-error { margin:0 24px 16px; }
 .qqrobot-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px 24px; }
@@ -157,7 +157,12 @@
   .qqrobot-grid, .qqrobot-check-grid, .qqrobot-message-item { grid-template-columns:minmax(0,1fr); }
   .qqrobot-message-item { gap:8px; }
   .qqrobot-doc-section { padding:18px 16px; }
-  .qqrobot-toolbar, .qqrobot-toolbar-actions { align-items:stretch; flex-direction:column; }
+  .qqrobot-toolbar { align-items:stretch; flex-direction:column; }
+  .qqrobot-toolbar-actions { align-items:center; gap:8px; }
+  .qqrobot-toolbar-actions > input { flex:1 1 100%; }
+  .qqrobot-native-template .qqrobot-toolbar-actions > a { margin-inline-start:auto; }
+  .qqrobot-template-grid, .qqrobot-market-grid { gap:12px; }
+  .qqrobot-template-cover, .qqrobot-market-cover { aspect-ratio:2.5; }
   .qqrobot-search, .qqrobot-connection, .qqrobot-cmd-filter { width:100%; }
   .qqrobot-bridge-kick, .qqrobot-notice-item { grid-template-columns:minmax(0,1fr); }
   .qqrobot-filter-row { align-items:flex-start; flex-direction:column; }
@@ -166,4 +171,17 @@
   .qqrobot-issue-row { flex-wrap:wrap; }
   .qqrobot-issue-row > :first-child { flex-basis:100%; }
   .qqrobot-pager { justify-content:flex-start; }
+}
+.qqrobot-native-template {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.qqrobot-native-frame {
+  width: 100%;
+  min-height: min(520px, 65dvh);
+  height: 78vh;
+  border: 0;
+  display: block;
 }

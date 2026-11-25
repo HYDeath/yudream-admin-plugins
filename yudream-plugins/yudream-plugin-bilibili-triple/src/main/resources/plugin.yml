@@ -1,0 +1,8 @@
+name: bilibili-triple
+displayName: B站三连
+description: B站扫码登录、绑定和点赞/投币/收藏校验，支持出口无关的上游冷却与插件级配置。
+icon: i-ri:bilibili-line
+main: online.yudream.base.plugin.bilibilitriple.bootstrap.BilibiliTriplePlugin
+version: 0.1.0
+menu:
+  category: social

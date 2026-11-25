@@ -90,6 +90,10 @@ export interface GroupSettings {
   cardFormat: string
   cardMaxLength: number
   queryEnabled: boolean
+  queryOtherInventories?: boolean
+  relayConnectionId?: string
+  relayServerId?: string
+  inventoryServerId?: string
   passwordEnabled: boolean
   welcomeEnabled: boolean
   welcomeMessage: string
@@ -154,6 +158,7 @@ export interface BindingRecord {
   socialId: string
   socialName: string
   playerName: string
+  playerUuid?: string
   serverId: string
   groupId?: string
   connectionId?: string
@@ -190,6 +195,7 @@ export interface BridgeServer {
 }
 
 export interface BridgeState {
+  registered?: { id: string, name: string }[]
   servers: BridgeServer[]
   token: string
   pendingBindings: number

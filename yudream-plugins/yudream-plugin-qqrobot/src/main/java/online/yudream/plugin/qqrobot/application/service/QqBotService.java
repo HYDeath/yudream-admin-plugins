@@ -51,6 +51,19 @@ public class QqBotService {
     private PluginMessagingService messaging;
     /** 群组策略与群名片同步；单测/旧构造路径可为空。 */
     private GroupService groups;
+    private WebsiteGameBinding websiteBinding;
+
+    public void attachWebsiteBinding(WebsiteGameBinding value) {
+        websiteBinding = value;
+    }
+	private online.yudream.base.plugin.spi.system.user.PluginUserService users;
+	private online.yudream.base.plugin.spi.system.user.PluginQqBindingService siteCodes;
+
+	public void attachSiteBindings(online.yudream.base.plugin.spi.system.user.PluginUserService users,
+			online.yudream.base.plugin.spi.system.user.PluginQqBindingService siteCodes) {
+		this.users = users;
+		this.siteCodes = siteCodes;
+	}
     private final Map<String, Choice> choices = new java.util.concurrent.ConcurrentHashMap<>();
     private record Choice(String action, List<String> options, String player, int index, long expiresAt) { }
 
@@ -163,18 +176,23 @@ public class QqBotService {
         if (content.isBlank()) {
             return;
         }
-        String scope = event.channelId() == null || event.channelId().isBlank() ? "private" : "group";
-        // 宿主内部事件仍以 milky 作为兼容性平台标识；连接真实协议由
-        // dispatcher 放入 referrer，官方连接必须按 OpenID 走审核查询。
-        String platform = referrerProtocol(event);
-        String channel = event.channelId() == null ? "" : event.channelId();
-        PluginMessagingIdentity identity = identityOf(event);
+		String channel = groupIdOf(event);
+		String scope = channel.isBlank() ? "private" : "group";
+		// 官方私聊的 channelId 也可能是用户 OpenID，须优先按消息场景判断。
+		String platform = referrerProtocol(event);
+		PluginMessagingIdentity identity = identityOf(event);
+		if (identity == null) return;
         if ("group".equals(scope) && groups != null) {
             groups.syncCard(event.connectionId(), channel, event.userId(), currentCard(event), memberData(event),
                     bindings, false);
         }
         Result reply = message(content, event.userId(), scope, platform, channel, identity);
         if (reply == null || (reply.text().isBlank() && !reply.hasImage())) {
+            if (bridge != null && "group".equals(scope) && (event.command() == null || event.command().isBlank())
+                    && (registration == null || registration.groupGate(identity).isEmpty())) {
+                String sender = currentCard(event);
+                bridge.relayFromGroup(channel, event.connectionId(), sender.isBlank() ? "群成员" : sender, content);
+            }
             return;
         }
         if (reply.hasImage()) {
@@ -277,8 +295,8 @@ public class QqBotService {
                 String keyword = settings.commandSettings().command(CommandSettings.ACTION_BIND).label();
                 String reply = bot.replyToFriendAdd() ? bot.friendAddMessage() : "";
                 if (reply.isBlank()) {
-                    reply = "欢迎添加机器人" + prefix + "。发送「" + keyword
-                            + " 游戏ID」获取验证码，进服后在聊天栏输入即可完成绑定。";
+                    reply = "欢迎添加机器人" + prefix + "。进入服务器时会被拦下并显示验证码，"
+                            + "把验证码发到这里即可完成绑定。";
                 }
                 result.put("reply", reply);
                 result.put("scene", data.path("scene").asInt(0));
@@ -413,7 +431,16 @@ public class QqBotService {
 
     private Result message(String content, String openid, String scope,
                            String platform, String groupId, PluginMessagingIdentity identity) {
+		if (openid == null || openid.isBlank()) return Result.empty();
+		if (identity == null) {
+			identity = new PluginMessagingIdentity(platform,
+					"official".equalsIgnoreCase(platform) ? (groupId == null || groupId.isBlank() ? "user_openid" : "member_openid") : "qq",
+					openid, settings.botSettings().appId(), groupId, "");
+		}
         CommandSettings commands = settings.commandSettings();
+        if (content.equals("添加小号") || content.startsWith("添加小号 ")) {
+            return addWebsiteProfile(content.substring("添加小号".length()).strip(), identity, scope, groupId);
+        }
         String choiceKey = (identity == null ? platform : identity.connectionId()) + ":" + scope + ":" + groupId + ":" + openid;
         Choice previous = choices.get(choiceKey);
         long now = System.currentTimeMillis();
@@ -430,7 +457,20 @@ public class QqBotService {
         }
         CommandMatcher.Match match = new CommandMatcher(commands).match(content, scope);
         if (match == null) {
+            // 没有命中任何指令时，仍要把「服务端发下来、玩家贴到群里」的验证码兑掉。
+            // 这是进服拦截的主路径：玩家被挡在门外，看到的就是这串码。
+            Result redeemed = redeemBindCode(content, openid, scope, groupId, identity);
+            if (redeemed != null) {
+                return redeemed;
+            }
             return Result.empty();
+        }
+        // 「绑定 <码>」与直接发码等价；两种写法都接受，玩家不用记格式。
+        if (CommandSettings.ACTION_BIND.equals(match.action())) {
+            Result redeemed = redeemBindCode(match.args(), openid, scope, groupId, identity);
+            if (redeemed != null) {
+                return redeemed;
+            }
         }
         if ("group".equals(scope) && groupId != null && !groupId.isBlank()) {
             var group = settings.group(groupId);
@@ -440,11 +480,11 @@ public class QqBotService {
             if ((CommandSettings.ACTION_BIND.equals(match.action()) || CommandSettings.ACTION_UNBIND.equals(match.action()))
                     && !group.bindEnabled()) return Result.text("该群不提供账号绑定服务，请到账号服务群操作。");
             if (List.of(CommandSettings.ACTION_INVENTORY, CommandSettings.ACTION_ENDER_CHEST,
-                    CommandSettings.ACTION_SHULKER, CommandSettings.ACTION_PLAYER, CommandSettings.ACTION_ONLINE).contains(match.action())
+                    CommandSettings.ACTION_SHULKER, CommandSettings.ACTION_PLAYER, CommandSettings.ACTION_ONLINE, "performance", "statistics").contains(match.action())
                     && !group.queryEnabled()) return Result.text("该群未开启游戏查询，请到游戏交流群查询。");
         }
         if (!CommandSettings.ACTION_REGISTRATION.equals(match.action())
-                && !CommandSettings.ACTION_BIND.equals(match.action())
+				&& !CommandSettings.ACTION_UNBIND.equals(match.action())
                 && "group".equals(scope) && registration != null) {
             Optional<String> gate = identity == null
                     ? registration.groupGate(platform, openid, groupId)
@@ -454,19 +494,35 @@ public class QqBotService {
             }
         }
         return switch (match.action()) {
-            case CommandSettings.ACTION_BIND -> bind(openid, groupId, identity == null ? "" : identity.connectionId(),
-                    match.args(), commands);
-            case CommandSettings.ACTION_UNBIND -> unbind(settings.bindSettings());
+			case CommandSettings.ACTION_BIND -> bind(openid, groupId, identity.connectionId(),
+					match.args(), commands, identity.protocol());
+			case CommandSettings.ACTION_UNBIND -> unbind(identity, match.args(), commands);
             case CommandSettings.ACTION_INVENTORY, CommandSettings.ACTION_ENDER_CHEST,
                     CommandSettings.ACTION_SHULKER -> container(match, openid, identity, choiceKey);
             case CommandSettings.ACTION_REGISTRATION -> registration(identity == null
                     ? null : identity);
-            case CommandSettings.ACTION_PLAYER -> resolvePlayer(match.args(), openid).isBlank()
+            case CommandSettings.ACTION_ONLINE -> templateImage(EasyBotImageTemplates.ONLINE, Map.of());
+            case "performance" -> templateImage(EasyBotImageTemplates.PERFORMANCE, Map.of());
+            case "statistics" -> {
+                String player = resolvePlayer(match.args(), identity);
+                yield player.isBlank() ? Result.text("请发送「玩家统计 游戏ID」，或先绑定角色。")
+                        : templateImage(EasyBotImageTemplates.STATISTICS, Map.of("player", player));
+            }
+            case CommandSettings.ACTION_PLAYER -> resolvePlayer(match.args(), identity).isBlank()
                     ? Result.text(BindingService.UNBOUND_ID + "。先发送「绑定 游戏ID」完成绑定，或发送「"
                             + match.label() + " 玩家ID」查询指定玩家。")
                     : Result.text(match.command().replyHint());
             default -> Result.text(match.command().replyHint());
         };
+    }
+
+    private Result templateImage(String id, Map<String,Object> variables) {
+        if (templates == null) return Result.text("图片服务尚未就绪。");
+        try {
+            return Result.image(templates.render(id, variables).content(), "");
+        } catch (RuntimeException error) {
+            return Result.text("图片生成失败，请稍后重试。");
+        }
     }
 
     private Result registration(PluginMessagingIdentity identity) {
@@ -478,6 +534,21 @@ public class QqBotService {
         }
         RegistrationReviewIntegration.Status state = registration.status(identity);
         return registrationResult(state);
+    }
+
+    private Result addWebsiteProfile(String playerName, PluginMessagingIdentity identity, String scope, String groupId) {
+        if ("group".equals(scope)) {
+            var group = settings.group(groupId);
+            if (!group.enabled() || !group.bindEnabled()) return Result.text("该群未开启账号绑定");
+        }
+        if (playerName.isBlank()) return Result.text("请发送「添加小号 游戏ID」。角色须已属于你验证过 QQ 的官网账号。");
+        if (websiteBinding == null) return Result.text("官网角色绑定暂不可用，请稍后重试。");
+        try {
+            var outcome = websiteBinding.addProfile(identity, playerName);
+            return Result.text("游戏角色「" + outcome.record().playerName() + "」已绑定。");
+        } catch (QqRobotException exception) {
+            return Result.text(exception.getMessage());
+        }
     }
 
     private Result registration(String platform, String identity, String groupId) {
@@ -500,6 +571,18 @@ public class QqBotService {
         });
     }
 
+	private static String groupIdOf(PluginEvent event) {
+		String scene = text(event.referrer().get("message_scene"), "");
+		if (scene.isBlank() && event.nativeData() instanceof Map<?, ?> data) {
+			scene = text(data.get("message_scene"), "");
+		}
+		String type = text(event.referrer().get("identityType"), "");
+		if (List.of("c2c", "friend", "private").contains(scene.toLowerCase(java.util.Locale.ROOT))
+				|| "user_openid".equalsIgnoreCase(type)
+				|| C2C_MESSAGE_CREATE.equalsIgnoreCase(event.nativeType())) return "";
+		return text(event.referrer().get("groupOpenid"), text(event.channelId(), ""));
+	}
+
     private static PluginMessagingIdentity identityOf(PluginEvent event) {
         if (event == null || event.userId() == null || event.userId().isBlank()) {
             return null;
@@ -509,14 +592,14 @@ public class QqBotService {
         if (protocol == null || protocol.isBlank()) {
             protocol = "official";
         }
-        String groupId = text(referrer.get("groupOpenid"), event.channelId());
+		String groupId = groupIdOf(event);
         String type = text(referrer.get("identityType"), null);
         if (type == null || type.isBlank()) {
             type = "official".equalsIgnoreCase(protocol)
                     ? (groupId == null || groupId.isBlank() ? "user_openid" : "member_openid") : "qq";
         }
-        return new PluginMessagingIdentity(protocol, type, event.userId(), text(referrer.get("appId"), null),
-                "member_openid".equalsIgnoreCase(type) ? groupId : null, event.connectionId());
+		return new PluginMessagingIdentity(protocol, type, event.userId(), text(referrer.get("appId"), null),
+				groupId, event.connectionId());
     }
 
     private synchronized void handleMemberLeave(PluginEvent event) {
@@ -526,9 +609,12 @@ public class QqBotService {
                 || settings.configuredGroup(event.channelId()).filter(group -> group.enabled()).isEmpty()) {
             return;
         }
-        var removed = "official".equalsIgnoreCase(referrerProtocol(event))
-                ? bindings.unbindInGroup(event.userId(), event.connectionId(), event.channelId())
-                : bindings.unbindAll(event.userId());
+		var identity = identityOf(event);
+		if (identity == null || ("official".equalsIgnoreCase(identity.protocol())
+				&& (identity.connectionId() == null || identity.connectionId().isBlank()
+				|| identity.groupOpenid() == null || identity.groupOpenid().isBlank()))) return;
+		var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
+				identity.groupOpenid());
         if (!removed.isEmpty()) {
             notices.publish("info", "QQ 退群解绑",
                     "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId())
@@ -574,38 +660,118 @@ public class QqBotService {
         return String.valueOf(value).trim();
     }
 
-    private Result bind(String openid, String groupId, String connectionId, String args, CommandSettings commands) {
-        String keyword = commands.command(CommandSettings.ACTION_BIND).label();
-        String player = args;
-        // 六位纯数字是系统账号绑定码，交给 qq-binding 插件处理，避免两条回复。
-        if (player.matches("\\d{6}")) {
-            return Result.empty();
+    /**
+     * 群内兑换「进服拦截」签发的验证码。
+     *
+     * <p>进服流程是：玩家登录 → 服务端拦住并发一串验证码 → 玩家把码发到群里 →
+     * 这里完成绑定 → 服务端立即收到 {@code bind.released} 并放行。
+     * 因此这一步必须先于普通指令匹配：玩家往往只发一串数字，不会带关键词。</p>
+     *
+     * <p>只有确实存在待兑换的码时才返回结果；否则返回 {@code null}，
+     * 让调用方继续按普通指令处理（例如 qq-binding 的系统账号绑定码）。</p>
+     */
+    private Result redeemBindCode(String content, String openid, String scope,
+                                  String groupId, PluginMessagingIdentity identity) {
+		if (content == null || content.isBlank()) return null;
+		String code = content.trim();
+		if (code.matches("\\d{6}")) {
+			if ("group".equals(scope) && groupId != null && !groupId.isBlank()) {
+				var group = settings.group(groupId);
+				if (!group.enabled() || !group.bindEnabled()) return Result.text("该群不提供账号绑定服务，请到账号服务群发送验证码。");
+			}
+			if (users == null || siteCodes == null || identity == null || openid == null || openid.isBlank()) {
+				return Result.text("站点身份绑定服务暂不可用，请稍后重试。");
+			}
+			try {
+				Long owner = siteCodes.consume(code);
+				users.bindMessagingIdentityOnce(owner, identity);
+				return Result.text("消息身份绑定成功，官网可查询此身份名下的游戏账号。");
+			} catch (RuntimeException exception) {
+				return Result.text(exception.getMessage() == null ? "身份绑定失败，请在官网重新获取绑定码。" : exception.getMessage());
+			}
+		}
+		if (bridge == null) return null;
+        // 纯码或「绑定 码」两种写法都会被上面归一到这里，多一带了空格的情况一并清掉。
+        if (code.contains(" ")) {
+            return null;
         }
-        if (player.isBlank()) {
-            return Result.text("请发送「" + keyword + " 游戏ID」，例如「" + keyword + " Steve」。");
+        if (code.length() > 16) {
+            return null;
         }
-        BindSettings bind = settings.bindSettings();
-        if (bind.forbidChinese() && player.codePoints().anyMatch(cp -> Character.UnicodeScript.of(cp)
-                == Character.UnicodeScript.HAN)) {
-            return Result.text("游戏 ID 不能包含中文。");
+        if (bridge.pendingCode(code).isEmpty()) {
+            return null;
         }
-        BindCodeService.PendingCode code = codes.issue(player, "", openid, "", groupId, connectionId, bind);
-        return Result.text("验证码 " + code.code() + "，请在 " + bind.codeTtlMinutes()
-                + " 分钟内进入服务器，在聊天栏输入「" + code.code() + "」完成绑定。"
-                + (bind.commonPrefix().isBlank() ? "" : "（群内前缀「" + bind.commonPrefix() + "」）"));
+        if ("group".equals(scope) && groupId != null && !groupId.isBlank()) {
+            var group = settings.group(groupId);
+            if (!group.enabled() || !group.bindEnabled()) {
+                return Result.text("该群不提供账号绑定服务，请到账号服务群发送验证码。");
+            }
+            if (registration != null && identity != null) {
+                Optional<String> gate = registration.groupGate(identity);
+                if (gate.isPresent()) return Result.text(gate.get());
+            }
+        }
+		var result = bridge.redeem(code, openid, socialNameOf(identity), groupId,
+				identity == null ? "" : identity.connectionId(), identity == null ? "" : identity.protocol());
+        return result.map(value -> Result.text(value.message())).orElse(null);
     }
 
-    /**
-     * 解绑只在机器人侧解除「QQ ↔ 玩家」记录；服务端上线时再同步。
-     * 这里不直接踢人，避免误伤正在游戏的玩家。
-     */
-    private Result unbind(BindSettings bind) {
-        if (!bind.allowUnbind()) {
-            return Result.text("管理员已关闭解绑功能。");
-        }
-        return Result.text("解绑请求已收到。若需要立即生效，请进入服务器后在聊天栏执行解绑，"
-                + "或联系管理员在后台「绑定查询」中删除记录。");
+    /** 群名片变动频繁，昵称只用于展示；取不到就留空，不影响绑定本身。 */
+    private static String socialNameOf(PluginMessagingIdentity identity) {
+        return identity == null || identity.identity() == null ? "" : identity.identity();
     }
+
+	private Result bind(String openid, String groupId, String connectionId, String args,
+			CommandSettings commands, String protocol) {
+		String keyword = commands.command(CommandSettings.ACTION_BIND).label();
+		boolean explicitPlayer = args.startsWith("玩家 ");
+		String player = explicitPlayer ? args.substring(3).trim() : args.trim();
+		if (!explicitPlayer && (player.matches("\\d{4,12}") || player.matches("(?i)G\\d{6}"))) {
+			return Result.text("游戏验证码无效或已过期，请重新进服获取；群内取得的码须由对应玩家在游戏执行 /qqbind 验证码。纯数字游戏 ID 请发送「"
+					+ keyword + " 玩家 游戏ID」。");
+		}
+		if (player.isBlank()) {
+			return Result.text("请先进入服务器，把拦截提示里的验证码发到这里；也可发送「" + keyword
+					+ " Steve」取得游戏确认码，再由 Steve 在游戏执行 /qqbind 验证码。\n官网生成的六位身份码也使用「"
+					+ keyword + " 六位码」。");
+		}
+		BindSettings bind = settings.bindSettings();
+		try {
+			player = BindingService.normalizePlayer(player, bind.forbidChinese());
+			if (BindSettings.MODE_TRUST.equals(bind.bindMode())) {
+				if (bridge == null) return Result.text("绑定服务暂不可用，请稍后重试。");
+				return Result.text(bridge.bindTrusted(player, openid, groupId, connectionId, protocol).message());
+			}
+			BindCodeService.PendingCode code = codes.issue(player, "", openid, "", groupId, connectionId, bind, protocol);
+			return Result.text("游戏 ID「" + player + "」的验证码是 " + code.code() + "，"
+					+ bind.codeTtlMinutes() + " 分钟内有效。\n请用「" + player
+					+ "」在游戏执行 /qqbind " + code.code()
+					+ " 确认。若进服被拦截，请把拦截提示里的新验证码发到这里完成绑定。");
+		} catch (QqRobotException exception) {
+			return Result.text(exception.getMessage());
+		}
+	}
+
+	private Result unbind(PluginMessagingIdentity identity, String args, CommandSettings commands) {
+		if (!settings.bindSettings().allowUnbind()) return Result.text("管理员已关闭解绑功能。");
+		if (bindings == null || bridge == null) return Result.text("绑定服务暂不可用，请稍后重试。");
+		var records = bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid());
+		String player = args.trim();
+		if (player.isBlank()) {
+			if (records.isEmpty()) return Result.text("当前消息身份没有游戏绑定。");
+			if (records.size() > 1) return Result.text("你绑定了多个游戏账号："
+					+ records.stream().map(record -> record.playerName()).collect(java.util.stream.Collectors.joining("、"))
+					+ "。请发送「" + commands.command(CommandSettings.ACTION_UNBIND).label() + " 游戏ID」指定要解绑的账号。");
+			player = records.getFirst().playerName();
+		}
+		try {
+			var removed = bridge.unbindOwned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid(), player);
+			return Result.text(removed.isPresent() ? "已解除游戏账号「" + removed.get().playerName() + "」的绑定。"
+					: "未找到当前消息身份拥有的该游戏绑定。");
+		} catch (QqRobotException exception) {
+			return Result.text(exception.getMessage());
+		}
+	}
 
     /**
      * 容器类指令：把玩家名（指令参数）翻译成在线玩家，向服务端要图。
@@ -625,11 +791,10 @@ public class QqBotService {
                 if (args.length == 1) explicit = "";
             }
         }
-        List<String> players = bindings == null ? List.of() : bindings.bySocial(openid, 1, 100).stream()
-                .filter(record -> identity == null || !"official".equalsIgnoreCase(identity.protocol())
-                        || (java.util.Objects.equals(identity.connectionId(), record.connectionId())
-                        && java.util.Objects.equals(identity.groupOpenid(), record.groupId())))
-                .map(record -> record.playerName()).filter(name -> name != null && !name.isBlank()).distinct().toList();
+        var owned = bindings == null || identity == null ? List.<online.yudream.plugin.qqrobot.domain.BindingRecord>of()
+                : bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid());
+		List<String> players = owned.stream()
+						.map(record -> record.playerName()).filter(name -> name != null && !name.isBlank()).distinct().toList();
         if (explicit.isBlank() && players.size() > 1) {
             Choice choice = new Choice(match.action(), players, "", index, System.currentTimeMillis() + 120_000);
             choices.put(choiceKey, choice);
@@ -638,12 +803,22 @@ public class QqBotService {
         String player = explicit.isBlank() ? (players.isEmpty() ? "" : players.getFirst()) : explicit;
         if (player.isBlank()) {
             return Result.text(BindingService.UNBOUND_ID + "。先发送「绑定 游戏ID」完成绑定，"
-                    + "或直接发送「" + match.label() + " 玩家ID」查询指定玩家。");
+                    + "已绑定多个角色时，可以在指令末尾填写自己的游戏 ID。");
         }
+        var ownedPlayer = owned.stream().filter(record -> record.playerName().equalsIgnoreCase(player)).findFirst();
+        var inventoryPolicy = settings.configuredGroup(identity == null ? null : identity.groupOpenid());
+        boolean queryOthers = inventoryPolicy
+                .filter(group -> group.enabled() && group.queryEnabled() && group.queryOtherInventories()).isPresent();
+        if (ownedPlayer.isEmpty() && !queryOthers) return Result.text("当前只允许查询本人绑定角色的物品。");
+        String uuid = ownedPlayer.map(record -> record.playerUuid()).orElse("");
+        if (ownedPlayer.isPresent() && uuid.isBlank()) return Result.text("该角色是旧绑定，请先验证游戏身份后查询。");
         if (bridge == null) {
             return Result.text("服务端桥接未就绪，暂时无法获取背包数据。");
         }
-        Optional<BridgeHub.PendingRender> pending = bridge.requestContainer(player, match.action(), index);
+        String serverId = inventoryPolicy.map(group -> group.inventoryServerId()).orElse("");
+        Optional<BridgeHub.PendingRender> pending = serverId.isBlank()
+                ? bridge.requestContainer(player, uuid, match.action(), index)
+                : bridge.requestContainer(player, uuid, match.action(), index, serverId);
         if (pending.isEmpty()) {
             return Result.text("当前没有已连接的服务端，无法获取 " + player + " 的背包。");
         }
@@ -683,20 +858,13 @@ public class QqBotService {
      * <p>没有绑定服务（单测）或未绑定时返回空串，由调用方提示先绑定。
      * 容器查询会通过会话选择处理多个账号，显式参数可指定玩家。</p>
      */
-    private String resolvePlayer(String args, String openid) {
-        String explicit = args == null ? "" : args.trim().split("\\s+")[0];
-        if (!explicit.isBlank()) {
-            return explicit;
-        }
-        if (bindings == null || openid == null || openid.isBlank()) {
-            return "";
-        }
-        return bindings.bySocial(openid, 1, 20).stream()
-                .map(record -> record.playerName())
-                .filter(name -> name != null && !name.isBlank())
-                .findFirst()
-                .orElse("");
-    }
+	private String resolvePlayer(String args, PluginMessagingIdentity identity) {
+		String explicit = args == null || args.isBlank() ? "" : args.trim().split("\\s+")[0];
+		if (!explicit.isBlank()) return explicit;
+		if (bindings == null || identity == null) return "";
+		return bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid()).stream()
+				.map(record -> record.playerName()).filter(name -> name != null && !name.isBlank()).findFirst().orElse("");
+	}
 
     private static String openid(JsonNode event) {
         String direct = event.path("openid").asText("");

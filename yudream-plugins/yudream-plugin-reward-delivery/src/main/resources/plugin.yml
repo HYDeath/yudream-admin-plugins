@@ -1,0 +1,10 @@
+name: reward-delivery
+displayName: 奖励发放
+description: 统一处理邀请、注册、三连和活动奖励事件，提供幂等结算与待发审计。
+icon: i-ri:gift-line
+main: online.yudream.base.plugin.rewarddelivery.bootstrap.RewardDeliveryPlugin
+version: 0.1.0
+menu:
+  category: trade
+softdepend:
+  - wallet

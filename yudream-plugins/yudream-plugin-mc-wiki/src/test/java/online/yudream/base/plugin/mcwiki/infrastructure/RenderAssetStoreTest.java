@@ -92,6 +92,52 @@ class RenderAssetStoreTest {
         assertEquals("REDSTONE",store.renderName("minecraft:redstone_wire"),"方块形态回退到物品形态");
     }
 
+    @Test void updateRetriesTransientDownloadFailure() throws Exception {
+        byte[] zip=zipball("retry01",Map.of("item-assets/APPLE.png",new byte[]{1}),"readme");
+        java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
+        RenderAssetStore store=new RenderAssetStore(files,documents,url->{if(calls.incrementAndGet()==1)throw new IllegalStateException("连接被重置");return zip;});
+        new JobService(documents,Runnable::run,(v,c)->store.update(c)).create(RenderAssetStore.JOB_VERSION);
+        assertEquals(2,calls.get(),"首次网络失败后必须自动重试一次");
+        assertTrue(store.render("minecraft:apple","item").isPresent(),"重试成功后渲染图必须落库");
+    }
+
+    @Test void updateFailsWithDiagnosableReasonAfterRetriesExhausted() {
+        java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();
+        RenderAssetStore store=new RenderAssetStore(files,documents,url->{calls.incrementAndGet();throw new IllegalStateException("超时");});
+        JobService jobs=new JobService(documents,Runnable::run,(v,c)->store.update(c));
+        JobService.Job queued=jobs.create(RenderAssetStore.JOB_VERSION);
+        JobService.Job failed=jobs.get(queued.jobId());
+        assertEquals("FAILED",failed.status(),"重试用尽后任务必须失败");
+        assertEquals(3,calls.get(),"重试有上限：首次 + 2 次重试");
+        String error=failed.error();
+        assertNotNull(error);
+        assertTrue(error.contains(RenderAssetStore.SOURCE_URL),"错误信息必须带真实下载地址");
+        assertTrue(error.contains("超时"),"错误信息必须带真实异常消息");
+    }
+
+    @Test void updateRecordsCoverageAgainstCatalog() throws Exception {
+        byte[] zip=zipball("cov0001",Map.of("item-assets/APPLE.png",new byte[]{1},"item-assets/WALL_HANGING_SIGN.png",new byte[]{2},"item-assets/HANGING_SIGN.png",new byte[]{3}),"readme");
+        RenderAssetStore store=RenderAssetStore.streaming(files,documents,url->tempCopy(zip),
+                ()->List.of("minecraft:apple","minecraft:stone","minecraft:wall_hanging_sign"));
+        new JobService(documents,Runnable::run,(v,c)->store.update(c)).create(RenderAssetStore.JOB_VERSION);
+        RenderAssetStore.Meta meta=store.meta().orElseThrow();
+        assertEquals(3,meta.downloaded(),"成功写入条目数必须记录");
+        assertEquals(0,meta.skipped(),"资产包里没有非渲染条目时跳过数为 0");
+        assertEquals(3,meta.catalogTotal(),"覆盖统计以图鉴快照总数为分母");
+        assertEquals(1,meta.uncovered(),"只有 stone 没有对应渲染图");
+        assertEquals(2d/3d,meta.coverage(),1e-9);
+    }
+
+    @Test void streamingSourceReadsArchiveFromDisk() throws Exception {
+        byte[] zip=zipball("strm001",Map.of("item-assets/APPLE.png",new byte[]{7}),"readme");
+        java.util.concurrent.atomic.AtomicBoolean fetched=new java.util.concurrent.atomic.AtomicBoolean();
+        RenderAssetStore store=RenderAssetStore.streaming(files,documents,url->{fetched.set(true);return tempCopy(zip);},()->List.of("minecraft:apple"));
+        new JobService(documents,Runnable::run,(v,c)->store.update(c)).create(RenderAssetStore.JOB_VERSION);
+        assertTrue(fetched.get(),"生产路径必须走流式资产源");
+        assertArrayEquals(new byte[]{7},store.render("minecraft:apple","item").orElseThrow());
+        assertEquals(0,store.meta().orElseThrow().uncovered());
+    }
+
     private static byte[] zipball(String sha,Map<String,byte[]> entries,String readme) throws Exception {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         try(ZipOutputStream zip=new ZipOutputStream(out)){
@@ -99,5 +145,13 @@ class RenderAssetStoreTest {
             for(Map.Entry<String,byte[]> entry:entries.entrySet()){zip.putNextEntry(new ZipEntry("Owen1212055-mc-assets-"+sha+"/"+entry.getKey()));zip.write(entry.getValue());zip.closeEntry();}
         }
         return out.toByteArray();
+    }
+
+    private static java.nio.file.Path tempCopy(byte[] data) {
+        try {
+            java.nio.file.Path path=java.nio.file.Files.createTempFile("mc-assets-test-",".zip");
+            java.nio.file.Files.write(path,data);
+            return path;
+        } catch(java.io.IOException ex) { throw new java.io.UncheckedIOException(ex); }
     }
 }

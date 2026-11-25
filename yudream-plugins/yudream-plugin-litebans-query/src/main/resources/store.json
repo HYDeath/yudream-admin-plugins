@@ -1,0 +1,6 @@
+{
+  "license": "MIT",
+  "category": "Minecraft",
+  "tags": ["litebans", "snapshot", "moderation"],
+  "releaseNotes": "0.1.2：修复宿主文档存储将文档 id 强制改为 type:id 或证据复合键时的导入幂等与公开 ID 投影，并兼容恢复旧版本已写入的复合键记录。\n\n0.1.1：修复 Mongo 数值类型差异导致的重复导入冲突，并修正错误响应状态。\n\n0.1.0：首个版本。读取显式导入的 LiteBans 合法公开 API 测试快照，不连接实时服务或数据库。"
+}
