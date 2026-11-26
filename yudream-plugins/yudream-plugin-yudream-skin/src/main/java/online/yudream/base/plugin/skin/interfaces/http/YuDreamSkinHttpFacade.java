@@ -108,23 +108,43 @@ public class YuDreamSkinHttpFacade {
     public PluginHttpResponse renamePlayer(PluginHttpRequest request) {
         String name = playerNameFromPath(request.path());
         RenamePlayerRequest body = JsonSupport.read(request.body(), RenamePlayerRequest.class);
-        return PluginHttpResponse.ok(appService.renamePlayer(name, assembler.toCmd(body)));
+        return releaseGuarded(() -> PluginHttpResponse.ok(appService.renamePlayer(name, assembler.toCmd(body))));
     }
 
     public PluginHttpResponse renameMyPlayer(PluginHttpRequest request) {
         String name = playerNameFromPath(request.path());
         RenamePlayerRequest body = JsonSupport.read(request.body(), RenamePlayerRequest.class);
-        return PluginHttpResponse.ok(appService.renameOwnPlayer(name, ownerId(request), assembler.toCmd(body)));
+        String owner = ownerId(request);
+        return releaseGuarded(() -> PluginHttpResponse.ok(appService.renameOwnPlayer(name, owner, assembler.toCmd(body))));
     }
 
     public PluginHttpResponse deletePlayer(PluginHttpRequest request) {
-        appService.deletePlayer(lastPathSegment(request.path()));
-        return PluginHttpResponse.ok(Map.of("deleted", true));
+        String name = lastPathSegment(request.path());
+        return releaseGuarded(() -> {
+            appService.deletePlayer(name);
+            return PluginHttpResponse.ok(Map.of("deleted", true));
+        });
     }
 
     public PluginHttpResponse deleteMyPlayer(PluginHttpRequest request) {
-        appService.deleteOwnPlayer(lastPathSegment(request.path()), ownerId(request));
-        return PluginHttpResponse.ok(Map.of("deleted", true));
+        String name = lastPathSegment(request.path());
+        String owner = ownerId(request);
+        return releaseGuarded(() -> {
+            appService.deleteOwnPlayer(name, owner);
+            return PluginHttpResponse.ok(Map.of("deleted", true));
+        });
+    }
+
+    /** 角色名释放被守卫拒绝时返回 409/503 与中文原因，而不是笼统的 500。 */
+    private static PluginHttpResponse releaseGuarded(java.util.function.Supplier<PluginHttpResponse> action) {
+        try {
+            return action.get();
+        } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerReleaseBlockedException blocked) {
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("code", blocked.code());
+            error.put("message", blocked.getMessage());
+            return PluginHttpResponse.rawJson(blocked.status(), error);
+        }
     }
 
     public PluginHttpResponse assignTextures(PluginHttpRequest request) {
