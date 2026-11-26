@@ -59,7 +59,26 @@ class WebsiteContentTest {
 
     @SuppressWarnings("unchecked")
     private static Map<String, Object> error(PluginHttpResponse response) {
-        return (Map<String, Object>) response.body();
+        Map<String, Object> envelope = assertInstanceOf(Map.class, response.body());
+        assertFalse(response.wrapped(), "错误响应不得再被宿主包成 code=200");
+        assertEquals(response.status(), envelope.get("code"));
+        Map<String, Object> data = (Map<String, Object>) envelope.get("data");
+        assertEquals(data.get("message"), envelope.get("message"));
+        assertInstanceOf(String.class, envelope.get("timestamp"));
+        return data;
+    }
+
+    private static PluginHttpResponse guarded(java.util.function.Supplier<PluginHttpResponse> action) throws Exception {
+        var guard = Class.forName("online.yudream.plugin.websitecontent.interfaces.controller.HttpSupport")
+                .getDeclaredMethod("guard", java.util.function.Supplier.class);
+        guard.setAccessible(true);
+        return (PluginHttpResponse) guard.invoke(null, action);
+    }
+
+    private static PluginHttpResponse lotteryRequest(String method, String path, String body,
+                                                      online.yudream.plugin.websitecontent.interfaces.controller.LotteryController api) {
+        var r = new PluginHttpRequest(method, path, Map.of(), Map.of(), body, null);
+        return path.endsWith("/enter") ? api.enter(r) : api.create(r);
     }
 
     @SuppressWarnings("unchecked")
@@ -81,7 +100,7 @@ class WebsiteContentTest {
     void metadataPermissionsAndAnonymousAnnotations() {
         PluginSpec spec = WebsiteContentPlugin.class.getAnnotation(PluginSpec.class);
         assertEquals("website-content", spec.code());
-        assertEquals("0.3.3", spec.version());
+        assertEquals("0.3.4", spec.version());
         var permissions = WebsiteContentPlugin.class.getAnnotation(PluginPermissions.class).value();
         assertEquals(1, permissions.length);
         assertEquals("plugin:website-content:manage", permissions[0].code());
@@ -435,6 +454,33 @@ class WebsiteContentTest {
         store.seed("news", "1", stored);
         assertEquals(409, importBatch("news", List.of(news("1", "x"))).status());
         assertEquals(0, store.saves);
+    }
+
+    @Test
+    void errorsUseHostEnvelopeWithHttpStatusAsOuterCode() throws Exception {
+        var ineligible = guarded(() -> { throw new online.yudream.plugin.websitecontent.domain.ContentException(409, "INELIGIBLE", "需要进服满 3 天"); });
+        assertEquals(409, ineligible.status());
+        assertEquals("INELIGIBLE", error(ineligible).get("code"));
+        assertEquals("需要进服满 3 天", ((Map<?, ?>) ineligible.body()).get("message"));
+
+        var receipt = guarded(() -> { throw new online.yudream.plugin.websitecontent.domain.ContentException(409, "INVALID", "发奖状态已变化"); });
+        assertEquals(409, receipt.status());
+        assertEquals("INVALID", error(receipt).get("code"));
+
+        var api = new online.yudream.plugin.websitecontent.interfaces.controller.LotteryController(
+                new online.yudream.plugin.websitecontent.application.LotteryService((s, p, f, t) -> 0L), List::of);
+        var badCreate = lotteryRequest("POST", "/api/plugins/website-content/admin/lotteries", "{\"title\":\"\"}", api);
+        assertEquals(400, badCreate.status());
+        assertEquals("INVALID", error(badCreate).get("code"));
+        assertEquals("请检查字段 title", ((Map<?, ?>) badCreate.body()).get("message"));
+
+        var anonymous = lotteryRequest("POST", "/api/plugins/website-content/me/lotteries/00000000-0000-0000-0000-000000000000/enter", "", api);
+        assertEquals(401, anonymous.status());
+        assertEquals("LOGIN", error(anonymous).get("code"));
+
+        var success = guarded(() -> PluginHttpResponse.ok(Map.of("ok", true)));
+        assertTrue(success.wrapped());
+        assertEquals(200, success.status());
     }
 
     @Test
