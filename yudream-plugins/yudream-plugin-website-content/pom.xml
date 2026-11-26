@@ -9,10 +9,15 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>yudream-plugin-website-content</artifactId>
-    <version>0.3.2</version>
+    <version>0.3.3</version>
     <name>YuDream Plugin - Website Content</name>
     <description>Backend-only, explicitly published website content import and public read API.</description>
     <dependencies>
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-ymcl-adapter</artifactId>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-minecraft-server</artifactId>
             <version>1.15.0</version><scope>provided</scope>

@@ -1,8 +1,9 @@
 name: website-content
 displayName: 官网内容
-version: 0.3.2
+version: 0.3.3
 softdepend:
   - minecraft-server
+  - ymcl-adapter
 main: online.yudream.plugin.websitecontent.bootstrap.WebsiteContentPlugin
 description: 官网内容读取、活动发布、抽奖报名和游戏插件发奖。
 menu:

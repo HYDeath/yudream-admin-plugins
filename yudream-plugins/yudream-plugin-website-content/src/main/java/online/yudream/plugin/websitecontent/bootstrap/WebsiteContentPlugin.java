@@ -20,7 +20,7 @@ import online.yudream.plugin.websitecontent.interfaces.controller.PublicContentC
         module = "官网内容", description = "查看内容并导入公开记录，不允许覆盖已有内容"))
 public final class WebsiteContentPlugin implements YuDreamPlugin {
     public static final String CODE = "website-content";
-    public static final String VERSION = "0.3.2";
+    public static final String VERSION = "0.3.3";
     public static final String MANAGE = "plugin:website-content:manage";
 
     @Override
@@ -39,6 +39,7 @@ public final class WebsiteContentPlugin implements YuDreamPlugin {
                 () -> context.service("minecraft-server",online.yudream.base.plugin.minecraft.api.PluginMinecraftService.class)
                         .stream().flatMap(s -> s.minecraftServers(false).stream())
                         .map(s -> java.util.Map.of("label",s.name(),"value",s.id())).toList()));
+        registerLauncher(context, service, lotteries);
         var worker=java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             var thread=new Thread(r,"website-lottery-draw");thread.setDaemon(true);return thread;
         });
@@ -47,5 +48,31 @@ public final class WebsiteContentPlugin implements YuDreamPlugin {
             try { lotteries.drawDue(); }
             catch (RuntimeException e) { System.getLogger(CODE).log(System.Logger.Level.WARNING,"定时开奖稍后重试"); }
         },5,15,java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /** Exposes public site activities, announcements and changelogs to the YMCL launcher home. */
+    private static void registerLauncher(PluginContext context, ContentService service,
+            online.yudream.plugin.websitecontent.application.LotteryService lotteries) {
+        try {
+            context.registerExtension(online.yudream.base.plugin.ymcl.api.YmclContributionProvider.class,
+                    new online.yudream.plugin.websitecontent.infrastructure.launcher.WebsiteContentYmclContributionProvider(
+                            CODE, lotteries::list,
+                            () -> service.publicList(online.yudream.plugin.websitecontent.domain.ContentKind.NEWS),
+                            () -> service.publicList(online.yudream.plugin.websitecontent.domain.ContentKind.CHANGELOGS),
+                            WebsiteContentPlugin::siteUrl, System::currentTimeMillis));
+        } catch (LinkageError error) {
+            System.getLogger(CODE).log(System.Logger.Level.WARNING, "YMCL 适配器接口不可用，启动器首页不显示官网内容");
+        }
+    }
+
+    private static String siteUrl() {
+        var file = java.nio.file.Path.of(System.getProperty("website.lottery.config", "/app/config/website-lottery.properties"));
+        var properties = new java.util.Properties();
+        try (var in = java.nio.file.Files.newInputStream(file)) {
+            properties.load(in);
+            return properties.getProperty("siteUrl", "");
+        } catch (java.io.IOException error) {
+            return "";
+        }
     }
 }
