@@ -24,6 +24,7 @@ import online.yudream.base.plugin.spi.system.ai.PluginAiExecutionContext;
 import online.yudream.base.plugin.spi.system.ai.PluginAiService;
 import online.yudream.base.plugin.spi.system.command.PluginCommandContext;
 import online.yudream.base.plugin.spi.system.messaging.PluginEvent;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
 import online.yudream.base.plugin.spi.system.messaging.PluginMessageContent;
 import online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest;
 
@@ -211,7 +212,7 @@ public final class QqQuizService implements AutoCloseable {
                 return "";
             }
             String suffix = "\n🏆 累计答对 " + total + " 题";
-            if (!quizScores.isBound(answerEvent.userId())) {
+            if (!quizScores.isBound(answerEvent.userId(), identityOf(answerEvent))) {
                 suffix += "（发送 /绑定 六位绑定码 绑定账号后计入个人成绩）";
             }
             return suffix;
@@ -220,6 +221,24 @@ public final class QqQuizService implements AutoCloseable {
             LOGGER.log(Level.WARNING, "[YuDreamAdmin] [题库] QQ 抢答成绩记录失败", e);
             return "";
         }
+    }
+
+    private static PluginMessagingIdentity identityOf(PluginEvent event) {
+        Map<String, Object> referrer = event.referrer();
+        String protocol = text(referrer.get("protocol"), event.platform());
+        if (protocol == null || protocol.isBlank()) protocol = "milky";
+        String group = text(referrer.get("groupOpenid"), event.channelId());
+        String type = text(referrer.get("identityType"), null);
+        if (type == null || type.isBlank()) {
+            type = "official".equalsIgnoreCase(protocol)
+                    ? (group == null || group.isBlank() ? "user_openid" : "member_openid") : "qq";
+        }
+        return new PluginMessagingIdentity(protocol, type, event.userId(), text(referrer.get("appId"), null),
+                "member_openid".equalsIgnoreCase(type) ? group : null, event.connectionId());
+    }
+
+    private static String text(Object value, String fallback) {
+        return value == null || String.valueOf(value).isBlank() ? fallback : String.valueOf(value).trim();
     }
 
     /** 到时未有人答对：公布答案与解析。 */
