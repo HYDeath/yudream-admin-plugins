@@ -15,6 +15,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AiChatbotPolicyServiceTest {
+    @Test void defaultsToMentionOnlyWithoutOverwritingExplicitParticipationModes() {
+        var documents = new ChatbotTestSupport.Documents();
+        var service = new AiChatbotPolicyService(documents);
+        assertEquals("MENTION", service.get("connection", "new").conversation().mode());
+        for (var conversation : List.of(Map.of(), Map.of("mode", ""))) {
+            documents.save("group-policy", "connection:legacy", Map.of("connectionId", "connection", "channelId", "legacy", "conversation", conversation));
+            assertEquals("MENTION", service.get("connection", "legacy").conversation().mode());
+        }
+        documents.save("group-policy", "connection:legacy", Map.of("connectionId", "connection", "channelId", "legacy"));
+        assertEquals("MENTION", service.get("connection", "legacy").conversation().mode());
+        for (String mode : List.of("MENTION", "NATURAL", "RANDOM")) {
+            service.save(ChatbotTestSupport.policy(Map.of("conversation", Map.of("mode", mode))));
+            assertEquals(mode, service.get("connection", "group").conversation().mode());
+        }
+    }
+
 
     @Test void chatSwitchDefaultsOnForNewAndLegacyPoliciesAndIsIsolatedByConnectionAndGroup() {
         var documents = new ChatbotTestSupport.Documents();
@@ -70,14 +86,14 @@ class AiChatbotPolicyServiceTest {
         assertFalse(saved.containsKey("modelCode"));
     }
 
-    @Test void oldPoliciesMigrateToNaturalChatWithoutLosingMediaOrContextConfiguration() {
+    @Test void oldPoliciesDefaultToMentionOnlyWithoutLosingMediaOrContextConfiguration() {
         var documents = new ChatbotTestSupport.Documents();
         documents.save("group-policy", "connection:group", Map.of("connectionId", "connection", "channelId", "group",
                 "randomProbability", 0d, "questionReply", Map.of("enabled", true, "probability", 1d, "cooldownSeconds", 90),
                 "groupContextLimit", 24, "media", Map.of("stickerReplies", false)));
         var service = new AiChatbotPolicyService(documents);
         var policy = service.get("connection", "group");
-        assertEquals("NATURAL", policy.conversation().mode()); assertEquals(24, policy.groupContextLimit());
+        assertEquals("MENTION", policy.conversation().mode()); assertEquals(24, policy.groupContextLimit());
         assertFalse(policy.media().stickerReplies());
         service.save(policy);
         assertEquals(policy.conversation(), service.get("connection", "group").conversation());

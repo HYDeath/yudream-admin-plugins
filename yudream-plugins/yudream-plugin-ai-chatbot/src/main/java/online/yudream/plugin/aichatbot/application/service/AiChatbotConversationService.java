@@ -263,6 +263,8 @@ public final class AiChatbotConversationService implements AutoCloseable {
                         && (minecraftLogs == null || !minecraftLogs.candidate(event))))
             return CompletableFuture.completedFuture(null);
         QqSandboxSupport sandbox = QqSandboxSupport.from(event);
+        if (mentionOnlyIgnores(event, policies.get(sandbox.policyConnectionId(), event.channelId())))
+            return CompletableFuture.completedFuture(null);
         // 身份只能在宿主事件线程读取，不能从正文、昵称或 referrer 接受站点 userId。
         PluginUserProfile sender = context.framework().users().findByQq(event.userId()).orElse(null);
         if (minecraftLogs != null && minecraftLogs.candidate(event)) {
@@ -348,10 +350,14 @@ public final class AiChatbotConversationService implements AutoCloseable {
                 && !AiChatbotTriggerGuard.blocked(event, current.conversation().protection());
     }
 
+    private boolean mentionOnlyIgnores(PluginEvent event, AiChatbotGroupPolicy policy) {
+        return "MENTION".equals(policy.conversation().mode()) && !AiChatbotMentionOutbound.directedAtBot(event);
+    }
+
     private ObservedMessage observe(PluginEvent event, PluginUserProfile sender) {
         QqSandboxSupport sandbox = QqSandboxSupport.from(event);
         AiChatbotGroupPolicy policy = policies.get(sandbox.policyConnectionId(), event.channelId());
-        if (!active) return null;
+        if (!active || mentionOnlyIgnores(event, policy)) return null;
         if (!policy.enabled()) { blockedObservation(event, sandbox, "GROUP_DISABLED"); return null; }
         if (AiChatbotTriggerGuard.blocked(event, policy.conversation().protection())) {
             // 留存审计原文，但不进入模型时间线、识图、画像和自动知识提取。

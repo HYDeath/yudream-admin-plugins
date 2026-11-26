@@ -6,7 +6,7 @@ public record AiChatbotConversationPolicy(String mode, int mergeWindowMillis, in
         int replyIntervalMillis, int contextCharBudget, String providerCode, String modelCode,
         AiChatbotParticipationPolicy participation, AiChatbotTriggerProtection protection) {
     public AiChatbotConversationPolicy {
-        mode = mode == null || mode.isBlank() ? "NATURAL" : mode.trim().toUpperCase(java.util.Locale.ROOT);
+        mode = mode == null || mode.isBlank() ? "MENTION" : mode.trim().toUpperCase(java.util.Locale.ROOT);
         providerCode = providerCode == null ? "" : providerCode.trim();
         modelCode = modelCode == null ? "" : modelCode.trim();
         participation = participation == null ? AiChatbotParticipationPolicy.defaults() : participation;
@@ -34,7 +34,7 @@ public record AiChatbotConversationPolicy(String mode, int mergeWindowMillis, in
     public String decisionProviderUsage() { return participation.providerCode().isBlank() ? "chat" : participation.providerUsage(); }
 
     public static AiChatbotConversationPolicy defaults() {
-        return new AiChatbotConversationPolicy("NATURAL", 1500, 6000, 12, 90, 3, 1000, 10000, "", "");
+        return new AiChatbotConversationPolicy("MENTION", 1500, 6000, 12, 90, 3, 1000, 10000, "", "");
     }
 
     public void validate() {

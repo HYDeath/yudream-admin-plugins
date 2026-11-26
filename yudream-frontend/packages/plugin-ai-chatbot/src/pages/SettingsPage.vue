@@ -42,7 +42,7 @@ function defaultParticipation(): ParticipationPolicy {
   return { providerUsage: 'chat', providerCode: '', modelCode: '', interests: '', probabilityMin: 0.15, probabilityMax: 0.45, contextCharBudget: 12000, fallbackToChatOnFailure: true }
 }
 function defaultConversation(): ConversationPolicy {
-  return { mode: 'NATURAL', mergeWindowMillis: 1500, maxWaitMillis: 6000, decisionIntervalSeconds: 12, followUpSeconds: 90, maxReplyMessages: 3, replyIntervalMillis: 1000, contextCharBudget: 24000, providerCode: '', modelCode: '', participation: defaultParticipation(), protection: { enabled: false, protectGroupOwner: true, ownerUserIds: [], keywords: [] } }
+  return { mode: 'MENTION', mergeWindowMillis: 1500, maxWaitMillis: 6000, decisionIntervalSeconds: 12, followUpSeconds: 90, maxReplyMessages: 3, replyIntervalMillis: 1000, contextCharBudget: 24000, providerCode: '', modelCode: '', participation: defaultParticipation(), protection: { enabled: false, protectGroupOwner: true, ownerUserIds: [], keywords: [] } }
 }
 const participationOptions = [
   { label: '自然参与：AI 结合群聊决定何时接话', value: 'NATURAL' },
@@ -132,10 +132,10 @@ const configuredOpen = ref(false)
           <h3>群聊参与</h3>
           <label class="inline-flex items-center gap-2"><YdSwitch v-model="form.chatEnabled" aria-label="启用 AI 聊天" /><span>启用 AI 聊天</span></label>
           <p class="text-xs text-muted-foreground">仅对所选群生效。关闭后停止自然接话、概率回复和 @ 聊天回复，生成中及分条发送中的后续回复也会停止。机器人总开关开启时，群上下文、表情收集、群长期记忆和成员画像仍按各自配置运行；明确的功能命令独立处理。</p>
-          <label class="grid content-start min-w-0 gap-2">参与方式<YdSelect v-model="form.conversation.mode" :options="participationOptions" class="w-full" /></label>
+          <label class="grid content-start min-w-0 gap-2">参与方式（默认仅 @ 回复）<YdSelect v-model="form.conversation.mode" :options="participationOptions" class="w-full" /></label>
           <label class="inline-flex items-center gap-2"><YdSwitch v-model="form.allowUnboundReplies" aria-label="允许未绑定群友聊天" /><span>允许未绑定群友聊天</span></label>
-          <p class="text-xs text-muted-foreground">所有群友的发言、引用、图片含义和机器人已发出的消息都进入当前群的时间线；@、自然参与和访客使用同一群上下文。未绑定群友仅能普通聊天和使用获准的公开只读检索，不建立个人画像；游戏查询需启用游戏助手插件。</p>
-          <YdAlert title="先听大家聊，再决定是否接话" description="自然参与模式会合并短时间内的发言，独立判断模型结合人格兴趣和群友反馈决定加入、接续、旁听或退场；兴趣匹配仍需考虑是否适合插话；无人接话时继续旁听，自动回复受冷却限制。回复模型负责正文、表情与工具，无需等待提问或 @。官方 QQ 需开通并实际推送全量群消息，插件无法获取未下发的普通群聊。" />
+          <p class="text-xs text-muted-foreground">默认仅处理明确 @ 机器人的消息，普通群聊不记录、不识图、不分析、不自动回复。需要自动接话时，可切换为自然参与或概率参与；这两种模式会收集普通群聊上下文。未绑定群友仅能普通聊天和使用获准的公开只读检索，不建立个人画像；游戏查询需启用游戏助手插件。</p>
+          <YdAlert v-if="form.conversation.mode !== 'MENTION'" title="先听大家聊，再决定是否接话" description="自然参与模式会合并短时间内的发言，独立判断模型结合人格兴趣和群友反馈决定加入、接续、旁听或退场；兴趣匹配仍需考虑是否适合插话；无人接话时继续旁听，自动回复受冷却限制。回复模型负责正文、表情与工具，无需等待提问或 @。官方 QQ 需开通并实际推送全量群消息，插件无法获取未下发的普通群聊。" />
           <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
             <label v-if="form.conversation.mode === 'RANDOM'" class="grid content-start min-w-0 gap-2">随机触发概率（0–1）<YdNumberField v-model="form.randomProbability" :min="0" :max="1" :step="0.01" class="w-full" /></label>
             <label class="grid content-start min-w-0 gap-2">自动接话冷却（秒）<YdNumberField v-model="form.cooldownSeconds" :min="1" :max="3600" class="w-full" /></label>
@@ -218,7 +218,7 @@ const configuredOpen = ref(false)
           <div class="grid content-start min-w-0 gap-2">
             <YdAction v-for="item in policies" :key="`${item.connectionId}:${item.channelId}`" type="button" class="rounded border px-3 py-2 text-left" @click="selectConfigured(item)">
               <span class="block text-sm">{{ item.connectionId }} / {{ item.channelId }}</span>
-              <span class="block text-xs text-muted-foreground">{{ item.enabled ? '机器人已启用' : '机器人已停用' }}，{{ item.chatEnabled === false ? 'AI 聊天已关闭' : 'AI 聊天已开启' }}，{{ item.conversation?.mode === 'MENTION' ? '仅 @ 回复' : item.conversation?.mode === 'RANDOM' ? '概率参与' : '自然参与' }}</span>
+              <span class="block text-xs text-muted-foreground">{{ item.enabled ? '机器人已启用' : '机器人已停用' }}，{{ item.chatEnabled === false ? 'AI 聊天已关闭' : 'AI 聊天已开启' }}，{{ (!item.conversation?.mode || item.conversation.mode === 'MENTION') ? '仅 @ 回复' : item.conversation?.mode === 'RANDOM' ? '概率参与' : '自然参与' }}</span>
             </YdAction>
             <span v-if="!policies.length" class="text-sm text-muted-foreground">尚未保存任何群配置。</span>
           </div>

@@ -24,6 +24,25 @@ import java.util.concurrent.CompletionStage;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AiChatbotConversationServiceTest {
+    @Test void mentionOnlySkipsOrdinaryTextImagesAndLogAttachmentsBeforeObservation() {
+        try (var fixture = new Fixture()) {
+            fixture.policy(Map.of("conversation", Map.of("mode", "MENTION")));
+            fixture.conversations.accept(event("ordinary", "qq-a", "普通群聊", false, Map.of())).toCompletableFuture().join();
+            fixture.conversations.accept(event("image", "qq-a", "看看图片", false,
+                    Map.of("images", List.of("https://cdn.example/image.png")))).toCompletableFuture().join();
+            fixture.conversations.accept(event("log", "qq-a", "", false,
+                    Map.of("attachments", List.of(Map.of("filename", "latest.log", "url", "https://cdn.example/mc.log"))))).toCompletableFuture().join();
+            assertTrue(fixture.requests.isEmpty());
+            assertTrue(fixture.sent.isEmpty());
+            for (String collection : List.of("group-history", AiChatbotMessageLogService.COLLECTION, "activity-event", "memory-profile", "profile-observation", "stickers"))
+                assertEquals(0, fixture.documents.count(collection), collection);
+            fixture.conversations.accept(event("mention", "qq-a", "你好", true, Map.of())).toCompletableFuture().join();
+            assertEquals(1, fixture.requests.size());
+            assertEquals(1, fixture.sent.size());
+            assertFalse(fixture.requests.getFirst().userPrompt().contains("普通群聊"));
+        }
+    }
+
     @Test void minecraftLogPathsArePrivateBothBeforeModelSubmissionAndBeforeSendingItsAnswer() {
         try (var fixture = new Fixture()) {
             fixture.logText += "GameDir: C:\\Users\\PrivateAlice\\AppData\\Roaming\\.minecraft\\mods\\bad.jar\n";
@@ -381,8 +400,8 @@ class AiChatbotConversationServiceTest {
                 fixture.conversations.accept(event("off-mention", "qq-a", "你好", true, Map.of())).toCompletableFuture().join();
                 fixture.conversations.accept(event("off-tools", "qq-a", "你有哪些工具", true, Map.of())).toCompletableFuture().join();
                 assertTrue(fixture.decisions.isEmpty()); assertTrue(fixture.requests.isEmpty()); assertTrue(fixture.sent.isEmpty());
-                assertEquals(3, fixture.documents.count(AiChatbotMessageLogService.COLLECTION));
-                assertTrue(fixture.documents.findById("group-history", "connection:group").orElseThrow().toString().contains("今天想聊聊服务器"));
+                assertEquals("MENTION".equals(mode) ? 2 : 3, fixture.documents.count(AiChatbotMessageLogService.COLLECTION));
+                assertEquals(!"MENTION".equals(mode), fixture.documents.findById("group-history", "connection:group").orElseThrow().toString().contains("今天想聊聊服务器"));
                 assertTrue(fixture.documents.findById("reply-state", "connection:group").isEmpty());
                 assertEquals(bound ? 1 : 0, fixture.documents.count("memory-profile"));
             }
