@@ -55,4 +55,21 @@ public interface PluginSkinService {
      * 返回 {bind, profile} 视图；验证失败、冲突或功能未开放抛 {@link IllegalArgumentException}。
      */
     Map<String, Object> bindOfficialFromLauncher(String ownerId, String accessToken, Long expiresAt);
+
+    /**
+     * 该角色是否为生效中正版绑定的官方角色（UUID = 官方 UUID）。
+     * registration-provision 开通游戏登录时据此写入 YGLogin premiumId。
+     */
+    default boolean isOfficialProfile(String profileUuid) {
+        return false;
+    }
+
+    /**
+     * 以官方公开档案（按 UUID 查询，无需玩家令牌）重新核对正版角色名并同步改名；
+     * 官方 UUID 永不变化。返回 {officialUuid, name, renamed, conflict}；未绑定时抛
+     * {@link IllegalArgumentException}，官方服务不可用时抛 {@link IllegalStateException}。
+     */
+    default Map<String, Object> refreshOfficialProfile(String officialUuid) {
+        throw new UnsupportedOperationException("当前 yudream-skin 版本不支持正版档案刷新");
+    }
 }

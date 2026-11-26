@@ -73,6 +73,12 @@ export interface OfficialBindSettings {
   clientSecretConfigured?: boolean
   /** 站点实际发送给 Microsoft 的回调地址（精确匹配用），origin 未配置时为空。 */
   redirectUri?: string | null
+  /** 是否开放「微软账号」登录（需先在 Azure 登记 loginRedirectUri）。 */
+  loginEnabled?: boolean
+  /** 微软账号登录回调地址，origin 未配置时为空。 */
+  loginRedirectUri?: string | null
+  /** 登录入口当前是否实际出现在登录页（绑定启用 + client_id + 登录开关 + 回调地址）。 */
+  loginActive?: boolean
 }
 
 export interface SkinTexture {

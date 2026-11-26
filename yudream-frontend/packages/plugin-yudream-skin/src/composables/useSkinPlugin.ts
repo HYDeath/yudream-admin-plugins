@@ -23,7 +23,7 @@ export function useSkinPlugin(sdk: YuDreamPluginSdk) {
   const migrationLogs = ref<MigrationLogEntry[]>([])
   const migrationLogVisible = ref(false)
   const officialBind = ref<OfficialBindStatus>({ settingsEnabled: false, bind: null })
-  const officialBindSettings = reactive<OfficialBindSettings>({ enabled: false, clientId: '', clientSecret: '' })
+  const officialBindSettings = reactive<OfficialBindSettings>({ enabled: false, clientId: '', clientSecret: '', loginEnabled: false })
   const migrationStream = ref<AbortController | null>(null)
   const scope = ref<'user' | 'admin'>('user')
   let loadVersion = 0

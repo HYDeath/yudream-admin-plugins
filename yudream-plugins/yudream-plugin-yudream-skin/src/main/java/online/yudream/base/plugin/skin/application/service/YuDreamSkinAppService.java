@@ -580,6 +580,27 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     @Override
+    public boolean isOfficialProfile(String profileUuid) {
+        OfficialBindService service = officialBindService;
+        if (service == null || !hasText(profileUuid)) {
+            return false;
+        }
+        return repository.findPlayerByUuid(profileUuid)
+                .filter(player -> SkinPlayer.KIND_OFFICIAL.equals(player.profileKind()))
+                .filter(player -> service.activeBindOwner(player.uuid()).filter(player.ownerId()::equals).isPresent())
+                .isPresent();
+    }
+
+    @Override
+    public java.util.Map<String, Object> refreshOfficialProfile(String officialUuid) {
+        OfficialBindService service = officialBindService;
+        if (service == null) {
+            throw new IllegalStateException("正版绑定服务未就绪");
+        }
+        return service.refreshFromPublicProfile(requireText(officialUuid, "官方 UUID 不能为空"));
+    }
+
+    @Override
     public void removeClosetSkin(String ownerId, String itemId) {
         deleteOwnClosetItem(itemId, requireText(ownerId, "用户不能为空"));
     }

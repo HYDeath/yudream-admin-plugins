@@ -278,6 +278,60 @@ class IdentityServiceTest {
         assertTrue(documents.values.values().stream().noneMatch(item -> item.toString().contains(claim.code())));
     }
 
+    // ---- 正版身份（yudream-skin → 身份桥）----
+
+    private static final String OFFICIAL = "0123456789abcdef0123456789abcdef";
+
+    @Test
+    void officialIdentityKeepsUuidAndFollowsRename() {
+        IdentityService service = service(new Documents());
+        var first = service.upsertOfficial("1001", OFFICIAL, "OldName", "yudream-skin");
+        var renamed = service.upsertOfficial("1001", "01234567-89ab-cdef-0123-456789abcdef", "NewName", "yudream-skin");
+        assertEquals(first.id(), renamed.id(), "身份主键由官方 UUID 决定，改名不变");
+        assertEquals(OFFICIAL, renamed.externalId());
+        assertEquals("NewName", renamed.label());
+        var resolved = service.resolveOfficial(OFFICIAL).orElseThrow();
+        assertEquals("1001", resolved.userId());
+        assertEquals("NewName", resolved.label());
+        assertEquals("official-minecraft", resolved.type());
+        assertEquals("mojang", resolved.provider());
+        assertEquals(Optional.of("1001"), service.findUserId("official-minecraft", "mojang", OFFICIAL));
+    }
+
+    @Test
+    void officialIdentityOfAnotherUserIsAConflict() {
+        IdentityService service = service(new Documents());
+        service.upsertOfficial("1001", OFFICIAL, "Notch", "yudream-skin");
+        assertTrue(service.officialConflict("2002", OFFICIAL).isPresent());
+        assertTrue(service.officialConflict("1001", OFFICIAL).isEmpty());
+        assertThrows(IllegalStateException.class, () -> service.upsertOfficial("2002", OFFICIAL, "Notch", "yudream-skin"));
+    }
+
+    @Test
+    void releasedOfficialIdentityStopsResolvingAndCanBeRelinked() {
+        IdentityService service = service(new Documents());
+        service.upsertOfficial("1001", OFFICIAL, "Notch", "yudream-skin");
+        service.releaseOfficial("1001", OFFICIAL);
+        assertTrue(service.resolveOfficial(OFFICIAL).isEmpty());
+        assertTrue(service.officialConflict("2002", OFFICIAL).isEmpty());
+        assertEquals("2002", service.upsertOfficial("2002", OFFICIAL, "Notch", "yudream-skin").userId());
+    }
+
+    @Test
+    void adminRevokedOfficialIdentityIsNotRestoredAutomatically() {
+        IdentityService service = service(new Documents());
+        var link = service.upsertOfficial("1001", OFFICIAL, "Notch", "yudream-skin");
+        service.adminUnlink(link.id(), "admin", "测试撤销");
+        assertThrows(IllegalStateException.class, () -> service.upsertOfficial("1001", OFFICIAL, "Notch", "yudream-skin"));
+        assertTrue(service.resolveOfficial(OFFICIAL).isEmpty());
+    }
+
+    @Test
+    void invalidOfficialUuidIsRejected() {
+        IdentityService service = service(new Documents());
+        assertThrows(IllegalArgumentException.class, () -> service.upsertOfficial("1001", "not-a-uuid", "Notch", "x"));
+    }
+
     private static IdentityService service(Documents documents) {
         return new IdentityService(new IdentityRepository(documents));
     }

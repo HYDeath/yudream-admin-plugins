@@ -103,6 +103,17 @@ function stateText(state: string) {
               <code class="skin-admin-code">{{ model.officialBindSettings.redirectUri || '宿主未配置 app.web-url / app.base-url，无法推导回调地址' }}</code>
               <span class="text-sm text-muted-foreground">Azure 按整串精确匹配：协议、域名、端口、路径必须与注册值完全一致，末尾不能多斜杠；平台类型必须选 Web（不能选 SPA，服务端令牌交换会被 CORS 拦截）。凭据二选一：开启「允许公共客户端流」（无需密钥，纯 PKCE），或不开并在上方填入 client_secret（机密客户端，密钥仅存服务端 SecretStore）。填错密钥时 Microsoft 会报 AADSTS70002（缺少 client_secret）。</span>
             </div>
+            <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+              <div class="grid gap-1">
+                <strong>开放微软账号登录</strong>
+                <span class="text-sm text-muted-foreground">已完成正版绑定的玩家可用微软账号登录站点与启动器；未绑定的微软账号会被拒绝并提示先绑定，不会自动注册。{{ model.officialBindSettings.loginActive ? '当前已出现在登录页。' : '当前未出现在登录页。' }}</span>
+              </div>
+              <YdSwitch v-model="model.officialBindSettings.loginEnabled" />
+            </div>
+            <div class="grid gap-1 rounded-lg border p-3">
+              <span class="text-sm font-semibold">登录回调地址（开启前在同一 Azure 应用中追加注册为 Web 平台重定向 URI）</span>
+              <code class="skin-admin-code">{{ model.officialBindSettings.loginRedirectUri || '宿主未配置 app.web-url / app.base-url，无法推导回调地址' }}</code>
+            </div>
           </div>
         </YdSettingsSection>
       </template>

@@ -16,11 +16,149 @@ public final class YgLoginProfiles {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public void create(String owner, String uuid, String name, String password) {
-        provision(owner, uuid, name, password, false);
+        create(owner, uuid, name, password, false);
+    }
+
+    /** premium=true 时该角色为正版绑定官方角色（UUID = 官方 UUID），同时写入 YGLogin premiumId。 */
+    public void create(String owner, String uuid, String name, String password, boolean premium) {
+        provision(owner, uuid, name, password, false, premium);
     }
 
     public void provisionAlt(String owner, String uuid, String name, String password) {
-        provision(owner, uuid, name, password, true);
+        provisionAlt(owner, uuid, name, password, false);
+    }
+
+    public void provisionAlt(String owner, String uuid, String name, String password, boolean premium) {
+        provision(owner, uuid, name, password, true, premium);
+    }
+
+    /** 正版档案同步结果。 */
+    public enum OfficialSync { UPDATED, UNCHANGED, NOT_PROVISIONED }
+
+    /**
+     * 正版改名/绑定前的只读冲突核对：新名称已是共享登录库中其他档案的角色名（离线老玩家、他人主号/小号），
+     * 且该档案既不是本官方 UUID 也不以本官方 UUID 为 premiumId 时返回原因。无法核对时抛异常（fail-closed）。
+     */
+    public java.util.Optional<String> officialNameConflict(String officialUuid, String name) {
+        String uuid = plain(officialUuid);
+        try (var db = connect()) {
+            return nameConflict(db, uuid, name, false);
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /**
+     * 把官方 UUID 与当前官方角色名写入该官网用户已开通的游戏档案：user_profiles.premiumId = 官方 UUID，
+     * lastNickname 与官网主号/小号映射的 player_name 跟随官方改名；uniqueId（进服 UUID）永不改变。
+     * 未为该角色开通游戏登录时不写入。名称冲突、归属不一致或 premiumId 已指向其他正版账号时抛异常且不写入。
+     */
+    public OfficialSync syncOfficial(String owner, String officialUuid, String name) {
+        String uuid = plain(officialUuid);
+        if (!uuid.matches("[0-9a-f]{32}") || name == null || !name.matches("[A-Za-z0-9_]{1,16}")) {
+            throw new IllegalArgumentException("正版档案参数无效");
+        }
+        try (Connection db = connect()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                OfficialSync result = writeOfficial(db, owner, uuid, name);
+                db.commit();
+                return result;
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "YGLogin official sync SQLState={0}, vendorCode={1}", error.getSQLState(), error.getErrorCode());
+            throw new IllegalStateException("游戏档案正版信息写入失败，请稍后重试或联系管理员", error);
+        }
+    }
+
+    private static OfficialSync writeOfficial(Connection db, String owner, String uuid, String name) throws SQLException {
+        String table = null;
+        String mappedName = null;
+        for (String candidate : new String[]{"website_primary_profiles", "website_alt_profiles"}) {
+            try (var q = db.prepareStatement("SELECT owner_id, player_name FROM " + candidate + " WHERE profile_uuid=? FOR UPDATE")) {
+                q.setString(1, uuid);
+                try (var rows = q.executeQuery()) {
+                    if (rows.next()) {
+                        if (!owner.equals(rows.getString(1))) throw new IllegalStateException("游戏档案归属与正版绑定不一致，请联系管理员");
+                        if (table != null) throw new IllegalStateException("游戏档案同时存在主号与小号映射，请联系管理员");
+                        table = candidate;
+                        mappedName = rows.getString(2);
+                    }
+                }
+            }
+        }
+        if (table == null) return OfficialSync.NOT_PROVISIONED;
+        String premium;
+        String nickname;
+        try (var q = db.prepareStatement("SELECT premiumId, lastNickname FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=? FOR UPDATE")) {
+            q.setString(1, uuid);
+            try (var rows = q.executeQuery()) {
+                if (!rows.next()) throw new IllegalStateException("官网映射缺少对应游戏档案，请联系管理员");
+                premium = rows.getString(1);
+                nickname = rows.getString(2);
+                if (rows.next()) throw new IllegalStateException("游戏档案 UUID 重复，请联系管理员");
+            }
+        }
+        if (premium != null && !premium.isBlank() && !uuid.equals(plain(premium))) {
+            throw new IllegalStateException("游戏档案已关联其他正版账号，请联系管理员");
+        }
+        if (uuid.equals(plain(premium)) && name.equals(nickname) && name.equals(mappedName)) {
+            return OfficialSync.UNCHANGED;
+        }
+        java.util.Optional<String> conflict = nameConflict(db, uuid, name, true);
+        if (conflict.isPresent()) throw new IllegalStateException(conflict.get());
+        try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=?, lastNickname=? WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+            update.setString(1, uuid);
+            update.setString(2, name);
+            update.setString(3, uuid);
+            if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+        }
+        if (!name.equals(mappedName)) {
+            try (var update = db.prepareStatement("UPDATE " + table + " SET player_name=? WHERE owner_id=? AND profile_uuid=?")) {
+                update.setString(1, name);
+                update.setString(2, owner);
+                update.setString(3, uuid);
+                if (update.executeUpdate() != 1) throw new IllegalStateException("官网角色映射已变化，请稍后重试");
+            }
+        }
+        return OfficialSync.UPDATED;
+    }
+
+    /** 名称已被其他档案（非本官方 UUID、premiumId 也不是本官方 UUID）或其他官网映射占用时返回原因。 */
+    private static java.util.Optional<String> nameConflict(Connection db, String uuid, String name, boolean lock) throws SQLException {
+        String suffix = lock ? " FOR UPDATE" : "";
+        try (var q = db.prepareStatement("SELECT uniqueId, premiumId FROM user_profiles WHERE lastNickname=?" + suffix)) {
+            q.setString(1, name);
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) {
+                    if (!uuid.equals(plain(rows.getString(1))) && !uuid.equals(plain(rows.getString(2)))) {
+                        return java.util.Optional.of("正版新角色名「" + name + "」已被其他玩家的游戏档案占用，暂不同步改名，请联系管理员处理");
+                    }
+                }
+            }
+        }
+        for (String table : new String[]{"website_primary_profiles", "website_alt_profiles"}) {
+            try (var q = db.prepareStatement("SELECT profile_uuid FROM " + table + " WHERE player_name=?" + suffix)) {
+                q.setString(1, name);
+                try (var rows = q.executeQuery()) {
+                    while (rows.next()) {
+                        if (!uuid.equals(plain(rows.getString(1)))) {
+                            return java.util.Optional.of("正版新角色名「" + name + "」已被其他官网角色占用，暂不同步改名，请联系管理员处理");
+                        }
+                    }
+                }
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    private static String plain(String uuid) {
+        return uuid == null ? "" : uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     private static Path configPath() {
@@ -148,13 +286,13 @@ public final class YgLoginProfiles {
         }
     }
 
-    private void provision(String owner, String uuid, String name, String password, boolean alt) {
+    private void provision(String owner, String uuid, String name, String password, boolean alt, boolean premium) {
         try (Connection connection = connect()) {
             // InnoDB takes shared range locks for these reads inside a SERIALIZABLE transaction.
             connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             connection.setAutoCommit(false);
             try {
-                writeProfile(connection, owner, uuid, name, password, alt);
+                writeProfile(connection, owner, uuid, name, password, alt, premium);
                 connection.commit();
             } catch (SQLException | RuntimeException error) {
                 connection.rollback();
@@ -166,7 +304,8 @@ public final class YgLoginProfiles {
         }
     }
 
-    private static void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt) throws SQLException {
+    private static void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt,
+                                     boolean premium) throws SQLException {
         boolean owned;
         String table = alt ? "website_alt_profiles" : "website_primary_profiles";
         String mapping = "SELECT profile_uuid, player_name FROM " + table + " WHERE owner_id=?";
@@ -200,14 +339,16 @@ public final class YgLoginProfiles {
             throw new IllegalArgumentException("请先在官网为该小号设置 8 到 128 位独立游戏密码");
         }
         try (var link = db.prepareStatement("INSERT INTO " + table + "(owner_id,profile_uuid,player_name) VALUES(?,?,?)");
-             var profile = db.prepareStatement("INSERT INTO user_profiles(uniqueId,lastNickname,hashedPassword,firstSeen) VALUES(?,?,?,NOW())")) {
+             var profile = db.prepareStatement("INSERT INTO user_profiles(uniqueId,premiumId,lastNickname,hashedPassword,firstSeen) VALUES(?,?,?,?,NOW())")) {
             link.setString(1, owner);
             link.setString(2, uuid);
             link.setString(3, name);
             link.executeUpdate();
             profile.setString(1, uuid);
-            profile.setString(2, name);
-            profile.setString(3, hash(password));
+            // 正版官方角色：uniqueId 与 premiumId 都是官方 UUID，YGLogin 据此走 Mojang 免密并跟随改名。
+            profile.setString(2, premium ? uuid : null);
+            profile.setString(3, name);
+            profile.setString(4, hash(password));
             profile.executeUpdate();
         }
     }

@@ -199,6 +199,89 @@ public final class IdentityService implements AccountIdentityApi {
         throw new IllegalStateException("认领码并发消费失败，请稍后重试");
     }
 
+    /** 正版 Minecraft 身份（官方 UUID 由 yudream-skin 经官方链路验证）。 */
+    public static final String OFFICIAL_TYPE = "official-minecraft";
+    public static final String OFFICIAL_PROVIDER = "mojang";
+    private static final String RELEASED = "RELEASED";
+
+    /** 官方 UUID 仍被其他站点用户的生效身份占用时返回原因（只读）。 */
+    public synchronized Optional<String> officialConflict(String userId, String officialUuid) {
+        String owner = required(userId, "userId");
+        return repository.findLink(identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid)))
+                .filter(document -> ACTIVE.equals(String.valueOf(document.getOrDefault("status", ACTIVE))))
+                .filter(document -> !owner.equals(String.valueOf(document.get("userId"))))
+                .map(document -> "该正版 UUID 的身份关联属于其他站点用户，请联系管理员");
+    }
+
+    /**
+     * 写入或更新正版身份：externalId = 官方 UUID（不变），label = 当前官方角色名（随改名更新）。
+     * 管理员撤销（REVOKED）的身份不会被自动恢复；解绑释放（RELEASED）后可重新关联。
+     */
+    public synchronized IdentityLink upsertOfficial(String userId, String officialUuid, String name, String source) {
+        String owner = required(userId, "userId");
+        String external = officialExternal(officialUuid);
+        String id = identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, external);
+        Optional<Map<String, Object>> existing = repository.findLink(id);
+        long now = now();
+        Map<String, Object> document = new LinkedHashMap<>();
+        if (existing.isPresent()) {
+            Map<String, Object> current = existing.get();
+            String status = String.valueOf(current.getOrDefault("status", ACTIVE));
+            if (!ACTIVE.equals(status) && !RELEASED.equals(status)) {
+                throw new IllegalStateException("该正版身份关联已被管理员撤销，不能自动恢复");
+            }
+            if (ACTIVE.equals(status) && !owner.equals(String.valueOf(current.get("userId")))) {
+                throw new IllegalStateException("该身份已经绑定其他站点用户");
+            }
+            if (ACTIVE.equals(status) && owner.equals(String.valueOf(current.get("userId")))
+                    && clean(name, 120).equals(String.valueOf(current.getOrDefault("label", "")))) {
+                return toLink(current);
+            }
+            document.putAll(current);
+        } else {
+            document.put("createdAt", now);
+        }
+        document.put("id", id);
+        document.put("userId", owner);
+        document.put("type", OFFICIAL_TYPE);
+        document.put("provider", OFFICIAL_PROVIDER);
+        document.put("externalId", external);
+        document.put("label", clean(name, 120));
+        document.put("source", clean(source, 80));
+        document.put("status", ACTIVE);
+        document.put("updatedAt", now);
+        document.remove("releasedAt");
+        repository.saveLink(id, document);
+        return toLink(document);
+    }
+
+    /** 正版绑定解除：身份标记为 RELEASED（不再解析到站点用户）。 */
+    public synchronized void releaseOfficial(String userId, String officialUuid) {
+        String id = identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid));
+        repository.findLink(id)
+                .filter(document -> ACTIVE.equals(String.valueOf(document.getOrDefault("status", ACTIVE))))
+                .filter(document -> userId == null || userId.equals(String.valueOf(document.get("userId"))))
+                .ifPresent(document -> {
+                    Map<String, Object> released = new LinkedHashMap<>(document);
+                    released.put("status", RELEASED);
+                    released.put("releasedAt", now());
+                    repository.saveLink(id, released);
+                });
+    }
+
+    /** YGLogin 桥：按官方 UUID（premiumId）解析生效的正版身份。 */
+    public synchronized Optional<IdentityLink> resolveOfficial(String officialUuid) {
+        return repository.findLink(identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid)))
+                .filter(document -> ACTIVE.equals(String.valueOf(document.getOrDefault("status", ACTIVE))))
+                .map(IdentityService::toLink);
+    }
+
+    public static String officialExternal(String officialUuid) {
+        String clean = required(officialUuid, "officialUuid").replace("-", "").toLowerCase(Locale.ROOT);
+        if (!clean.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("officialUuid 必须是有效 UUID");
+        return clean;
+    }
+
     public Map<String, Object> adminPage(int page, int size, String keyword) {
         String query = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> filtered = repository.allLinks().stream()

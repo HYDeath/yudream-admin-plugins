@@ -1,6 +1,7 @@
 package online.yudream.base.plugin.skin.application.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import online.yudream.base.plugin.skin.api.PluginOfficialProfileSync;
 import online.yudream.base.plugin.skin.domain.aggregate.OfficialBind;
 import online.yudream.base.plugin.skin.domain.aggregate.SkinPlayer;
 import online.yudream.base.plugin.skin.infrastructure.official.MicrosoftIdentityChain;
@@ -17,6 +18,7 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -41,6 +43,11 @@ public class OfficialBindService {
     private static final long LAUNCHER_SESSION_TTL = 24 * 60 * 60_000L;
     private static final long STATE_TTL = 10 * 60_000L;
     private static final long REBIND_COOLDOWN = 72 * 60 * 60_000L;
+    /** Microsoft 登录 state 文档前缀（与绑定 state 共用集合，键 = 前缀 + 宿主 state）。 */
+    static final String LOGIN_STATE_PREFIX = "login:";
+    private static final long LOGIN_TICKET_TTL = 2 * 60_000L;
+    public static final String LOGIN_CALLBACK_PATH = "/api/plugins/yudream-skin/official-login/callback";
+    public static final String BIND_CALLBACK_PATH = "/api/plugins/yudream-skin/official-bind/callback";
 
     private final OfficialBindDocumentRepository binds;
     private final YuDreamSkinRepository players;
@@ -49,6 +56,10 @@ public class OfficialBindService {
     private final online.yudream.base.plugin.skin.infrastructure.official.OfficialTextureImporter textureImporter;
     // All binding mutations and refreshes share the service monitor. No per-UUID lock registry.
     private String syncCursor = "";
+    /** 宿主高频读取 enabled()：设置快照缓存在内存，保存设置时刷新。 */
+    private volatile Map<String, Object> settingsSnapshot;
+    /** 正版档案同步扩展（registration-provision / account-identity 等；可空列表）。 */
+    private volatile java.util.function.Supplier<List<PluginOfficialProfileSync>> profileSyncs = List::of;
 
     public OfficialBindService(OfficialBindDocumentRepository binds, YuDreamSkinRepository players,
                                PluginSecretStore secrets, java.util.function.Supplier<String> redirectOrigin) {
@@ -59,9 +70,17 @@ public class OfficialBindService {
         this.textureImporter = new online.yudream.base.plugin.skin.infrastructure.official.OfficialTextureImporter(players);
     }
 
+    public void bindProfileSyncs(java.util.function.Supplier<List<PluginOfficialProfileSync>> supplier) {
+        this.profileSyncs = supplier == null ? List::of : supplier;
+    }
+
     public synchronized Map<String, Object> settings() {
-        Map<String, Object> body = new LinkedHashMap<>(binds.settings());
+        Map<String, Object> raw = binds.settings();
+        settingsSnapshot = Map.copyOf(raw);
+        Map<String, Object> body = new LinkedHashMap<>(raw);
         body.put("redirectUri", redirectUriOrNull());
+        body.put("loginRedirectUri", loginRedirectUriOrNull());
+        body.put("loginActive", loginActive());
         body.put("clientSecretConfigured", configuredClientSecret() != null);
         return body;
     }
@@ -70,8 +89,16 @@ public class OfficialBindService {
         return saveSettings(enabled, clientId, null);
     }
 
-    /** clientSecret 仅在传入非空值时更新；留空表示保持现有凭据不变。 */
-    public synchronized Map<String, Object> saveSettings(boolean enabled, String clientId, String clientSecret) {
+    public Map<String, Object> saveSettings(boolean enabled, String clientId, String clientSecret) {
+        return saveSettings(enabled, clientId, clientSecret, null);
+    }
+
+    /**
+     * clientSecret 仅在传入非空值时更新；留空表示保持现有凭据不变。
+     * loginEnabled 为 null 时保持原值：Microsoft 登录需要管理员在 Azure 登记登录回调地址后显式开启。
+     */
+    public synchronized Map<String, Object> saveSettings(boolean enabled, String clientId, String clientSecret,
+                                                         Boolean loginEnabled) {
         if (enabled && (clientId == null || clientId.isBlank())) {
             throw new IllegalArgumentException("启用正版绑定必须先填写 Azure 应用 client_id（public client + PKCE）");
         }
@@ -88,8 +115,34 @@ public class OfficialBindService {
             assertSecretStoreWritable();
             safeStore(AZURE_SECRET_KEY, clientSecret.trim().getBytes(StandardCharsets.UTF_8));
         }
-        binds.saveSettings(enabled, clientId);
+        binds.saveSettings(enabled, clientId, loginEnabled);
         return settings();
+    }
+
+    /**
+     * Microsoft 登录是否可用（宿主 enabled() 高频调用：只读内存快照与本地设置，不做网络 IO）。
+     * 需同时满足：正版绑定已启用、已配置 Azure client_id、管理员开启了 Microsoft 登录、站点对外地址已配置。
+     */
+    public boolean loginActive() {
+        Map<String, Object> current = settingsSnapshot;
+        if (current == null) {
+            try {
+                current = Map.copyOf(binds.settings());
+                settingsSnapshot = current;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        Object clientId = current.get("clientId");
+        return Boolean.TRUE.equals(current.get("enabled"))
+                && Boolean.TRUE.equals(current.get("loginEnabled"))
+                && clientId != null && !String.valueOf(clientId).isBlank()
+                && loginRedirectUriOrNull() != null;
+    }
+
+    private String loginRedirectUriOrNull() {
+        String origin = redirectOrigin.get();
+        return origin == null || origin.isBlank() ? null : origin + LOGIN_CALLBACK_PATH;
     }
 
     /** 站点实际发送给 Microsoft 的回调地址；origin 未配置时为空。 */
@@ -98,7 +151,7 @@ public class OfficialBindService {
         if (origin == null || origin.isBlank()) {
             return null;
         }
-        return origin + "/api/plugins/yudream-skin/official-bind/callback";
+        return origin + BIND_CALLBACK_PATH;
     }
 
     /** 发起绑定：安全校验 → 生成 state/verifier → 返回官方授权页 URL。 */
@@ -164,7 +217,7 @@ public class OfficialBindService {
         assertOfficialBindAvailable(ownerId, profile, now);
         // 先探测安全存储可用性，避免创建官方角色后才发现无法续签。
         assertSecretStoreWritable();
-        syncOfficialPlayer(ownerId, profile, now);
+        requireNoConflict(syncVerifiedProfile(ownerId, null, profile, now));
         safeStore(SECRET_PREFIX + officialUuid + SECRET_SUFFIX, refreshToken.getBytes(StandardCharsets.UTF_8));
         binds.saveBind(new OfficialBind(officialUuid, ownerId, profile.name(), METHOD_MICROSOFT_OAUTH,
                 null, true, OfficialBind.STATUS_ACTIVE, now, now, null));
@@ -209,15 +262,14 @@ public class OfficialBindService {
                 throw new IllegalArgumentException("已存在生效中的正版绑定（"
                         + bind.officialNameLast() + "），请先解绑后再绑定其他账号");
             }
-            assertOfficialBindAvailable(ownerId, profile, now);
+            assertOfficialUuidAvailable(ownerId, profile, now);
             assertSecretStoreWritable();
-            syncOfficialPlayer(ownerId, profile, now);
             storeLauncherSession(profile.id(), accessToken.trim(), expires);
-            saved = binds.saveBind(bind.withName(profile.name(), bind.xuid(), bind.msRefreshStored()));
+            saved = propagateToBind(bind, profile, now, bind.msRefreshStored());
         } else {
             assertOfficialBindAvailable(ownerId, profile, now);
             assertSecretStoreWritable();
-            syncOfficialPlayer(ownerId, profile, now);
+            requireNoConflict(syncVerifiedProfile(ownerId, null, profile, now));
             storeLauncherSession(profile.id(), accessToken.trim(), expires);
             saved = binds.saveBind(new OfficialBind(profile.id(), ownerId, profile.name(), METHOD_LAUNCHER_SESSION,
                     null, false, OfficialBind.STATUS_ACTIVE, now, now, null));
@@ -259,6 +311,7 @@ public class OfficialBindService {
                     binds.saveBind(new OfficialBind(bind.officialUuid(), bind.ownerId(), bind.officialNameLast(),
                             bind.verificationMethod(), bind.xuid(), false, OfficialBind.STATUS_UNBOUND,
                             bind.verifiedAt(), bind.createdAt(), System.currentTimeMillis()));
+                    notifyReleased(bind);
                 });
     }
 
@@ -282,9 +335,8 @@ public class OfficialBindService {
             disableBindingAndReleasePlayer(bind);
             throw new IllegalArgumentException("续签账号与已绑定正版角色不一致，已停用绑定，请重新授权");
         }
-        assertOfficialBindAvailable(ownerId, session.profile(), System.currentTimeMillis());
-        syncOfficialPlayer(ownerId, session.profile(), System.currentTimeMillis());
-        binds.saveBind(bind.withName(session.profile().name(), bind.xuid(), true));
+        assertOfficialUuidAvailable(ownerId, session.profile(), System.currentTimeMillis());
+        propagateQuietly(bind, session.profile(), System.currentTimeMillis(), true);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("accountKind", "microsoft-java");
         body.put("minecraftAccessToken", session.accessToken());
@@ -352,10 +404,8 @@ public class OfficialBindService {
                 disableBindingAndReleasePlayer(bind);
                 return false;
             }
-            assertOfficialBindAvailable(bind.ownerId(), profile, System.currentTimeMillis());
-            syncOfficialPlayer(bind.ownerId(), profile, System.currentTimeMillis());
-            binds.saveBind(bind.withName(profile.name(), bind.xuid(), bind.msRefreshStored()));
-            return true;
+            assertOfficialUuidAvailable(bind.ownerId(), profile, System.currentTimeMillis());
+            return propagateRefresh(bind, profile, System.currentTimeMillis(), bind.msRefreshStored());
         }
         if (!METHOD_MICROSOFT_OAUTH.equals(bind.verificationMethod()) || !bind.msRefreshStored()) {
             return false;
@@ -374,10 +424,8 @@ public class OfficialBindService {
             disableBindingAndReleasePlayer(bind);
             return false;
         }
-        assertOfficialBindAvailable(bind.ownerId(), session.profile(), now);
-        syncOfficialPlayer(bind.ownerId(), session.profile(), now);
-        binds.saveBind(bind.withName(session.profile().name(), bind.xuid(), true));
-        return true;
+        assertOfficialUuidAvailable(bind.ownerId(), session.profile(), now);
+        return propagateRefresh(bind, session.profile(), now, true);
     }
 
     private MicrosoftIdentityChain.TokenGrant refreshAndPersist(MicrosoftIdentityChain chain,
@@ -450,6 +498,7 @@ public class OfficialBindService {
         binds.saveBind(new OfficialBind(bind.officialUuid(), bind.ownerId(), bind.officialNameLast(),
                 bind.verificationMethod(), bind.xuid(), false, OfficialBind.STATUS_UNBOUND,
                 bind.verifiedAt(), bind.createdAt(), System.currentTimeMillis()));
+        notifyReleased(bind);
     }
 
     /**
@@ -457,6 +506,15 @@ public class OfficialBindService {
      * 同一 owner 的同 UUID 官方角色仅允许原位刷新。
      */
     private void assertOfficialBindAvailable(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now) {
+        assertOfficialUuidAvailable(ownerId, profile, now);
+        String conflict = localNameConflict(ownerId, profile);
+        if (conflict != null) {
+            throw new IllegalArgumentException(conflict);
+        }
+    }
+
+    /** UUID 维度的冲突裁决（他人绑定、冷却期、UUID 被离线/他人角色占用）；角色名冲突单独裁决。 */
+    private void assertOfficialUuidAvailable(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now) {
         String officialUuid = profile.id();
         Optional<OfficialBind> existing = binds.findBindByUuid(officialUuid);
         if (existing.isPresent()) {
@@ -474,23 +532,336 @@ public class OfficialBindService {
                 throw new IllegalArgumentException("该官方 UUID 已被现有角色占用，拒绝覆盖；请联系管理员迁移处理");
             }
         });
-        players.findPlayerByName(profile.name()).ifPresent(player -> {
-            if (!player.ownerId().equals(ownerId)
-                    || (!player.uuid().equalsIgnoreCase(officialUuid)
-                    && !SkinPlayer.KIND_OFFICIAL.equals(player.profileKind()))) {
-                throw new IllegalArgumentException("角色名「" + profile.name() + "」已被现有角色占用，拒绝覆盖");
-            }
-        });
+    }
+
+    /** 站点角色名冲突：新官方名已被他人角色或本人离线角色占用时返回原因，否则 null。 */
+    private String localNameConflict(String ownerId, MicrosoftIdentityChain.OfficialProfile profile) {
+        return players.findPlayerByName(profile.name())
+                .filter(player -> !player.ownerId().equals(ownerId)
+                        || (!player.uuid().equalsIgnoreCase(profile.id())
+                        && !SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())))
+                .map(player -> "角色名「" + profile.name() + "」已被现有角色占用，拒绝覆盖")
+                .orElse(null);
     }
 
     /** 同步正版角色名与官方皮肤；皮肤导入失败不影响已验证的账号绑定。 */
     private void syncOfficialPlayer(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now) {
-        String skinHash = profile.skinUrl() == null || profile.skinUrl().isBlank() ? null
+        syncOfficialPlayer(ownerId, profile, now, false);
+    }
+
+    /** keepSkinWhenUnknown：仅按 UUID 查询公开档案改名时没有皮肤信息，保留现有皮肤而不是清空。 */
+    private void syncOfficialPlayer(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now,
+                                    boolean keepSkinWhenUnknown) {
+        java.util.function.Supplier<String> existingSkin = () ->
+                players.findPlayerByUuid(profile.id()).map(SkinPlayer::skinHash).orElse(null);
+        String skinHash = profile.skinUrl() == null || profile.skinUrl().isBlank()
+                ? (keepSkinWhenUnknown ? existingSkin.get() : null)
                 : textureImporter.importOfficialSkin(profile.skinUrl(), profile.skinModel(), ownerId, profile.name())
-                .orElseGet(() -> players.findPlayerByUuid(profile.id()).map(SkinPlayer::skinHash).orElse(null));
+                .orElseGet(existingSkin);
         players.savePlayer(new SkinPlayer(profile.id(), ownerId, profile.name(),
                 profile.name().toLowerCase(java.util.Locale.ROOT), skinHash, null, null, now,
                 SkinPlayer.KIND_OFFICIAL, null));
+    }
+
+    // ---- 正版档案传播（改名 / YGLogin premiumId / 身份桥）----
+
+    /**
+     * 官方链路验证到的档案向站点各处传播：站点角色名冲突 → 扩展只读核对 → 扩展写入 → 本插件官方角色。
+     * 官方 UUID 是不变主键，只有名称会变化。返回 null 表示已传播；返回原因表示冲突（不改任何名称）。
+     */
+    private String syncVerifiedProfile(String ownerId, String previousName,
+                                       MicrosoftIdentityChain.OfficialProfile profile, long now) {
+        return syncVerifiedProfile(ownerId, previousName, profile, now, false);
+    }
+
+    private String syncVerifiedProfile(String ownerId, String previousName,
+                                       MicrosoftIdentityChain.OfficialProfile profile, long now,
+                                       boolean keepSkinWhenUnknown) {
+        String conflict = localNameConflict(ownerId, profile);
+        if (conflict != null) {
+            return conflict;
+        }
+        PluginOfficialProfileSync.OfficialProfileChange change = new PluginOfficialProfileSync.OfficialProfileChange(
+                ownerId, normalizeUuid(profile.id()), previousName, profile.name());
+        List<PluginOfficialProfileSync> syncs = profileSyncs();
+        for (PluginOfficialProfileSync sync : syncs) {
+            Optional<String> reason;
+            try {
+                reason = sync.renameConflict(change);
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("暂时无法核对游戏登录档案，请稍后重试", failure);
+            }
+            if (reason != null && reason.filter(text -> !text.isBlank()).isPresent()) {
+                return reason.get();
+            }
+        }
+        for (PluginOfficialProfileSync sync : syncs) {
+            try {
+                sync.apply(change);
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("游戏登录档案同步失败，请稍后重试", failure);
+            }
+        }
+        syncOfficialPlayer(ownerId, profile, now, keepSkinWhenUnknown);
+        return null;
+    }
+
+    private static void requireNoConflict(String conflict) {
+        if (conflict != null) {
+            throw new IllegalArgumentException(conflict);
+        }
+    }
+
+    /** 已有绑定的传播：冲突时登记冲突并保持原名，否则更新角色名快照并清除冲突标记。 */
+    private OfficialBind propagateToBind(OfficialBind bind, MicrosoftIdentityChain.OfficialProfile profile,
+                                         long now, boolean msRefreshStored) {
+        return propagateToBind(bind, profile, now, msRefreshStored, false);
+    }
+
+    private OfficialBind propagateToBind(OfficialBind bind, MicrosoftIdentityChain.OfficialProfile profile,
+                                         long now, boolean msRefreshStored, boolean keepSkinWhenUnknown) {
+        String conflict = syncVerifiedProfile(bind.ownerId(), bind.officialNameLast(), profile, now,
+                keepSkinWhenUnknown);
+        if (conflict != null) {
+            binds.saveNameConflict(bind.officialUuid(), bind.ownerId(), profile.name(), bind.officialNameLast(),
+                    conflict, now);
+            System.getLogger(OfficialBindService.class.getName()).log(System.Logger.Level.WARNING,
+                    "Official rename conflict for {0}: {1} -> {2}", bind.officialUuid(), bind.officialNameLast(),
+                    profile.name());
+            return bind;
+        }
+        binds.clearNameConflict(bind.officialUuid());
+        return binds.saveBind(bind.withName(profile.name(), bind.xuid(), msRefreshStored));
+    }
+
+    /** 定时同步用：返回是否完成传播（冲突返回 false，下一轮继续核对）。 */
+    private boolean propagateRefresh(OfficialBind bind, MicrosoftIdentityChain.OfficialProfile profile,
+                                     long now, boolean msRefreshStored) {
+        OfficialBind saved = propagateToBind(bind, profile, now, msRefreshStored);
+        return saved != bind;
+    }
+
+    /** 会话直通 / 登录路径：传播失败不阻断主流程（下一轮定时同步重试）。 */
+    private void propagateQuietly(OfficialBind bind, MicrosoftIdentityChain.OfficialProfile profile,
+                                  long now, boolean msRefreshStored) {
+        try {
+            propagateToBind(bind, profile, now, msRefreshStored);
+        } catch (RuntimeException failure) {
+            System.getLogger(OfficialBindService.class.getName()).log(System.Logger.Level.WARNING,
+                    "Official profile propagation deferred for {0} ({1})", bind.officialUuid(),
+                    failure.getClass().getSimpleName());
+        }
+    }
+
+    private void notifyReleased(OfficialBind bind) {
+        binds.clearNameConflict(bind.officialUuid());
+        for (PluginOfficialProfileSync sync : profileSyncs()) {
+            try {
+                sync.released(bind.ownerId(), normalizeUuid(bind.officialUuid()));
+            } catch (RuntimeException | LinkageError ignored) {
+                // 解绑不因外部同步失败回滚；外部档案保留旧正版标识，由管理员核对。
+            }
+        }
+    }
+
+    private List<PluginOfficialProfileSync> profileSyncs() {
+        try {
+            List<PluginOfficialProfileSync> syncs = profileSyncs.get();
+            return syncs == null ? List.of() : syncs;
+        } catch (RuntimeException | LinkageError failure) {
+            throw new IllegalStateException("暂时无法核对游戏登录档案，请稍后重试", failure);
+        }
+    }
+
+    /** 生效中绑定的站点用户（只读，不做网络 IO）。 */
+    public Optional<String> activeBindOwner(String officialUuid) {
+        return binds.findBindByUuid(officialUuid)
+                .filter(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()))
+                .map(OfficialBind::ownerId);
+    }
+
+    /**
+     * 以官方公开档案（sessionserver 按 UUID 查询，不需要玩家令牌）核对正版角色名：
+     * YGLogin 改名回推与管理员手动刷新共用。不信任调用方提供的新名称。
+     */
+    public Map<String, Object> refreshFromPublicProfile(String officialUuid) {
+        String uuid = normalizeUuid(officialUuid);
+        if (!uuid.matches("[0-9a-f]{32}")) {
+            throw new IllegalArgumentException("官方 UUID 无效");
+        }
+        if (!Boolean.TRUE.equals(binds.settings().get("enabled"))) {
+            throw new IllegalArgumentException("正版绑定未开放");
+        }
+        OfficialBind current = binds.findBindByUuid(uuid)
+                .filter(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()))
+                .orElseThrow(() -> new IllegalArgumentException("该正版角色未绑定站点账号"));
+        // 网络查询在监视器外进行，避免阻塞其他绑定操作。
+        String name = publicProfileName(uuid)
+                .orElseThrow(() -> new IllegalStateException("官方档案中没有该 UUID"));
+        synchronized (this) {
+            OfficialBind bind = binds.findBindByUuid(uuid)
+                    .filter(item -> OfficialBind.STATUS_ACTIVE.equals(item.status())
+                            && item.ownerId().equals(current.ownerId()))
+                    .orElseThrow(() -> new IllegalArgumentException("该正版角色未绑定站点账号"));
+            MicrosoftIdentityChain.OfficialProfile profile =
+                    new MicrosoftIdentityChain.OfficialProfile(uuid, name, null, null);
+            assertOfficialUuidAvailable(bind.ownerId(), profile, System.currentTimeMillis());
+            String previous = bind.officialNameLast();
+            OfficialBind saved = propagateToBind(bind, profile, System.currentTimeMillis(), bind.msRefreshStored(), true);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("officialUuid", uuid);
+            body.put("name", saved.officialNameLast());
+            body.put("officialName", name);
+            body.put("renamed", previous != null && !previous.equals(saved.officialNameLast()));
+            body.put("conflict", binds.findNameConflict(uuid).map(doc -> doc.get("reason")).orElse(null));
+            return body;
+        }
+    }
+
+    /** 官方公开档案查询（测试可覆写）：200 返回当前名称，204/404 表示 UUID 不存在。 */
+    protected Optional<String> publicProfileName(String officialUuid) {
+        try {
+            MicrosoftIdentityChain.HttpExchange.Response response = new DefaultHttpExchange().send(
+                    "https://sessionserver.mojang.com/session/minecraft/profile/" + officialUuid, "GET",
+                    Map.of("Accept", "application/json", "User-Agent", MicrosoftIdentityChain.USER_AGENT), null);
+            if (response.status() == 204 || response.status() == 404) {
+                return Optional.empty();
+            }
+            if (response.status() != 200) {
+                throw new IllegalStateException("官方档案服务返回 " + response.status());
+            }
+            JsonNode json = OfficialBindDocumentRepository.parse(response.body());
+            String id = json.path("id").asText("");
+            String name = json.path("name").asText("");
+            if (!officialUuid.equalsIgnoreCase(id) || !name.matches("[A-Za-z0-9_]{1,16}")) {
+                throw new IllegalStateException("官方档案响应无效");
+            }
+            return Optional.of(name);
+        } catch (IllegalStateException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("官方档案服务暂不可用，请稍后重试", e);
+        }
+    }
+
+    // ---- Microsoft 登录（宿主第三方登录 provider：microsoft / oauth2）----
+
+    /** 登录落点返回：成功时浏览器转交站点回调页（携带一次性票据），由宿主完成登录态签发。 */
+    public record LoginLanding(String redirectUrl, String officialName) {
+    }
+
+    /** exchange 结果：socialUid = 官方 UUID，authenticatedUserId = 正版绑定所属站点用户。 */
+    public record LoginIdentity(String officialUuid, String officialName, String ownerId) {
+    }
+
+    /** 宿主 authorize：以宿主 state 为键保存 PKCE verifier，返回 Microsoft 授权页（state 原样回传）。 */
+    public String loginAuthorizeUrl(String hostState, long now) {
+        if (!loginActive()) {
+            throw new IllegalStateException("微软账号登录未开放");
+        }
+        if (hostState == null || hostState.isBlank() || hostState.length() > 256) {
+            throw new IllegalStateException("登录状态无效");
+        }
+        String clientId = String.valueOf(binds.settings().get("clientId"));
+        String verifier = randomHex(48);
+        String challenge = base64Url(claimSha256(verifier.getBytes(StandardCharsets.UTF_8)));
+        binds.saveState(LOGIN_STATE_PREFIX + hostState, "", verifier, now + STATE_TTL, clientId);
+        return loginChain(clientId).authorizeUrl(hostState, challenge);
+    }
+
+    /**
+     * Microsoft 回调落点：一次性 state 兑换 code → Xbox → XSTS → Minecraft profile → 按官方 UUID 查正版绑定。
+     * 未绑定时抛出带中文指引的 {@link IllegalArgumentException}（不自动注册、不建立宿主绑定）。
+     * 已绑定时顺带同步官方改名，并签发 2 分钟一次性票据交给宿主 exchange。
+     */
+    public LoginLanding loginCallback(String hostState, String code, long now) {
+        if (!loginActive()) {
+            throw new IllegalArgumentException("微软账号登录未开放，请使用其他方式登录");
+        }
+        if (hostState == null || hostState.isBlank() || code == null || code.isBlank()) {
+            throw new IllegalArgumentException("微软登录回调缺少 code 或 state，请回到登录页重新发起");
+        }
+        Map<String, Object> settings = binds.settings();
+        Map<String, Object> stateDoc = binds.consumeState(LOGIN_STATE_PREFIX + hostState, now)
+                .orElseThrow(() -> new IllegalArgumentException("微软登录会话无效、已过期或已被使用，请回到登录页重新发起"));
+        Object stateClientId = stateDoc.get("clientId");
+        if (stateClientId != null && !stateClientId.equals(settings.get("clientId"))) {
+            throw new IllegalArgumentException("Azure 应用已更换，请回到登录页重新发起微软登录");
+        }
+        MicrosoftIdentityChain chain = loginChain(String.valueOf(settings.get("clientId")));
+        MicrosoftIdentityChain.TokenGrant grant;
+        MicrosoftIdentityChain.OfficialSession session;
+        try {
+            grant = chain.exchangeCode(code, String.valueOf(stateDoc.get("codeVerifier")));
+            session = chainLogin(chain, grant);
+        } catch (IllegalStateException e) {
+            throw new IllegalArgumentException("微软账号验证失败：" + e.getMessage(), e);
+        }
+        MicrosoftIdentityChain.OfficialProfile profile = session.profile();
+        String officialUuid = normalizeUuid(profile.id());
+        synchronized (this) {
+            OfficialBind bind = binds.findBindByUuid(officialUuid)
+                    .filter(item -> OfficialBind.STATUS_ACTIVE.equals(item.status()))
+                    .orElseThrow(() -> new IllegalArgumentException(unboundMessage(profile.name(), grant.accountHint())));
+            // 登录即一次官方验证：顺带同步改名；网页 OAuth 绑定同时轮换续签凭据。
+            boolean oauth = METHOD_MICROSOFT_OAUTH.equals(bind.verificationMethod());
+            if (oauth && grant.refreshToken() != null && !grant.refreshToken().isBlank()) {
+                try {
+                    safeStore(SECRET_PREFIX + officialUuid + SECRET_SUFFIX,
+                            grant.refreshToken().getBytes(StandardCharsets.UTF_8));
+                } catch (IllegalArgumentException ignored) {
+                    // 续签凭据写入失败不影响本次登录
+                }
+            }
+            try {
+                assertOfficialUuidAvailable(bind.ownerId(), profile, now);
+                propagateQuietly(bind, profile, now, oauth ? true : bind.msRefreshStored());
+            } catch (IllegalArgumentException ignored) {
+                // UUID 归属异常由定时同步处理；本次登录身份仍以生效绑定为准
+            }
+            String ticket = randomHex(24);
+            binds.saveLoginTicket(ticket, hostState, officialUuid, bind.ownerId(), now + LOGIN_TICKET_TTL);
+            String origin = redirectOrigin.get();
+            String redirect = origin + "/external-login/callback?code=" + urlEncode(ticket)
+                    + "&state=" + urlEncode(hostState)
+                    + "&provider=" + urlEncode(MicrosoftExternalLoginProvider.PROVIDER_CODE)
+                    + "&type=" + urlEncode(MicrosoftExternalLoginProvider.TYPE);
+            return new LoginLanding(redirect, profile.name());
+        }
+    }
+
+    /** 宿主 exchange：消费一次性票据（必须与宿主 state 一致），并再次确认正版绑定仍生效。 */
+    public synchronized LoginIdentity loginExchange(String ticket, String hostState, long now) {
+        if (!loginActive()) {
+            throw new IllegalStateException("微软账号登录未开放");
+        }
+        Map<String, Object> doc = binds.consumeLoginTicket(ticket, now)
+                .orElseThrow(() -> new IllegalStateException("微软登录票据无效或已过期，请重新登录"));
+        if (hostState == null || !hostState.equals(doc.get("hostState"))) {
+            throw new IllegalStateException("微软登录票据与登录状态不匹配");
+        }
+        String officialUuid = String.valueOf(doc.get("officialUuid"));
+        OfficialBind bind = binds.findBindByUuid(officialUuid)
+                .filter(item -> OfficialBind.STATUS_ACTIVE.equals(item.status())
+                        && item.ownerId().equals(doc.get("ownerId")))
+                .orElseThrow(() -> new IllegalStateException("正版绑定已变化，请重新登录"));
+        return new LoginIdentity(officialUuid, bind.officialNameLast(), bind.ownerId());
+    }
+
+    static String unboundMessage(String officialName, String accountHint) {
+        String who = officialName == null || officialName.isBlank() ? "该微软账号的正版角色"
+                : "正版角色「" + officialName + "」";
+        String hint = accountHint == null || accountHint.isBlank() ? "" : "（本次授权的微软账号：" + accountHint + "）";
+        return who + "尚未绑定瑶光天工站点账号" + hint
+                + "。请先用账号密码登录官网，在「我的角色 → 正版绑定」完成绑定后，再使用微软账号登录。";
+    }
+
+    private static String urlEncode(String value) {
+        return java.net.URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8);
+    }
+
+    private static String normalizeUuid(String uuid) {
+        return uuid == null ? "" : uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     // ---- helpers ----
@@ -503,6 +874,13 @@ public class OfficialBindService {
         view.put("msRefreshStored", bind.msRefreshStored());
         view.put("status", bind.status());
         view.put("verifiedAt", bind.verifiedAt());
+        binds.findNameConflict(bind.officialUuid()).ifPresent(conflict -> {
+            Map<String, Object> flag = new LinkedHashMap<>();
+            flag.put("officialName", conflict.get("officialName"));
+            flag.put("reason", conflict.get("reason"));
+            flag.put("detectedAt", conflict.get("detectedAt"));
+            view.put("nameConflict", flag);
+        });
         return view;
     }
 
@@ -511,7 +889,19 @@ public class OfficialBindService {
         if (origin == null || origin.isBlank()) {
             throw new IllegalArgumentException("站点未配置对外地址（app.web-url / app.base-url），无法构造回调");
         }
-        String redirectUri = origin + "/api/plugins/yudream-skin/official-bind/callback";
+        return chainFor(clientId, origin + BIND_CALLBACK_PATH);
+    }
+
+    /** Microsoft 登录专用链路：redirect_uri 指向本插件登录落点（需在 Azure 登记）。 */
+    protected MicrosoftIdentityChain loginChain(String clientId) {
+        String redirect = loginRedirectUriOrNull();
+        if (redirect == null) {
+            throw new IllegalArgumentException("站点未配置对外地址（app.web-url / app.base-url），无法使用微软登录");
+        }
+        return chainFor(clientId, redirect);
+    }
+
+    private MicrosoftIdentityChain chainFor(String clientId, String redirectUri) {
         return new MicrosoftIdentityChain(clientId, redirectUri, configuredClientSecret(), new DefaultHttpExchange());
     }
 
