@@ -57,8 +57,7 @@ public final class ReviewAdminController {
             String id = segmentAfter(request.path(), "applications");
             JsonNode body = json.readTree(request.body());
             String reason = body.path("reason").asText("");
-            ReviewApplication application = reviews.reject(id, reviewer(request), reason);
-            return PluginHttpResponse.ok(Map.of("success", true, "application", ReviewViews.application(application)));
+            return PluginHttpResponse.ok(decision(reviews.rejectAndEnforce(id, reviewer(request), reason)));
         });
     }
 
@@ -68,9 +67,17 @@ public final class ReviewAdminController {
             String id = segmentAfter(request.path(), "applications");
             JsonNode body = json.readTree(request.body());
             String reason = body.path("reason").asText("");
-            ReviewApplication application = reviews.revoke(id, reviewer(request), reason);
-            return PluginHttpResponse.ok(Map.of("success", true, "application", ReviewViews.application(application)));
+            return PluginHttpResponse.ok(decision(reviews.revokeAndEnforce(id, reviewer(request), reason)));
         });
+    }
+
+    /** 撤销响应附带 enforcement：在线角色下线报告，下线失败不改变 success。 */
+    static Map<String, Object> decision(ReviewService.Decision decision) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("success", true);
+        data.put("application", ReviewViews.application(decision.application()));
+        decision.enforcement().ifPresent(report -> data.put("enforcement", report.view()));
+        return data;
     }
 
     @PluginHttpEndpoint(method = "GET", path = "/admin/settings/schema", permission = RegistrationReviewPlugin.MANAGE_PERMISSION)

@@ -39,7 +39,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationReviewPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-review";
-    public static final String VERSION = "0.4.2";
+    public static final String VERSION = "0.4.4";
     public static final String USE_PERMISSION = "plugin:registration-review:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-review:manage";
 
