@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
+import { YdLoadingOverlay, YdTablePageLayout, YdPagination } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { ServerView } from '../types'
 import { YdButton, YdInput, YdModal, YdSelect, YdTag, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
@@ -24,7 +24,7 @@ const UPDATE_POLICIES = [
 const CHANNELS = ['stable', 'beta', 'nightly']
 
 const serverColumns: TableColumn<ServerView>[] = [
-  { id: 'name', header: '服务器', minWidth: 160 },
+  { fixed: 'left', id: 'name', header: '服务器', minWidth: 160 },
   { id: 'mcAddress', header: '地址', minWidth: 180 },
   { id: 'status', header: '状态', width: 100 },
   { id: 'binding', header: '当前绑定', minWidth: 200 },
@@ -150,7 +150,7 @@ const rowActions: ActionMenuItem<ServerView>[] = [
               :actions="rowActions"
 
           table-root-class="max-w-full rounded-lg" table-class="min-w-[820px]"
-          
+
           :columns="serverColumns"
           :data="model.servers"
           row-key="serverId"
@@ -161,6 +161,7 @@ const rowActions: ActionMenuItem<ServerView>[] = [
           <template #cell-name="{ row }">
             <div class="flex min-w-0 flex-col">
               <strong class="truncate">{{ serverName(row.original) }}</strong>
+              <YdTag v-if="row.original.testServer" variant="secondary">测试服 · 需授权</YdTag>
               <span v-if="row.original.serverId" class="ymcl-muted ymcl-truncate" :title="row.original.serverId">{{ shortId(row.original.serverId) }}</span>
             </div>
           </template>
@@ -181,10 +182,16 @@ const rowActions: ActionMenuItem<ServerView>[] = [
           </template>
 </YdResponsiveEnhancedTable></YdLoadingOverlay>
     </template>
+    <template #footer>
+      <YdPagination v-model:page="model.serverPager.page" v-model:size="model.serverPager.size"
+        :total="model.serverPager.total" @page-change="model.loadServers" @size-change="model.loadServers" />
+    </template>
   </YdTablePageLayout>
 
   <YdModal v-model="editOpen" :title="`绑定整合包 · ${serverName(editingServer || {})}`">
       <div class="ymcl-binding-form">
+        <p v-if="editingServer?.testServer" class="ymcl-muted">这是测试服。绑定的客户端仅对有测试服权限的用户可见、可下载；请使用独立整合包，避免与公开服共用。</p>
+        <p v-else class="ymcl-muted">如需限制为测试服，请先在 MC 服务器编辑页开启“测试服”。</p>
         <div class="ymcl-form-row">
           <label class="ymcl-label">整合包</label>
           <YdSelect v-model="bindingForm.packId" :options="[{ label: '不绑定（纯服）', value: '' }, ...packOptions]" />

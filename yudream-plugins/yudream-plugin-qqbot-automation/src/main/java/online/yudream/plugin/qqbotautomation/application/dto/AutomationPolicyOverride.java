@@ -15,7 +15,7 @@ public record AutomationPolicyOverride(String connectionId, String channelId, Bo
                                        List<String> riskAlertAdminUserIds,
                                        Boolean riskMuteEnabled, Integer riskMuteLowConfidence, Long riskMuteLowSeconds,
                                        Integer riskMuteHighConfidence, Long riskMuteHighSeconds,
-                                       String riskAlertGroupChannelId, Boolean websiteApprovalRequired) {
+                                       String riskAlertGroupChannelId, Boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels, CommunitySettings community, Boolean websiteApprovalRequired) {
     public AutomationPolicyOverride(String connectionId, String channelId, Boolean enabled, Boolean mediaEnabled,
                                        String mediaProviderEndpoint, Boolean joinVerificationEnabled,
                                        List<String> approvedAnswers, List<String> rejectedAnswers,
@@ -26,11 +26,46 @@ public record AutomationPolicyOverride(String connectionId, String channelId, Bo
                                        List<String> riskAlertAdminUserIds,
                                        Boolean riskMuteEnabled, Integer riskMuteLowConfidence, Long riskMuteLowSeconds,
                                        Integer riskMuteHighConfidence, Long riskMuteHighSeconds,
-                                       String riskAlertGroupChannelId) {
-        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, null);
+                                       String riskAlertGroupChannelId, Boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels, CommunitySettings community) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, muteCommandEnabled, muteCommandLevels, community, null);
     }
 
 
+    public AutomationPolicyOverride {
+        muteCommandLevels = muteCommandLevels == null ? null : List.copyOf(muteCommandLevels);
+    }
+
+    public AutomationPolicyOverride(String connectionId, String channelId, Boolean enabled, Boolean mediaEnabled,
+                                    String mediaProviderEndpoint, Boolean joinVerificationEnabled,
+                                    List<String> approvedAnswers, List<String> rejectedAnswers,
+                                    Boolean aiFallbackEnabled, Boolean failClosed, String providerCode, String modelCode,
+                                    Boolean riskMonitorEnabled, Integer riskBatchSize,
+                                    Integer riskAlertConfidence, Boolean riskAlertGroup, Boolean riskAlertAdmin,
+                                    List<String> riskAlertAdminUserIds,
+                                    Boolean riskMuteEnabled, Integer riskMuteLowConfidence, Long riskMuteLowSeconds,
+                                    Integer riskMuteHighConfidence, Long riskMuteHighSeconds, String riskAlertGroupChannelId) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled,
+                approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode,
+                riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin,
+                riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds,
+                riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, null, null);
+    }
+
+
+    /** 兼容升级前策略的构造签名。 */
+    public AutomationPolicyOverride(String connectionId, String channelId, Boolean enabled, Boolean mediaEnabled,
+                                       String mediaProviderEndpoint, Boolean joinVerificationEnabled,
+                                       List<String> approvedAnswers, List<String> rejectedAnswers,
+                                       Boolean aiFallbackEnabled, Boolean failClosed, String providerCode,
+                                       String modelCode,
+                                       Boolean riskMonitorEnabled, Integer riskBatchSize,
+                                       Integer riskAlertConfidence, Boolean riskAlertGroup, Boolean riskAlertAdmin,
+                                       List<String> riskAlertAdminUserIds,
+                                       Boolean riskMuteEnabled, Integer riskMuteLowConfidence, Long riskMuteLowSeconds,
+                                       Integer riskMuteHighConfidence, Long riskMuteHighSeconds,
+                                       String riskAlertGroupChannelId, Boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, muteCommandEnabled, muteCommandLevels, null);
+    }
     /** 兼容旧调用方的 12 参构造：风险监测字段全部继承（null）。 */
     public AutomationPolicyOverride(String connectionId, String channelId, Boolean enabled, Boolean mediaEnabled,
                                     String mediaProviderEndpoint, Boolean joinVerificationEnabled,
@@ -69,6 +104,6 @@ public record AutomationPolicyOverride(String connectionId, String channelId, Bo
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), policy.riskAlertAdminUserIds(),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                policy.riskAlertGroupChannelId(), policy.websiteApprovalRequired());
+                policy.riskAlertGroupChannelId(), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
     }
 }

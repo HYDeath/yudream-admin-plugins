@@ -14,7 +14,7 @@ export interface TemplateDraftPreviewResult { base64: string; fields: Record<str
 export interface GroupBinding { id: string; siteId: string; connectionId: string; platform: string; selfId: string; channelId: string; enabled: boolean; templateVersionId?: string; quietStart: string; quietEnd: string; cooldownSeconds: number; hourlyLimit: number; lastDeliveryAt: number; createdAt: number; updatedAt: number }
 export interface CrawlJob { id: string; siteId: string; sourceUrl: string; sourceType: SourceType; enabled: boolean; intervalMinutes: number; initialItemCount: number; nextRunAt: number; initialized: boolean; createdAt: number; updatedAt: number }
 export interface DeliveryRecord { id: string; contentId?: string; bindingId?: string; templateVersionId?: string; stage: string; attempts: number; error?: string; nextAttemptAt: number; createdAt: number; updatedAt: number }
-export interface AgentSession { id?: string; siteId: string; templateId: string; agentCode: string; messages: { role: string; content: string }[]; createdAt: number; updatedAt: number }
+export interface AgentSession { id?: string; siteId: string; templateId: string; agentCode: string; messages: { role: string; content: string }[]; createdAt: number; updatedAt: number; title?: string; pinned?: boolean }
 export interface AgentProposal { id: string; sessionId: string; summary: string; operations: { target: string; operation: string; value: unknown }[]; status: string; previewVersionId?: string; createdAt: number; updatedAt: number }
 export interface WorkspacePlanSite {
   id?: string

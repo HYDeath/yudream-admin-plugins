@@ -42,10 +42,13 @@ public final class WebCardAdminController {
     @PluginHttpEndpoint(method="POST",path="/admin/deliveries/{id}/retry",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse retry(PluginHttpRequest r){return h.retry(r);}
     @PluginHttpEndpoint(method="GET",path="/admin/agent-sessions",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse sessions(PluginHttpRequest r){return h.sessions(r);}
     @PluginHttpEndpoint(method="POST",path="/admin/agent-sessions",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse createSession(PluginHttpRequest r){return h.createSession(r);}
+    @PluginHttpEndpoint(method="GET",path="/admin/agent-sessions/{id}",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse session(PluginHttpRequest r){return h.session(r);}
+    @PluginHttpEndpoint(method="PUT",path="/admin/agent-sessions/{id}",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse updateSession(PluginHttpRequest r){return h.updateSession(r);}
     @PluginHttpEndpoint(method="DELETE",path="/admin/agent-sessions/{id}",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse deleteSession(PluginHttpRequest r){return h.deleteSession(r);}
     @PluginHttpEndpoint(method="POST",path="/admin/agent-sessions/{id}/messages",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse agentMessage(PluginHttpRequest r){return h.agentMessage(r);}
     @PluginHttpEndpoint(method="POST",path="/admin/agent-sessions/{id}/messages/stream",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse agentMessageStream(PluginHttpRequest r){return h.agentMessageStream(r);}
     @PluginHttpEndpoint(method="GET",path="/admin/agent-message-streams/{id}/events",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse agentMessageEvents(PluginHttpRequest r){return h.agentMessageEvents(r);}
+    @PluginHttpEndpoint(method="POST",path="/admin/agent-message-streams/{id}/cancel",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse cancelAgentMessage(PluginHttpRequest r){return h.cancelAgentMessage(r);}
     @PluginHttpEndpoint(method="GET",path="/admin/agent-proposals",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse proposals(PluginHttpRequest r){return h.proposals(r);}
     @PluginHttpEndpoint(method="PUT",path="/admin/agent-proposals/{id}",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse updateProposal(PluginHttpRequest r){return h.updateProposal(r);}
     @PluginHttpEndpoint(method="POST",path="/admin/agent-proposals/{id}/apply",permission=WebCardPlugin.MANAGE_PERMISSION) public PluginHttpResponse applyProposal(PluginHttpRequest r){return h.applyProposal(r);}

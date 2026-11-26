@@ -10,8 +10,8 @@ const modal = useYdModal()
 const formVisible = ref(false)
 
 const assetColumns: TableColumn<WalletAsset>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', width: 140 },
   { accessorKey: 'code', header: '编码', width: 100 },
-  { accessorKey: 'name', header: '名称', width: 140 },
   { accessorKey: 'symbol', header: '符号', width: 90 },
   { accessorKey: 'scale', header: '精度', width: 80 },
   { accessorKey: 'minTransferAmount', header: '最低转账', width: 130 },

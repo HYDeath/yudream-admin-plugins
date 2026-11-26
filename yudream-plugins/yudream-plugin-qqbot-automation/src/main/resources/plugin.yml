@@ -1,12 +1,13 @@
 name: qqbot-automation
 displayName: QQ 群自动化
-description: 配置入群审核、群消息处理和媒体链接任务。
+description: 配置群活跃度监测与定时播报、群消息搜索、引用举报与警告处理、分级禁言、入群审核和媒体任务。
 icon: i-ri:chat-settings-line
 main: online.yudream.plugin.qqbotautomation.bootstrap.QqbotAutomationPlugin
-version: 1.4.0
-softdepend:
-  - registration-review
-  - external-auth-qq
+version: 1.13.2
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
   category: social
+
+softdepend:
+  - registration-review
+  - external-auth-qq

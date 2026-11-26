@@ -2,6 +2,7 @@ package online.yudream.base.plugin.alipay.domain.valobj;
 
 public record AlipayConfig(
         String appId,
+        String sellerId,
         String privateKey,
         String alipayPublicKey,
         String gatewayUrl,
@@ -13,7 +14,7 @@ public record AlipayConfig(
 ) {
 
     public static AlipayConfig defaults() {
-        return new AlipayConfig(null, null, null, "https://openapi.alipay.com/gateway.do",
+        return new AlipayConfig(null, null, null, null, "https://openapi.alipay.com/gateway.do",
                 null, null, "RSA2", "UTF-8", false);
     }
 
@@ -21,6 +22,7 @@ public record AlipayConfig(
         AlipayConfig defaults = defaults();
         return new AlipayConfig(
                 trimToNull(appId),
+                trimToNull(sellerId),
                 trimToNull(privateKey),
                 trimToNull(alipayPublicKey),
                 hasText(gatewayUrl) ? gatewayUrl.trim() : defaults.gatewayUrl,
@@ -37,12 +39,13 @@ public record AlipayConfig(
             throw new IllegalArgumentException("支付宝收款未启用");
         }
         require(appId, "支付宝 AppId 不能为空");
+        require(sellerId, "支付宝收款账号 UID（seller_id）不能为空");
         require(privateKey, "应用私钥不能为空");
         require(alipayPublicKey, "支付宝公钥不能为空");
     }
 
     public AlipayConfig withoutSecrets() {
-        return new AlipayConfig(appId, mask(privateKey), mask(alipayPublicKey), gatewayUrl, notifyUrl, returnUrl,
+        return new AlipayConfig(appId, sellerId, mask(privateKey), mask(alipayPublicKey), gatewayUrl, notifyUrl, returnUrl,
                 signType, charset, enabled);
     }
 

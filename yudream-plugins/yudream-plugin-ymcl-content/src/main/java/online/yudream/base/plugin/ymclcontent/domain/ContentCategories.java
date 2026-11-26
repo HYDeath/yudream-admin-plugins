@@ -1,16 +1,14 @@
 package online.yudream.base.plugin.ymclcontent.domain;
 
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 
 /**
- * 内容二级分类白名单（仅公告 updates 使用）。
+ * 域公告的二级分类白名单。
  *
- * 分类不是 kind：kind 是路由段（guides/updates/online）且封闭校验，
- * 分类挂在记录上、可为空（空 = 未分类），运营临时自定义的分类也允许存在，
- * 所以这里只提供「已知分类的中文标签」，不参与入参校验。
+ * 与 kind 是两回事：kind 仍是路由段（guides/updates/online），分类只是展示维度。
+ * 后端不校验枚举——运营可以填自定义 id，未知 id 原样下发，启动器回退显示 id 本身。
+ * 与启动器 helpers/ymcl-content.ts 的 YMCL_CONTENT_CATEGORIES 同序同标签，两侧各维护一份。
  */
 public final class ContentCategories {
 
@@ -20,48 +18,68 @@ public final class ContentCategories {
     public static final String RULE = "rule";
     public static final String OTHER = "other";
 
-    public static final String UNCATEGORIZED_LABEL = "未分类";
+    /** 未分类：空串，与历史数据（无 category 字段）一致。 */
+    public static final String UNCATEGORIZED = "";
 
-    /**
-     * 白名单顺序即标签顺序，前端与启动器下拉都按此顺序展示。
-     * 用不可修改的 LinkedHashMap 保住顺序：Map.copyOf 不保证迭代顺序。
-     */
-    private static final Map<String, String> LABELS;
-
-    static {
-        Map<String, String> labels = new LinkedHashMap<>();
-        labels.put(NOTICE, "公告");
-        labels.put(EVENT, "活动");
-        labels.put(MAINTENANCE, "维护");
-        labels.put(RULE, "规则");
-        labels.put(OTHER, "其他");
-        LABELS = Collections.unmodifiableMap(labels);
+    public record Entry(String id, String label) {
     }
+
+    private static final List<Entry> ENTRIES = List.of(
+            new Entry(NOTICE, "公告"),
+            new Entry(EVENT, "活动"),
+            new Entry(MAINTENANCE, "维护"),
+            new Entry(RULE, "规则"),
+            new Entry(OTHER, "其他"));
 
     private ContentCategories() {
     }
 
-    /** 按白名单顺序返回分类 id。 */
-    public static List<String> orderedIds() {
-        return List.copyOf(LABELS.keySet());
+    /** 白名单顺序，分类清单与启动器 tab 都按它排。 */
+    public static List<Entry> entries() {
+        return ENTRIES;
     }
 
-    public static Map<String, String> labels() {
-        return LABELS;
-    }
-
-    public static boolean isKnown(String category) {
-        return category != null && LABELS.containsKey(category);
-    }
-
-    /**
-     * 下发用中文标签：空 → 未分类，未知自定义分类回显 id 本身，
-     * 保证启动器任何情况下都有可显示文本。
-     */
-    public static String labelOf(String category) {
-        if (category == null || category.isBlank()) {
-            return UNCATEGORIZED_LABEL;
+    /** 归一化：null/空白 → 空串（未分类），其余去空白并转小写。 */
+    public static String normalize(String raw) {
+        if (raw == null) {
+            return UNCATEGORIZED;
         }
-        return LABELS.getOrDefault(category, category);
+        String value = raw.trim();
+        return value.isEmpty() ? UNCATEGORIZED : value.toLowerCase(Locale.ROOT);
+    }
+
+    /** 展示名：白名单取中文标签，未知 id 原样返回，未分类返回空串。 */
+    public static String labelOf(String id) {
+        String value = normalize(id);
+        if (value.isEmpty()) {
+            return UNCATEGORIZED;
+        }
+        for (Entry entry : ENTRIES) {
+            if (entry.id().equals(value)) {
+                return entry.label();
+            }
+        }
+        return value;
+    }
+
+    /** 排序权重：白名单内按下标，自定义分类排在白名单之后。 */
+    public static int orderOf(String id) {
+        String value = normalize(id);
+        for (int index = 0; index < ENTRIES.size(); index++) {
+            if (ENTRIES.get(index).id().equals(value)) {
+                return index;
+            }
+        }
+        return ENTRIES.size();
+    }
+
+    public static boolean isWhitelisted(String id) {
+        String value = normalize(id);
+        for (Entry entry : ENTRIES) {
+            if (entry.id().equals(value)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

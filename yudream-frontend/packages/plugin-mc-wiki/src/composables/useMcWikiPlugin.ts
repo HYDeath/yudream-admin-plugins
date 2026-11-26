@@ -49,7 +49,18 @@ export function useMcWikiPlugin(sdk: YuDreamPluginSdk) {
   }
 
   async function loadRenders() {
-    renderMeta.value = await api.renders()
+    // 公开页也会调这里，走公开端点；后台页另有 loadRenderMeta 读完整元信息。
+    try {
+      const metaInfo = await api.publicRenders()
+      renderMeta.value = {
+        ...(renderMeta.value ?? {} as WikiRenderMeta),
+        updated: metaInfo.updated,
+        updatedAt: metaInfo.updatedAt,
+      } as WikiRenderMeta
+    }
+    catch {
+      // 渲染资产版本号取不到不影响浏览，静默降级为不带 &v=
+    }
   }
 
   async function loadVersions() {

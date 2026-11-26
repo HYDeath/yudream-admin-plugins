@@ -1,0 +1,5 @@
+Java 热榜采集适配参考并移植自 imsyy/DailyHotApi 的平台采集和 WBI 参数逻辑。
+Upstream: https://github.com/imsyy/DailyHotApi
+Revision: 36c77e3bd891c11642d314cfb229bf31646704de
+Files: src/routes/{weibo,tieba,douyin,bilibili}.ts, src/utils/getToken/bilibili.ts
+Copyright (c) 2023 imsyy. MIT License，完整许可见同目录 DailyHotApi-MIT.txt。

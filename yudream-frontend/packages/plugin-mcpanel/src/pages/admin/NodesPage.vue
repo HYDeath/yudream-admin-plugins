@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { McpNode, McpNodeHistorySample } from '../../types'
-import { YdAction, YdButton, YdButtonGroup, YdIcon, YdInput, YdPagination, YdProgress, YdSelect, YdTablePageLayout, YdTag, YdTooltip, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdAction, YdButton, YdButtonGroup, YdIcon, YdInput, YdPagination, YdProgress, YdTablePageLayout, YdTag, YdTooltip, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createMcPanelApi } from '../../api/mcpanel-api'
@@ -344,21 +345,21 @@ const rowActions: ActionMenuItem<unknown>[] = [
       </YdButton>
     </template>
     <template #search>
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-          <YdInput v-model="filters.keyword" clearable placeholder="节点名称 / 地址" class="w-full" @keydown.enter="search" @clear="search" />
-          <YdSelect v-model="filters.status" :options="STATUS_OPTIONS" class="w-full" @change="search" />
-          <div class="flex items-center justify-end gap-2">
-            <YdButton variant="outline" @click="resetFilters">
-              重置
-            </YdButton>
-            <YdButton @click="search">
-              <YdIcon name="i-ri:search-line" />
-              查询
-            </YdButton>
-          </div>
-        </div>
-      </div>
+      <YdListToolbar>
+        <template #search><YdInput v-model="filters.keyword" clearable placeholder="节点名称 / 地址" @keydown.enter="search" @clear="search" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.status" :options="STATUS_OPTIONS" @change="search" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="resetFilters">
+            重置
+          </YdButton>
+          <YdButton @click="search">
+            <YdIcon name="i-ri:search-line" />
+            查询
+          </YdButton>
+        </template>
+      </YdListToolbar>
     </template>
     <template #table>
     <!-- 卡片视图：节点监控卡 -->

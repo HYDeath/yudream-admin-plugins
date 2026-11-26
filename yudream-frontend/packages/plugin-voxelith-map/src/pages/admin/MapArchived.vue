@@ -23,7 +23,7 @@ const loading = ref(false)
 const operating = ref('')
 
 const columns = [
-  { id: 'name', header: '名称', width: 180 },
+  { fixed: 'left' as const, id: 'name', header: '名称', width: 180 },
   { id: 'dimension', header: '维度', width: 110 },
   { id: 'state', header: '状态', width: 100 },
   { id: 'updatedAt', header: '更新时间', width: 170 },

@@ -2,7 +2,7 @@
 import type { ActionMenuItem, SearchConfig, SearchFieldConfig, SearchOptionsSource, StatusColumn, TableColumn, YdTablePageAction } from '@yudream/components'
 import type { TimelinePluginModel } from '../composables/useTimelinePlugin'
 import type { TimelineEventSummary, TimelineStatusFilter, TimelineTypeFilter } from '../types'
-import { YdButton, YdDynamicSearchForm, YdIcon, YdLoadingOverlay, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout, YdTag, useYdModal } from '@yudream/components'
+import { YdButton, YdDynamicSearchForm, YdLoadingOverlay, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout, YdTag, useYdModal } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import CoverThumb from '../components/CoverThumb.vue'
 import EventEditorModal from '../components/EventEditorModal.vue'
@@ -61,8 +61,8 @@ function applySearch() {
 }
 
 const columns: TableColumn<TimelineEventSummary>[] = [
+  { fixed: 'left', id: 'title', header: '事件', minWidth: 260 },
   { accessorKey: 'eventDate', header: '事件时间', width: 130 },
-  { id: 'title', header: '事件', minWidth: 260 },
   { accessorKey: 'imageCount', header: '图集', width: 70 },
   { accessorKey: 'sort', header: '排序', width: 70 },
   { accessorKey: 'updatedAt', header: '更新时间', width: 170 },

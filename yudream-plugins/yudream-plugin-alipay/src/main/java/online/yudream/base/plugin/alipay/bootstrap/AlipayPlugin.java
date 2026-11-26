@@ -21,8 +21,8 @@ import online.yudream.base.plugin.wallet.api.PluginWalletService;
 @PluginSpec(
         code = AlipayPlugin.CODE,
         name = "yudream-alipay",
-        version = "1.0.0",
-        description = "接入支付宝官方收款 API，创建充值订单并通过钱包插件完成余额入账。",
+        version = "1.2.1",
+        description = "接入支付宝官方收款 API，支持钱包充值与独立外部收款。",
         dependencies = {"yudream-wallet"}
 )
 @PluginPermissions({
@@ -91,6 +91,7 @@ public class AlipayPlugin implements YuDreamPlugin {
                 context.framework()
         );
         context.exposeService(PluginPaymentChannel.class, new AlipayPaymentChannel(appService));
+        context.exposeService(online.yudream.base.plugin.alipay.api.AlipayPaymentService.class, appService);
         AlipayHttpFacade http = new AlipayHttpFacade(appService);
         context.registerHttpController(new AlipayPublicController(http));
         context.registerHttpController(new AlipayUserController(http));

@@ -10,6 +10,10 @@ import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.base.plugin.spi.system.storage.PluginFileStore;
 import online.yudream.base.plugin.spi.system.storage.PluginStoredFile;
 import online.yudream.base.plugin.ymcl.application.service.YmclEventBus;
+import online.yudream.base.plugin.ymcl.application.service.YmclPdsMirrorService;
+import online.yudream.base.plugin.ymcl.application.service.YmclMrpackPdsRewriter;
+import online.yudream.base.plugin.ymcl.interfaces.support.YmclMipObjectUploads;
+import online.yudream.base.plugin.ymcl.interfaces.support.YmclObjectDownloads;
 import online.yudream.base.plugin.ymcl.bootstrap.YmclAdapterPlugin;
 
 import java.io.ByteArrayInputStream;
@@ -38,17 +42,10 @@ import java.util.zip.ZipEntry;
  *   mrpack zip（modrinth.index.json + overrides + 可选 mip.json），服务端
  *   解包分流入库（CDN 引用只存 sources，overrides 入 CAS），mip.json 的
  *   features/policies 合并进 manifest（MIP §3.5）；
- * - GET  /mip/api/packs/{packId}/ingest/objects  分批对象上传能力探测
- *   （{"chunkBytes": 8388608}；启动器 2.1.1+ 先探测再决定走分批通道）
- * - POST /mip/api/packs/{packId}/ingest/objects  分批对象上传：part
- *   "objects" = JSON 数组 [{sha512, size, chunk}]，二进制按同序放在
- *   "file0"、"file1"、…；服务端校验长度、拼接分块、重算 sha512 后入
- *   CAS（去重：已存在同摘要则跳过写入仍计入 accepted）；
  * - POST /mip/api/packs/{packId}/ingest/delta  增量包：part "delta" = JSON
  *   索引 {baseVersion, version, channel, changed[], added[], deleted[],
- *   moved[]}；changed/added 条目带 sha512 时按 CAS 命中装配（配合分批
- *   上传），未命中才回落到 part "file0"、"file1"、…（避开用路径做 part
- *   name 的编码坑）；
+ *   moved[]}，changed/added 条目的二进制按出现顺序放在 part
+ *   "file0"、"file1"、…（避开用路径做 part name 的编码坑）；
  * - GET  /mip/api/packs/{packId}/versions      版本列表（MIP §4：releasedAt
  *   倒序，支持 ?channel= 过滤；yank 过的版本不出现）
  * - POST /mip/api/packs/{packId}/versions/{v}/yank  撤销发布（MIP §4：列表
@@ -82,27 +79,45 @@ public class YmclMipPacksController {
     /** 首装留存的原始 mrpack：packs/{packId}@{version}.mrpack（同 versionKey 形态）。 */
     private static final String ARCHIVE_PREFIX = "packs/";
     private static final String ARCHIVE_SUFFIX = ".mrpack";
-    /**
-     * 分批对象上传的分块大小：8 MiB。启动器把该值当协议常量校验
-     * （不等即「分批上传协议不兼容」），改动须与启动器同步发版。
-     */
-    private static final long CHUNK_BYTES = 8L * 1024 * 1024;
-    /** 分批上传的临时分块键：ingest-parts/{sha512}/{chunk}，拼接入 CAS 后删除。 */
-    private static final String PARTIAL_PREFIX = "ingest-parts/";
-    /** delta 条目携带的摘要格式（小写化后比对）。 */
-    private static final Pattern SHA512_HEX = Pattern.compile("[0-9a-f]{128}");
     /** modrinth.index.json dependencies 里识别的加载器键（优先级即列出顺序）。 */
     private static final List<String> LOADER_DEPENDENCY_KEYS =
             List.of("neoforge", "forge", "fabric-loader", "quilt-loader", "cleanroom");
 
+    private final online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access;
     private final PluginFileStore files;
     private final PluginDocumentStore documents;
     private final YmclEventBus eventBus;
+    private final java.util.function.Supplier<YmclPdsMirrorService> mirrors;
+    private final YmclMrpackPdsRewriter mrpackRewriter;
+    private final YmclObjectDownloads objectDownloads;
+    private final YmclMipObjectUploads objectUploads;
 
     public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus) {
+        this(files, documents, eventBus, YmclPdsMirrorService.disabled(documents, files));
+    }
+
+    public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus,
+                                  YmclPdsMirrorService mirrors) {
+        this(files, documents, eventBus, () -> mirrors);
+    }
+
+    public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus,
+                                  java.util.function.Supplier<YmclPdsMirrorService> mirrors) {
+        this(files, documents, eventBus, mirrors,
+                new online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess(documents));
+    }
+
+    public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus,
+            java.util.function.Supplier<YmclPdsMirrorService> mirrors,
+            online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access) {
+        this.access = access;
         this.files = files;
         this.documents = documents;
         this.eventBus = eventBus;
+        this.mirrors = mirrors;
+        this.mrpackRewriter = new YmclMrpackPdsRewriter(mirrors);
+        this.objectDownloads = new YmclObjectDownloads(files, mirrors);
+        this.objectUploads = new YmclMipObjectUploads(files);
     }
 
     /**
@@ -121,7 +136,7 @@ public class YmclMipPacksController {
 
     @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse ingest(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse ingest(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         String version = partText(request, "version");
         if (version == null || version.isBlank()) {
@@ -140,7 +155,12 @@ public class YmclMipPacksController {
             return badRequest("invalid_body", "bind.serverId is required when bind is present");
         }
 
+        String testOnly = partText(request, "testOnly");
+        if (testOnly != null && !List.of("true", "false").contains(testOnly)) return badRequest("invalid_body", "testOnly must be boolean");
+        try { access.preparePublication(packId, bind, "true".equals(testOnly)); }
+        catch (IllegalArgumentException error) { return badRequest("invalid_binding", error.getMessage()); }
         String channel = partText(request, "channel");
+        if (channel == null || channel.isBlank()) channel = "stable";
         String notes = partText(request, "notes");
         String origin = YmclCapabilitiesController.resolveOrigin(request);
         List<Map<String, Object>> manifestFiles;
@@ -153,6 +173,7 @@ public class YmclMipPacksController {
             MrpackParsed parsed = parseMrpack(archive.data(), origin);
             applyMipJson(parsed);
             manifestFiles = parsed.entries;
+            distribute(packId, manifestFiles);
             features = parsed.features;
             externalRefs = parsed.externalRefs;
             minecraftVersion = parsed.minecraftVersion;
@@ -172,9 +193,20 @@ public class YmclMipPacksController {
         if (!game.isEmpty()) {
             manifest.put("game", game);
         }
-        // 留存原始 mrpack：无 features 裁剪的首装下载直接回原件（MIP WF-4）。
-        files.put(packArchiveKey(packId, version), new ByteArrayInputStream(archive.data()),
-                (long) archive.data().length, "application/x-modrinth-modpack+zip");
+        // 加速版在发布时生成并留存，目录服务计算的整包摘要与实际分发字节一致。
+        // 不重写历史版本；原始上传另存用于恢复，index 仍保留全部原下载来源。
+        byte[] delivery;
+        try {
+            delivery = access.packRestricted(packId) ? archive.data() : mrpackRewriter.rewrite(archive.data(), origin);
+        } catch (IOException error) {
+            return badRequest("invalid_pack", "mrpack download index cannot be rewritten");
+        }
+        if (mirrors.get().enabled()) {
+            files.put("packs/originals/" + packId + "@" + version + ".mrpack",
+                    new ByteArrayInputStream(archive.data()), archive.data().length, "application/x-modrinth-modpack+zip");
+        }
+        files.put(packArchiveKey(packId, version), new ByteArrayInputStream(delivery),
+                delivery.length, "application/x-modrinth-modpack+zip");
         saveVersion(packId, version, channel, manifest, notes);
         registerPackVersion(packId, version, channel, notes);
 
@@ -190,238 +222,18 @@ public class YmclMipPacksController {
         eventBus.publish(YmclEventBus.TYPE_PACK_PUBLISHED,
                 Map.of("packId", packId, "version", version, "channel", channel == null ? "stable" : channel));
         Map<String, Object> report = ingestReport(manifest, 0);
+        report.put("pds", access.packRestricted(packId) ? Map.of("status", "private-local") : mirrors.get().enqueueManifest(manifest));
         report.put("packId", packId);
         report.put("externalRefs", externalRefs);
         report.put("manifest", manifest);
         return PluginHttpResponse.rawJson(200, report);
     }
 
-    // ── Ingest objects：分批对象上传（YMCL 2.1.1+ 增量发布前置通道） ─────
-
-    /**
-     * GET /mip/api/packs/{packId}/ingest/objects：分批上传能力探测。
-     * 启动器先探测本端点取得 chunkBytes，再按批 POST 对象；无此端点时
-     * 启动器判定「适配器不支持分批上传」并中止发布（0.13.1 的 404 根因）。
-     * 数值必须与启动器常量一致（CHUNK_BYTES = 8 MiB），他值即协议不兼容。
-     */
-    @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/ingest/objects",
-            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse ingestObjectsLimits(PluginHttpRequest request) {
-        return PluginHttpResponse.rawJson(200, Map.of("chunkBytes", CHUNK_BYTES));
-    }
-
-    /**
-     * POST /mip/api/packs/{packId}/ingest/objects：分批对象上传（MIP 写路径）。
-     *
-     * <p>parts：{@code objects} = JSON 数组，元素 {sha512, size, chunk}；
-     * 二进制放在 {@code file0..fileN}，序号是「本批」内的下标（客户端每批
-     * 从 file0 重新编号，与数组同序一一对应）。{@code size} 为整文件声明
-     * 大小，{@code chunk} 为分块序号（缺省 0），因此单文件可跨多批推送：
-     * 本批只携带其中若干块。</p>
-     *
-     * <p>校验与入库：按声明大小算出该块应有长度（末块取余量），长度不符
-     * 即 400 size_mismatch；分块先落临时键 ingest-parts/{sha512}/{chunk}，
-     * 末块到达后按序拼接重算 sha512，与声明摘要不符则丢弃全部临时块并
-     * 返回 400 hash_mismatch；一致才写入 cas/{sha512}（CAS 天然去重，已
-     * 存在同摘要时跳过写入但仍计入 accepted，客户端按 accepted == 本批
-     * 条目数校验完整性）。</p>
-     */
-    @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest/objects",
-            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse ingestObjects(PluginHttpRequest request) {
-        PluginHttpPart objectsPart = request.parts().get("objects");
-        if (objectsPart == null || objectsPart.data().length == 0) {
-            return badRequest("invalid_body", "multipart part 'objects' is required");
-        }
-        List<Object> objects;
-        try {
-            objects = jsonList(objectsPart.text());
-        } catch (Exception error) {
-            return badRequest("invalid_body", "part 'objects' must be a JSON array");
-        }
-        if (objects.isEmpty()) {
-            return badRequest("invalid_body", "part 'objects' must not be empty");
-        }
-        // fileN 是「本批」内的序号（客户端每批从 file0 重新编号），因此按
-        // 已消费的 part 数取号，而不是用全局数组下标。
-        int[] partCursor = {0};
-        for (int index = 0; index < objects.size(); index++) {
-            Map<String, Object> item = objects.get(index) instanceof Map
-                    ? castMap(objects.get(index)) : null;
-            if (item == null) {
-                return badRequest("invalid_body", "objects[" + index + "] must be an object");
-            }
-            String declaredSha = str(item, "sha512");
-            if (declaredSha == null || !SHA512_HEX.matcher(declaredSha.toLowerCase(Locale.ROOT)).matches()) {
-                return badRequest("invalid_body", "objects[" + index + "].sha512 must be 128 hex chars");
-            }
-            String sha512 = declaredSha.toLowerCase(Locale.ROOT);
-            Long declaredSize = number(item.get("size"));
-            if (declaredSize == null || declaredSize < 0) {
-                return badRequest("invalid_body", "objects[" + index + "].size is required");
-            }
-            Long declaredChunk = item.get("chunk") == null ? Long.valueOf(0) : number(item.get("chunk"));
-            if (declaredChunk == null || declaredChunk < 0) {
-                return badRequest("invalid_body", "objects[" + index + "].chunk must be >= 0");
-            }
-            PluginHttpPart part = request.parts().get("file" + partCursor[0]);
-            if (part == null) {
-                return badRequest("invalid_body",
-                        "multipart part 'file" + partCursor[0] + "' is required for " + sha512);
-            }
-            partCursor[0]++;
-            long lastChunk = chunkCount(declaredSize) - 1;
-            if (declaredChunk > lastChunk) {
-                return badRequest("invalid_body", "objects[" + index + "].chunk out of range");
-            }
-            long expectedLength = Math.min(CHUNK_BYTES, declaredSize - declaredChunk * CHUNK_BYTES);
-            if (part.data().length != expectedLength) {
-                return badRequest("size_mismatch", "objects[" + index + "] chunk " + declaredChunk
-                        + " declared " + expectedLength + " bytes but got " + part.data().length);
-            }
-            // CAS 已有同摘要：整文件内容即已去重，跳过写入（含临时块）。
-            // 不主动清临时块——同文件的并发发布会把对方拼接中的分块删掉，
-            // 失败批次的残留由同一文件下次成功拼接时的 discardPartial 回收。
-            if (getOrNull(CAS_PREFIX + sha512) != null) {
-                continue;
-            }
-            String tempKey = PARTIAL_PREFIX + sha512 + "/" + declaredChunk;
-            files.put(tempKey, new ByteArrayInputStream(part.data()),
-                    (long) part.data().length, "application/octet-stream");
-            if (declaredChunk != lastChunk) {
-                continue;
-            }
-            // 末块到达：拼接全部分块、重算摘要，与声明比对后才入 CAS。
-            String assembled = assemblePartial(sha512, chunkCount(declaredSize));
-            if (assembled == null) {
-                return badRequest("invalid_body", "missing chunks for object " + sha512);
-            }
-            if (!assembled.equals(sha512)) {
-                discardPartial(sha512, chunkCount(declaredSize));
-                return badRequest("hash_mismatch", "declared sha512 does not match uploaded bytes");
-            }
-            discardPartial(sha512, chunkCount(declaredSize));
-        }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("accepted", objects.size());
-        return PluginHttpResponse.rawJson(200, payload);
-    }
-
-    /** 声明大小对应的分块数（0 字节按 1 块计，与启动器 max(1) 口径一致）。 */
-    private static long chunkCount(long size) {
-        return size == 0 ? 1 : (size + CHUNK_BYTES - 1) / CHUNK_BYTES;
-    }
-
-    /**
-     * 按序拼接临时分块并流式写入 CAS，返回实算 sha512。
-     * 任一分块缺失返回 null（不抛，交给调用方给明确错误）；拼接走两遍
-     * 读（先算摘要、再写对象），避免把整文件驻留内存。
-     */
-    private String assemblePartial(String sha512, long chunks) {
-        MessageDigest digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-512");
-        } catch (Exception error) {
-            throw new IllegalStateException(error);
-        }
-        long total = 0;
-        for (long index = 0; index < chunks; index++) {
-            String key = PARTIAL_PREFIX + sha512 + "/" + index;
-            PluginStoredFile stored = getOrNull(key);
-            if (stored == null) {
-                return null;
-            }
-            try (InputStream input = stored.inputStream()) {
-                byte[] buffer = new byte[64 * 1024];
-                int read;
-                while ((read = input.read(buffer)) != -1) {
-                    digest.update(buffer, 0, read);
-                    total += read;
-                }
-            } catch (IOException error) {
-                throw new IllegalStateException("分块读取失败：" + key, error);
-            }
-        }
-        String actual = hex(digest.digest());
-        if (!actual.equals(sha512)) {
-            return actual;
-        }
-        files.put(CAS_PREFIX + sha512, partialStream(sha512, chunks), total, "application/octet-stream");
-        return actual;
-    }
-
-    /** 顺序读临时分块的拼接流（逐个打开、读到尾即关闭，不并发持有句柄）。 */
-    private InputStream partialStream(String sha512, long chunks) {
-        return new InputStream() {
-            private long index;
-            private InputStream current;
-
-            /** 切到下一个仍可读的分块；全部分块读尽返回 false。 */
-            private boolean switchToNext() throws IOException {
-                while (current == null) {
-                    if (index >= chunks) {
-                        return false;
-                    }
-                    long chunk = index;
-                    index++;
-                    PluginStoredFile stored = getOrNull(PARTIAL_PREFIX + sha512 + "/" + chunk);
-                    if (stored == null) {
-                        throw new IOException("分块缺失：" + sha512 + "/" + chunk);
-                    }
-                    current = stored.inputStream();
-                }
-                return true;
-            }
-
-            @Override
-            public int read() throws IOException {
-                byte[] one = new byte[1];
-                int read = read(one, 0, 1);
-                return read < 0 ? -1 : one[0] & 0xFF;
-            }
-
-            @Override
-            public int read(byte[] buffer, int offset, int length) throws IOException {
-                if (length == 0) {
-                    return 0;
-                }
-                while (switchToNext()) {
-                    int read = current.read(buffer, offset, length);
-                    if (read > 0) {
-                        return read;
-                    }
-                    current.close();
-                    current = null;
-                }
-                return -1;
-            }
-
-            @Override
-            public void close() throws IOException {
-                if (current != null) {
-                    current.close();
-                    current = null;
-                }
-            }
-        };
-    }
-
-    /** 清掉一个对象的上传临时分块（上传完成或摘要不符时都不留残留）。 */
-    private void discardPartial(String sha512, long chunks) {
-        for (long index = 0; index < chunks; index++) {
-            try {
-                files.delete(PARTIAL_PREFIX + sha512 + "/" + index);
-            } catch (RuntimeException ignored) {
-                // 临时块缺失或删除失败都不影响结果：CAS 对象已就绪/已拒绝。
-            }
-        }
-    }
-
     // ── Ingest delta：增量包（multipart：JSON 索引 + file0..fileN） ───────
 
     @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest/delta",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse ingestDelta(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse ingestDelta(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         PluginHttpPart deltaPart = request.parts().get("delta");
         if (deltaPart == null || deltaPart.data().length == 0) {
@@ -453,11 +265,15 @@ public class YmclMipPacksController {
             return badRequest("invalid_body", "bind.serverId is required when bind is present");
         }
 
+        if (body.containsKey("testOnly") && !(body.get("testOnly") instanceof Boolean)) return badRequest("invalid_body", "testOnly must be boolean");
+        try { access.preparePublication(packId, bind, Boolean.TRUE.equals(body.get("testOnly"))); }
+        catch (IllegalArgumentException error) { return badRequest("invalid_binding", error.getMessage()); }
         String channel = str(body, "channel");
+        if (channel == null || channel.isBlank()) channel = "stable";
         String origin = YmclCapabilitiesController.resolveOrigin(request);
         Map<String, Object> manifest;
         try {
-            manifest = composeDeltaManifest(baseManifest, body, request, origin);
+            manifest = composeDeltaManifest(packId, baseManifest, body, request, origin);
         } catch (MissingObjectException error) {
             return badRequest("missing_object", String.valueOf(error.getMessage()));
         } catch (RuntimeException error) {
@@ -482,6 +298,13 @@ public class YmclMipPacksController {
             manifest.put("game", baseGame);
         }
 
+        try {
+            Set<String> allFeatures = new LinkedHashSet<>();
+            for (var feature : castMapList(manifest.get("features"))) allFeatures.add(str(feature, "id"));
+            byte[] archive = composeMrpack(packId, version, manifest, allFeatures, origin);
+            files.put(packArchiveKey(packId, version), new ByteArrayInputStream(archive), archive.length,
+                    "application/x-modrinth-modpack+zip");
+        } catch (Exception error) { return badRequest("invalid_pack", "增量整包生成失败"); }
         saveVersion(packId, version, channel, manifest, str(body, "notes"));
         registerPackVersion(packId, version, channel, str(body, "notes"));
 
@@ -494,9 +317,33 @@ public class YmclMipPacksController {
         eventBus.publish(YmclEventBus.TYPE_PACK_PUBLISHED,
                 Map.of("packId", packId, "version", version, "channel", channel == null ? "stable" : channel));
         Map<String, Object> report = ingestReport(manifest, body.size());
+        report.put("pds", access.packRestricted(packId) ? Map.of("status", "private-local") : mirrors.get().enqueueManifest(manifest));
         report.put("packId", packId);
         report.put("manifest", manifest);
         return PluginHttpResponse.rawJson(200, report);
+    }
+
+    // ── Ingest objects：分批对象上传（启动器大文件通道） ────────────────
+
+    /**
+     * GET：分批上传能力探测。启动器先读 chunkBytes，非 8388608 即判定协议
+     * 不兼容；404/405 会被解读为适配器过旧并直接中止发布，因此该路由必须
+     * 与 POST 同时存在。
+     */
+    @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/ingest/objects",
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse ingestObjectLimits(PluginHttpRequest request) {
+        return objectUploads.limits();
+    }
+
+    /**
+     * POST：一批分块的落库入口（part objects = JSON 数组，file0..fileN 同序）。
+     * 与 ingestDelta 一样按发布权限鉴定；分块凑齐后自动入 cas/{sha512}。
+     */
+    @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/ingest/objects",
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse ingestObjects(PluginHttpRequest request) {
+        return objectUploads.accept(request);
     }
 
     // ── Mirrors：GitHub 资源主动入 CAS（发布端推送，玩家侧公共查询） ─────
@@ -539,12 +386,14 @@ public class YmclMipPacksController {
         doc.put("kind", partText(request, "kind"));
         doc.put("updatedAt", String.valueOf(System.currentTimeMillis()));
         documents.save(MIRROR_COLLECTION, url, doc);
+        Map<String, Object> sync = mirrors.get().enqueueManifest(Map.of("files", List.of(Map.of(
+                "sha512", sha512, "size", file.data().length, "sources", List.of(Map.of("type", "cas"))))));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("url", url);
         payload.put("sha512", sha512);
         payload.put("size", file.data().length);
-        payload.put("objectUrl", YmclCapabilitiesController.resolveOrigin(request)
-                + "/mip/objects/" + sha512);
+        payload.put("objectUrl", mirrors.get().gatewayUrl(YmclCapabilitiesController.resolveOrigin(request), sha512));
+        payload.put("pds", sync);
         return PluginHttpResponse.rawJson(200, payload);
     }
 
@@ -569,8 +418,7 @@ public class YmclMipPacksController {
         payload.put("sha512", sha512);
         payload.put("size", doc.get().get("size"));
         payload.put("kind", doc.get().get("kind"));
-        payload.put("objectUrl", YmclCapabilitiesController.resolveOrigin(request)
-                + "/mip/objects/" + sha512);
+        payload.put("objectUrl", mirrors.get().gatewayUrl(YmclCapabilitiesController.resolveOrigin(request), sha512));
         return PluginHttpResponse.rawJson(200, payload);
     }
 
@@ -578,7 +426,7 @@ public class YmclMipPacksController {
 
     /** 管理端 pack 清单：全量翻页聚合（文档存储单页 200 上限）。 */
     @PluginHttpEndpoint(method = "GET", path = "/v1/admin/packs",
-            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
     public PluginHttpResponse listPacks(PluginHttpRequest request) {
         List<Map<String, Object>> packs = new ArrayList<>();
         int page = 1;
@@ -587,6 +435,7 @@ public class YmclMipPacksController {
             if (batch.isEmpty()) {
                 break;
             }
+            batch.forEach(pack -> pack.put("testOnly", access.packRestricted(str(pack, "packId"))));
             packs.addAll(batch);
             page++;
         }
@@ -601,7 +450,7 @@ public class YmclMipPacksController {
      */
     @PluginHttpEndpoint(method = "PUT", path = "/v1/admin/packs/{packId}",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse updatePack(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse updatePack(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         if (packId == null || packId.isBlank()) {
             return badRequest("invalid_body", "packId is required");
@@ -620,6 +469,7 @@ public class YmclMipPacksController {
         putOptionalTrimmed(pack, "description", body.get("description"));
         putOptionalTrimmed(pack, "icon", body.get("icon"));
         putOptionalTrimmed(pack, "defaultChannel", body.get("defaultChannel"));
+        pack.put("testOnly", access.packRestricted(packId));
         pack.put("updatedAt", String.valueOf(System.currentTimeMillis()));
         documents.save(PACK_COLLECTION, packId, pack);
         eventBus.publish(YmclEventBus.TYPE_PACK_UPDATED, Map.of("packId", packId));
@@ -634,7 +484,7 @@ public class YmclMipPacksController {
      */
     @PluginHttpEndpoint(method = "DELETE", path = "/v1/admin/packs/{packId}",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse deletePack(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse deletePack(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         if (packId == null || packId.isBlank()) {
             return badRequest("invalid_body", "packId is required");
@@ -691,7 +541,7 @@ public class YmclMipPacksController {
      */
     @PluginHttpEndpoint(method = "DELETE", path = "/v1/admin/packs/{packId}/versions/{version}",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse deleteVersion(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse deleteVersion(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         String version = PathSegments.segment(request.path(), 5);
         if (packId == null || packId.isBlank() || version == null || version.isBlank()) {
@@ -736,7 +586,7 @@ public class YmclMipPacksController {
      */
     @PluginHttpEndpoint(method = "POST", path = "/mip/api/packs/{packId}/versions/{version}/yank",
             permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
-    public PluginHttpResponse yankVersion(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse yankVersion(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
         String version = PathSegments.segment(request.path(), 5);
         if (packId == null || packId.isBlank() || version == null || version.isBlank()) {
@@ -907,6 +757,7 @@ public class YmclMipPacksController {
             binding.remove("optionalChannel");
             binding.remove("optionalPinnedVersion");
             binding.put("updatedAt", String.valueOf(System.currentTimeMillis()));
+            access.sealBinding(binding);
             documents.save(BINDING_COLLECTION, serverId, binding);
             eventBus.publish(YmclEventBus.TYPE_BINDING_UPDATED, Map.of(
                     "serverId", serverId,
@@ -964,7 +815,17 @@ public class YmclMipPacksController {
     // MIP 玩家下载面：启动器/友站匿名装机用，目录与 sha512 本就公开发布；写操作仍走 PUBLISH 权限。
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/versions")
     public PluginHttpResponse versions(PluginHttpRequest request) {
+        return readVersions(request, false);
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/v1/admin/packs/{packId}/versions", permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse adminVersions(PluginHttpRequest request) {
+        return readVersions(request, true).withWrapped(true);
+    }
+
+    private PluginHttpResponse readVersions(PluginHttpRequest request, boolean admin) {
         String packId = PathSegments.segment(request.path(), 3);
+        if (!admin && !access.packVisible(packId, request.principal())) return hiddenResource();
         Map<String, Object> pack = documents.findById(PACK_COLLECTION, packId).orElse(null);
         String channel = query(request, "channel");
         List<Map<String, Object>> versions = new ArrayList<>();
@@ -982,7 +843,7 @@ public class YmclMipPacksController {
             }
         }
         versions.sort((left, right) -> Long.compare(releasedAtMillis(right), releasedAtMillis(left)));
-        return PluginHttpResponse.rawJson(200, Map.of("versions", versions));
+        return privateResponse(PluginHttpResponse.rawJson(200, Map.of("versions", versions)));
     }
 
     private static long releasedAtMillis(Map<String, Object> entry) {
@@ -995,7 +856,17 @@ public class YmclMipPacksController {
 
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/manifest/{version}")
     public PluginHttpResponse manifest(PluginHttpRequest request) {
+        return readManifest(request, false);
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/v1/admin/packs/{packId}/manifest/{version}", permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse adminManifest(PluginHttpRequest request) {
+        return readManifest(request, true).withWrapped(true);
+    }
+
+    private PluginHttpResponse readManifest(PluginHttpRequest request, boolean admin) {
         String packId = PathSegments.segment(request.path(), 3);
+        if (!admin && !access.packDownloadable(packId, request.principal())) return hiddenResource();
         String version = PathSegments.segment(request.path(), 5);
         Optional<Map<String, Object>> doc =
                 documents.findById(VERSION_COLLECTION, versionKey(packId, version));
@@ -1010,26 +881,35 @@ public class YmclMipPacksController {
         // releasedAt 等）不下发；CAS 源 URL 按当前请求来源重生成，不沿用发布
         // 时烘焙的 origin（跨机器玩家才能下载）。
         Map<String, Object> manifest = new LinkedHashMap<>(stored);
-        rewriteCasSourceUrls(manifest, YmclCapabilitiesController.resolveOrigin(request));
-        return PluginHttpResponse.rawJson(200, manifest);
+        rewriteCasSourceUrls(manifest, YmclCapabilitiesController.resolveOrigin(request),
+                admin ? null : access.objectTicket(packId, version, request.principal()), access.packRestricted(packId));
+        return privateResponse(PluginHttpResponse.rawJson(200, manifest));
     }
 
     /** sources[type=cas] 的 url 按当前请求 origin + 条目 sha512 重写。 */
-    private static void rewriteCasSourceUrls(Map<String, Object> manifest, String origin) {
+    private void rewriteCasSourceUrls(Map<String, Object> manifest, String origin, String ticket, boolean restricted) {
         if (manifest.get("files") == null) {
             return;
         }
         List<Map<String, Object>> files = new ArrayList<>();
         for (Map<String, Object> entry : castMapList(manifest.get("files"))) {
             Map<String, Object> copy = new LinkedHashMap<>(entry);
-            String sha512 = str(copy, "sha512");
-            List<Map<String, Object>> sources = new ArrayList<>();
-            for (Map<String, Object> source : castMapList(copy.get("sources"))) {
-                Map<String, Object> sourceCopy = new LinkedHashMap<>(source);
-                if ("cas".equals(String.valueOf(sourceCopy.get("type"))) && sha512 != null) {
-                    sourceCopy.put("url", origin + "/mip/objects/" + sha512.toLowerCase(Locale.ROOT));
-                }
-                sources.add(sourceCopy);
+            List<Map<String, Object>> sources = restricted ? castMapList(copy.get("sources")) : mirrors.get().sources(copy, origin, false);
+            if (restricted) sources = sources.stream().filter(source -> !"ftp".equals(source.get("distribution"))).map(source -> {
+                Map<String, Object> safe = new LinkedHashMap<>(source);
+                if ("cas".equals(str(source, "type"))) safe.put("url", mirrors.get().gatewayUrl(origin, str(copy, "sha512")));
+                return safe;
+            }).toList();
+            if (ticket != null) {
+                sources = sources.stream().map(source -> {
+                    Map<String, Object> safe = new LinkedHashMap<>(source);
+                    String url = str(source, "url");
+                    // 只为本适配器的摘要网关附加授权，不将授权转发到第三方 CDN。
+                    if (url != null && url.equals(mirrors.get().gatewayUrl(origin, str(copy, "sha512")))) {
+                        safe.put("url", url + "?ticket=" + ticket);
+                    }
+                    return safe;
+                }).toList();
             }
             if (!sources.isEmpty()) {
                 copy.put("sources", sources);
@@ -1049,6 +929,7 @@ public class YmclMipPacksController {
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/versions/{version}/mrpack")
     public PluginHttpResponse packMrpack(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
+        if (!access.packDownloadable(packId, request.principal())) return hiddenResource();
         String version = PathSegments.segment(request.path(), 5);
         Optional<Map<String, Object>> doc =
                 documents.findById(VERSION_COLLECTION, versionKey(packId, version));
@@ -1098,7 +979,8 @@ public class YmclMipPacksController {
             }
         }
         try {
-            return mrpackResponse(packId, version, composeMrpack(packId, version, manifest, installFeatures));
+            return mrpackResponse(packId, version, composeMrpack(packId, version, manifest, installFeatures,
+                    YmclCapabilitiesController.resolveOrigin(request)));
         } catch (IllegalArgumentException error) {
             return badRequest("invalid_pack", String.valueOf(error.getMessage()));
         } catch (Exception error) {
@@ -1109,7 +991,7 @@ public class YmclMipPacksController {
     private static PluginHttpResponse mrpackResponse(String packId, String version, byte[] bytes) {
         return new PluginHttpResponse(200,
                 Map.of("Content-Disposition",
-                        "attachment; filename=\"" + packId + "-" + version + ".mrpack\""),
+                        "attachment; filename=\"" + packId + "-" + version + ".mrpack\"", "Cache-Control", "private, no-store"),
                 "application/x-modrinth-modpack+zip", bytes, false);
     }
 
@@ -1120,7 +1002,7 @@ public class YmclMipPacksController {
      * managed 的 policy（同精确路径），语义与发布时 glob 等价。
      */
     private byte[] composeMrpack(
-            String packId, String version, Map<String, Object> manifest, Set<String> installFeatures)
+            String packId, String version, Map<String, Object> manifest, Set<String> installFeatures, String origin)
             throws IOException {
         List<Map<String, Object>> entries = new ArrayList<>();
         for (Map<String, Object> entry : castMapList(manifest.get("files"))) {
@@ -1152,7 +1034,8 @@ public class YmclMipPacksController {
                 continue;
             }
             List<String> downloads = new ArrayList<>();
-            for (Map<String, Object> source : castMapList(entry.get("sources"))) {
+            for (Map<String, Object> source : access.packRestricted(packId) ? castMapList(entry.get("sources"))
+                    : mirrors.get().sources(entry, origin, false)) {
                 if ("http".equals(String.valueOf(source.get("type"))) && str(source, "url") != null) {
                     downloads.add(str(source, "url"));
                 }
@@ -1160,10 +1043,16 @@ public class YmclMipPacksController {
             if (!downloads.isEmpty()) {
                 Map<String, Object> file = new LinkedHashMap<>();
                 file.put("path", path);
-                file.put("hashes", Map.of("sha512", sha512));
+                Map<String, Object> hashes = new LinkedHashMap<>();
+                hashes.put("sha512", sha512);
+                Object sha1 = entry.get("sha1");
+                if (sha1 == null) sha1 = mirrors.get().ready(sha512).map(value -> value.get("sha1")).orElse(null);
+                if (sha1 != null) hashes.put("sha1", sha1);
+                file.put("hashes", hashes);
+                if (entry.get("env") != null) file.put("env", entry.get("env"));
                 file.put("downloads", downloads);
                 Object size = entry.get("size");
-                if (size instanceof Number number && number.longValue() > 0) {
+                if (size instanceof Number number && number.longValue() >= 0) {
                     file.put("fileSize", number.longValue());
                 }
                 indexFiles.add(file);
@@ -1267,19 +1156,30 @@ public class YmclMipPacksController {
 
     @PluginHttpEndpoint(method = "GET", path = "/mip/objects/{sha512}")
     public PluginHttpResponse object(PluginHttpRequest request) {
-        String sha512 = PathSegments.segment(request.path(), 2);
-        var stored = getOrNull(CAS_PREFIX + sha512.toLowerCase());
-        if (stored == null) {
-            return badRequest(404, "object_not_found", sha512);
-        }
-        try (var input = stored.inputStream()) {
-            return new PluginHttpResponse(200,
-                    Map.of("Cache-Control", "public, max-age=31536000, immutable"),
-                    "application/octet-stream",
-                    input.readAllBytes(), false);
-        } catch (Exception error) {
-            return badRequest(500, "object_read_failed", String.valueOf(error.getMessage()));
-        }
+        return serveObject(request, false);
+    }
+
+    @PluginHttpEndpoint(method = "HEAD", path = "/mip/objects/{sha512}")
+    public PluginHttpResponse objectHead(PluginHttpRequest request) {
+        return serveObject(request, true);
+    }
+
+    private PluginHttpResponse serveObject(PluginHttpRequest request, boolean head) {
+        String hash = PathSegments.segment(request.path(), 2);
+        if (YmclPdsMirrorService.hash(hash) == null) return badRequest("invalid_sha512", "invalid sha512");
+        if (!access.objectDownloadable(hash, request.principal()) && !access.ticketAllows(query(request, "ticket"), hash)) return hiddenResource();
+        return objectDownloads.respond(request, hash, head, !access.objectPublic(hash));
+    }
+
+    private static PluginHttpResponse privateResponse(PluginHttpResponse response) {
+        Map<String, String> headers = new LinkedHashMap<>(response.headers());
+        headers.put("Cache-Control", "private, no-store");
+        headers.put("Vary", "Authorization, Cookie");
+        return new PluginHttpResponse(response.status(), headers, response.contentType(), response.body(), response.wrapped());
+    }
+
+    private static PluginHttpResponse hiddenResource() {
+        return privateResponse(PluginHttpResponse.rawJson(404, Map.of("error", "resource_not_found", "message", "资源不存在")));
     }
 
     // ── mrpack 解析（MIP WF-1 静态校验 + 入库分流） ──────────────────────
@@ -1349,7 +1249,7 @@ public class YmclMipPacksController {
             List<Object> downloads = castList(file.get("downloads"));
             Map<String, Object> hashes = castMap(file.get("hashes"));
             String sha512 = hashes == null ? null : str(hashes, "sha512");
-            if (downloads.isEmpty() || sha512 == null) {
+            if (downloads.isEmpty() || YmclPdsMirrorService.hash(sha512) == null) {
                 // 无 CDN 引用或缺 sha512 的 index 文件一律拒绝（不带病发布）；
                 // 发布端已把无 CDN 来源的文件放进 overrides。
                 throw new IllegalArgumentException("index file " + path
@@ -1362,6 +1262,10 @@ public class YmclMipPacksController {
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("path", path);
             entry.put("sha512", sha512.toLowerCase());
+            if (hashes.get("sha1") instanceof String sha1 && sha1.matches("(?i)[a-f0-9]{40}")) {
+                entry.put("sha1", sha1.toLowerCase(Locale.ROOT));
+            }
+            if (env != null) entry.put("env", new LinkedHashMap<>(env));
             Object size = file.get("fileSize");
             entry.put("size", size instanceof Number number ? number.longValue() : 0);
             entry.put("policy", "managed");
@@ -1518,11 +1422,13 @@ public class YmclMipPacksController {
      * （invalid entry size expected 4294967295）。
      */
     private static Map<String, byte[]> unzip(byte[] zipBytes) throws IOException {
+        if (zipBytes.length > 256 * 1024 * 1024) throw new IllegalArgumentException("mrpack 超过 256 MiB");
         java.nio.file.Path temp =
                 java.nio.file.Files.createTempFile("ymcl-mrpack", ".zip");
         try {
             java.nio.file.Files.write(temp, zipBytes);
             Map<String, byte[]> members = new LinkedHashMap<>();
+            long expanded = 0;
             try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(temp.toFile())) {
                 java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
                 while (entries.hasMoreElements()) {
@@ -1532,11 +1438,14 @@ public class YmclMipPacksController {
                     }
                     String name = entry.getName();
                     checkUnsafePath(name);
+                    if (members.size() >= 20000 || members.containsKey(name)) throw new IllegalArgumentException("mrpack 成员过多或路径重复");
                     ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                     try (var input = zip.getInputStream(entry)) {
                         byte[] chunk = new byte[8192];
                         int read;
                         while ((read = input.read(chunk)) != -1) {
+                            expanded += read;
+                            if ((long) buffer.size() + read > 256 * 1024 * 1024 || expanded > 512L * 1024 * 1024) throw new IllegalArgumentException("mrpack 解压大小超限");
                             buffer.write(chunk, 0, read);
                         }
                     }
@@ -1572,15 +1481,7 @@ public class YmclMipPacksController {
         if (feature != null) {
             entry.put("feature", feature);
         }
-        var mirror = FtpDistribution.publishIfConfigured(bytes, sha512);
-        if (mirror != null) {
-            entry.put("sources", List.of(Map.of("type", "http", "url", mirror),
-                    Map.of("type", "cas", "url", origin + "/mip/objects/" + sha512)));
-            return entry;
-        }
-        entry.put("sources", List.of(Map.of(
-                "type", "cas",
-                "url", origin + "/mip/objects/" + sha512)));
+        entry.put("sources", List.of(Map.of("type", "cas", "url", mirrors.get().gatewayUrl(origin, sha512))));
         return entry;
     }
 
@@ -1590,7 +1491,7 @@ public class YmclMipPacksController {
      * movedFrom（继承 base 条目的 feature/policy），其余沿用 base。
      */
     private Map<String, Object> composeDeltaManifest(
-            Map<String, Object> baseManifest, Map<String, Object> body,
+            String packId, Map<String, Object> baseManifest, Map<String, Object> body,
             PluginHttpRequest request, String origin) {
         Map<String, Object> files = new LinkedHashMap<>();
         Object baseFilesObj = baseManifest.get("files");
@@ -1602,12 +1503,15 @@ public class YmclMipPacksController {
             }
         }
         for (Object item : listParam(body, "deleted")) {
+            checkUnsafePath(String.valueOf(item));
             files.remove(String.valueOf(item));
         }
         for (Object item : listParam(body, "moved")) {
             if (item instanceof Map<?, ?> move) {
                 String from = String.valueOf(move.get("from"));
                 String to = String.valueOf(move.get("to"));
+                checkUnsafePath(from);
+                checkUnsafePath(to);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> entry = (Map<String, Object>) files.remove(from);
                 if (entry != null) {
@@ -1617,23 +1521,24 @@ public class YmclMipPacksController {
                 }
             }
         }
-        int[] partCursor = {0};
+        int partIndex = 0;
         List<Map<String, Object>> newEntries = new ArrayList<>();
         for (Object item : listParam(body, "changed")) {
             if (item instanceof Map<?, ?> change) {
-                Map<String, Object> stored = storeDeltaEntry(castMap(change), request, partCursor, origin);
+                Map<String, Object> stored = storeDeltaEntry(castMap(change), request, partIndex++, origin);
                 files.put(String.valueOf(change.get("path")), stored);
                 newEntries.add(stored);
             }
         }
         for (Object item : listParam(body, "added")) {
             if (item instanceof Map<?, ?> added) {
-                Map<String, Object> stored = storeDeltaEntry(castMap(added), request, partCursor, origin);
+                Map<String, Object> stored = storeDeltaEntry(castMap(added), request, partIndex++, origin);
                 files.put(String.valueOf(added.get("path")), stored);
                 newEntries.add(stored);
             }
         }
         List<Map<String, Object>> features = applyDeltaDeclarations(baseManifest, body, newEntries);
+        distribute(packId, newEntries);
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("files", new ArrayList<>(files.values()));
         if (!features.isEmpty()) {
@@ -1734,72 +1639,91 @@ public class YmclMipPacksController {
         return manifestFeatures;
     }
 
-    /** delta 条目：先按 sha512 命中 CAS（分批上传通道已入对象），否则取
-     * 约定序号的 fileN part；两者皆无即 missing_object——绝不把未经 CAS
-     * 校验的对象塞进 manifest（授权语义：只有 CAS 里存在的摘要可入清单）。
-     * part 游标只在真正消费二进制时前进，保证新旧客户端两种 part 布局都对齐。 */
+    /**
+     * delta 条目取二进制：优先按约定序号读 fileN part，缺失时回落到 CAS。
+     *
+     * 新发布链路（启动器 ≥ 0.22 适配器）先用 /ingest/objects 把文件灌进
+     * CAS，delta 条目只带 sha512/size，不再重复传字节；旧链路的对称做法
+     * 保持不变。两条路都走不通说明条目声明了从未上传、也不在库里的摘要，
+     * 必须拒绝（missing_object）——CAS 命中即授权，不能让 manifest 引用
+     * 一个仅存在于别人请求里的摘要。
+     */
     private Map<String, Object> storeDeltaEntry(
-            Map<String, Object> item, PluginHttpRequest request, int[] partCursor, String origin) {
+            Map<String, Object> item, PluginHttpRequest request, int partIndex, String origin) {
         String path = str(item, "path");
         if (path == null) {
             throw new IllegalArgumentException("delta entry without path");
         }
         checkUnsafePath(path);
-        String declaredSha = str(item, "sha512");
-        if (declaredSha != null) {
-            String sha512 = declaredSha.toLowerCase(Locale.ROOT);
-            if (getOrNull(CAS_PREFIX + sha512) != null) {
-                return casEntryFromStored(path, sha512, declaredSize(item), str(item, "policy"),
-                        str(item, "feature"), origin);
-            }
-            PluginHttpPart part = request.parts().get("file" + partCursor[0]);
-            if (part == null) {
-                throw new MissingObjectException("missing_object " + sha512 + " for " + path
-                        + " (not in CAS and no file" + partCursor[0] + " part)");
-            }
-            partCursor[0]++;
-            if (!sha512(part.data()).equals(sha512)) {
-                throw new IllegalArgumentException("hash_mismatch for " + path
-                        + ": uploaded bytes do not match declared sha512");
-            }
-            return casEntry(path, part.data(), str(item, "policy"), str(item, "feature"), origin);
-        }
-        PluginHttpPart part = request.parts().get("file" + partCursor[0]);
+        String declared = YmclPdsMirrorService.hash(str(item, "sha512"));
+        PluginHttpPart part = request.parts().get("file" + partIndex);
         if (part == null) {
-            throw new MissingObjectException("missing_object for " + path
-                    + " (entry has no sha512 and no file" + partCursor[0] + " part)");
+            if (declared == null) {
+                throw new IllegalArgumentException("delta entry without sha512 and binary for " + path);
+            }
+            return casEntryFromStore(path, declared, item, origin);
         }
-        partCursor[0]++;
         return casEntry(path, part.data(), str(item, "policy"), str(item, "feature"), origin);
     }
 
-    /** delta 条目携带的整文件声明大小；缺省按 0（只影响清单展示字段）。 */
-    private static long declaredSize(Map<String, Object> item) {
-        Long size = number(item.get("size"));
-        return size == null || size < 0 ? 0L : size;
-    }
-
-    /** CAS 已有对象的 manifest 条目装配（不重写 CAS，摘要与大小按声明回填）。 */
-    private Map<String, Object> casEntryFromStored(
-            String path, String sha512, long size, String policy, String feature, String origin) {
+    /** 条目只带 sha512：字节取自既有 CAS，摘要与声明不符视作缺失（missing_object）。 */
+    private Map<String, Object> casEntryFromStore(
+            String path, String sha512, Map<String, Object> item, String origin) {
+        var stored = getOrNull(CAS_PREFIX + sha512);
+        if (stored == null) {
+            throw new MissingObjectException(sha512);
+        }
+        Long size = stored.contentLength();
+        if (size == null && item.get("size") instanceof Number declared) {
+            size = declared.longValue();
+        }
+        if (size == null) {
+            throw new MissingObjectException(sha512);
+        }
+        // 声明尺寸必须与库内对象一致：manifest.size 供启动器规划下载，写错的
+        // 尺寸会让玩家侧校验失败，属于坏请求而非服务器问题。
+        if (item.get("size") instanceof Number declared && declared.longValue() != size) {
+            throw new IllegalArgumentException("delta entry " + path + " declares " + declared
+                    + " bytes but cas object " + sha512 + " has " + size);
+        }
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("path", path);
         entry.put("sha512", sha512);
         entry.put("size", size);
-        entry.put("policy", policy == null ? "managed" : policy);
+        entry.put("policy", str(item, "policy") == null ? "managed" : str(item, "policy"));
+        String feature = str(item, "feature");
         if (feature != null) {
             entry.put("feature", feature);
         }
-        entry.put("sources", List.of(Map.of(
-                "type", "cas",
-                "url", origin + "/mip/objects/" + sha512)));
+        entry.put("sources", List.of(Map.of("type", "cas", "url", mirrors.get().gatewayUrl(origin, sha512))));
         return entry;
     }
 
-    /** delta 需要但 CAS 与 part 都拿不到的对象：明确报 missing_object 而非 part 缺失。 */
-    private static final class MissingObjectException extends IllegalArgumentException {
-        private MissingObjectException(String message) {
-            super(message);
+    private void distribute(String packId, List<Map<String, Object>> entries) {
+        if (access.packRestricted(packId)) return;
+        var settings = FtpDistribution.settings();
+        if (settings == null) return;
+        for (var entry : entries) {
+            var sources = castMapList(entry.get("sources"));
+            if (sources.stream().noneMatch(s -> "cas".equals(s.get("type")))) continue;
+            String hash = str(entry, "sha512");
+            var stored = files.get(CAS_PREFIX + hash);
+            try (var input = stored.inputStream()) {
+                String url = FtpDistribution.publish(settings, input, ((Number) entry.get("size")).longValue(), hash);
+                List<Map<String, Object>> ordered = new ArrayList<>();
+                ordered.add(Map.of("type", "http", "url", url, "distribution", "ftp"));
+                ordered.addAll(sources);
+                entry.put("sources", ordered);
+            } catch (IOException error) {
+                throw new IllegalArgumentException("读取待分发文件失败", error);
+            }
+        }
+    }
+
+    /** delta 条目声明了摘要但 CAS 与 part 都没有对应字节。 */
+    private static final class MissingObjectException extends RuntimeException {
+        private MissingObjectException(String sha512) {
+            super("object " + sha512 + " is not in the CAS");
         }
     }
 
@@ -1845,6 +1769,7 @@ public class YmclMipPacksController {
         binding.put("updatePolicy", updatePolicy);
         binding.put("serverId", serverId);
         binding.put("updatedAt", String.valueOf(System.currentTimeMillis()));
+        access.sealBinding(binding);
         documents.save(BINDING_COLLECTION, serverId, binding);
         eventBus.publish(YmclEventBus.TYPE_BINDING_UPDATED, Map.of("serverId", serverId, "packId", packId));
     }
@@ -1990,27 +1915,6 @@ public class YmclMipPacksController {
                 });
     }
 
-    private List<Object> jsonList(String body) throws Exception {
-        return new com.fasterxml.jackson.databind.ObjectMapper()
-                .readValue(body, new com.fasterxml.jackson.core.type.TypeReference<List<Object>>() {
-                });
-    }
-
-    /** JSON 数字转 long（接受 Integer/Long/Double 等数值形态）；非数值返回 null。 */
-    private static Long number(Object value) {
-        if (value instanceof Number number) {
-            return number.longValue();
-        }
-        if (value instanceof String text && !text.isBlank()) {
-            try {
-                return Long.valueOf(text.trim());
-            } catch (NumberFormatException ignored) {
-                return null;
-            }
-        }
-        return null;
-    }
-
     private static PluginHttpResponse badRequest(String code, String message) {
         return badRequest(400, code, message);
     }
@@ -2024,17 +1928,14 @@ public class YmclMipPacksController {
 
     private static String sha512(byte[] bytes) {
         try {
-            return hex(MessageDigest.getInstance("SHA-512").digest(bytes));
+            byte[] digest = MessageDigest.getInstance("SHA-512").digest(bytes);
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte item : digest) {
+                hex.append(String.format("%02x", item));
+            }
+            return hex.toString();
         } catch (Exception error) {
             throw new IllegalStateException(error);
         }
-    }
-
-    private static String hex(byte[] digest) {
-        StringBuilder hex = new StringBuilder(digest.length * 2);
-        for (byte item : digest) {
-            hex.append(String.format("%02x", item));
-        }
-        return hex.toString();
     }
 }

@@ -91,6 +91,9 @@ final class AgentPlanParser {
             throw new IllegalArgumentException("Agent 方案枚举值无效", error);
         }
         Object job = plan.get("job");
+        if (plan.get("rules") instanceof Map<?, ?> rules && rules.get("detailUrlPattern") != null) {
+            online.yudream.plugin.webcard.domain.DetailUrlPattern.compile(String.valueOf(rules.get("detailUrlPattern")));
+        }
         if (job != null && !(job instanceof Map<?, ?>)) throw new IllegalArgumentException("采集任务格式无效");
     }
 

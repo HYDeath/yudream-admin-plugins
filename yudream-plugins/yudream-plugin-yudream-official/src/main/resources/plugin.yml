@@ -1,0 +1,11 @@
+name: yudream-official
+displayName: YuDream 官网主题
+description: YuDream 团队官网：品牌首页、团队与 Minecraft 服务器介绍、多产品页，站点由网站工作台编辑，其余栏目由插件动态注册
+icon: i-ri:home-smile-line
+main: online.yudream.base.plugin.yudreamofficial.bootstrap.YuDreamOfficialThemePlugin
+version: 1.0.0
+menu:
+  # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
+  category: appearance
+softdepend:
+  - minecraft-server

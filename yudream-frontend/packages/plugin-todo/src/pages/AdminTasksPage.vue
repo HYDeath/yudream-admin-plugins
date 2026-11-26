@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { ActionMenuItem, TableColumn } from '@yudream/components'
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
+import type { ActionMenuItem, TableColumn, YdListToolbarStatusItem } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TodoSubTask, TodoTableRow, TodoTask } from '../types'
-import { YdLoadingOverlay, YdAction, YdButton, YdIcon, YdInput, YdPagination, YdProgress, YdRelatedEntity, YdResponsiveEnhancedTable, YdSelect, YdTag, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
+import { YdLoadingOverlay, YdButton, YdIcon, YdInput, YdPagination, YdProgress, YdRelatedEntity, YdResponsiveEnhancedTable, YdTag, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import DueLabel from '../components/DueLabel.vue'
 import PriorityTag from '../components/PriorityTag.vue'
@@ -293,128 +294,50 @@ function confirmDelete(task: TodoTask) {
 }
 
 /** 负责人 peek 卡的次要标识：回查到档案用邮箱，否则留空（触发器只显示名字）。 */
+const statusItems = computed<YdListToolbarStatusItem[]>(() => [
+  { value: 'all', label: '全部待办', count: stats.total },
+  { value: 'pending', label: '进行中', count: stats.pending },
+  { value: 'overdue', label: '已逾期', count: stats.overdue, tone: 'bad' },
+  { value: 'done', label: '已完成', count: stats.done, tone: 'ok' },
+  { value: 'archived', label: '已归档', count: stats.archived },
+])
+const quickFilter = computed({ get: () => quickRange.value, set: (value: string) => applyQuickFilter(value as Parameters<typeof applyQuickFilter>[0]) })
 </script>
 
 <template>
   <div class="todo-plugin h-full min-h-0">
     <YdTablePageLayout
       title="清单管理"
-      stats-title="待办统计与快捷筛选"
-      :stats-default-expanded="true"
       :search-default-folded="false"
     >
-      <!-- 统计卡即快捷筛选：与状态选择框共用同一筛选范围，点卡片即切换、再点恢复全部。 -->
-      <template #stats>
-        <div class="todo-plugin__stat-strip" role="group" aria-label="待办统计与快捷筛选">
-          <YdAction
-            type="button"
-            class="todo-stat"
-            :class="{ 'is-active': quickRange === 'all' }"
-            :aria-pressed="quickRange === 'all'"
-            @click="applyQuickFilter('all')"
-          >
-            <span class="todo-stat__head">
-              <i class="todo-stat__dot" aria-hidden="true" />
-              <YdIcon name="i-ri:file-list-3-line" class="todo-stat__icon" />
-              全部待办
-            </span>
-            <strong>{{ stats.total }}</strong>
-          </YdAction>
-          <YdAction
-            type="button"
-            class="todo-stat is-pending"
-            :class="{ 'is-active': quickRange === 'pending' }"
-            :aria-pressed="quickRange === 'pending'"
-            @click="applyQuickFilter('pending')"
-          >
-            <span class="todo-stat__head">
-              <i class="todo-stat__dot is-warning" aria-hidden="true" />
-              <YdIcon name="i-ri:timer-line" class="todo-stat__icon" />
-              进行中
-            </span>
-            <strong>{{ stats.pending }}</strong>
-          </YdAction>
-          <YdAction
-            type="button"
-            class="todo-stat is-overdue"
-            :class="{ 'is-active': quickRange === 'overdue' }"
-            :aria-pressed="quickRange === 'overdue'"
-            @click="applyQuickFilter('overdue')"
-          >
-            <span class="todo-stat__head">
-              <i class="todo-stat__dot is-danger" aria-hidden="true" />
-              <YdIcon name="i-ri:alarm-warning-line" class="todo-stat__icon" />
-              已逾期
-            </span>
-            <strong>{{ stats.overdue }}</strong>
-          </YdAction>
-          <YdAction
-            type="button"
-            class="todo-stat is-done"
-            :class="{ 'is-active': quickRange === 'done' }"
-            :aria-pressed="quickRange === 'done'"
-            :title="`已完成 ${stats.done} 条，完成率 ${completionRate}%`"
-            @click="applyQuickFilter('done')"
-          >
-            <span class="todo-stat__head">
-              <i class="todo-stat__dot is-success" aria-hidden="true" />
-              <YdIcon name="i-ri:checkbox-circle-line" class="todo-stat__icon" />
-              已完成
-            </span>
-            <strong>{{ stats.done }}</strong>
-            <YdProgress
-              class="todo-stat__progress"
-              :model-value="completionRate"
-              aria-label="完成率进度"
-            />
-          </YdAction>
-          <YdAction
-            type="button"
-            class="todo-stat"
-            :class="{ 'is-active': quickRange === 'archived' }"
-            :aria-pressed="quickRange === 'archived'"
-            :title="`已归档 ${stats.archived} 条，归档任务仅在「已归档」筛选下可见`"
-            @click="applyQuickFilter('archived')"
-          >
-            <span class="todo-stat__head">
-              <i class="todo-stat__dot is-archived" aria-hidden="true" />
-              <YdIcon name="i-ri:archive-line" class="todo-stat__icon" />
-              已归档
-            </span>
-            <strong>{{ stats.archived }}</strong>
-          </YdAction>
-        </div>
-      </template>
-
       <template #search>
-        <div class="todo-plugin__filters">
-          <YdInput
-            v-model="filters.keyword"
-            class="todo-plugin__filters-keyword"
-            placeholder="搜索标题或备注，输入后自动搜索"
-            clearable
-            @keydown.enter="searchNow"
-          />
-          <YdSelect
-            v-model="statusModel"
-            class="w-full todo-plugin__filters-select"
-            :options="STATUS_OPTIONS"
-            @change="applyFilters"
-          />
-          <YdSelect
-            v-model="filters.priority"
-            class="w-full todo-plugin__filters-select"
-            :options="PRIORITY_FILTER_OPTIONS"
-            @change="applyFilters"
-          />
-          <UserPicker
-            v-model="ownerFilter"
-            class="todo-plugin__filters-picker"
-            :sdk="sdk"
-            :multiple="false"
-            placeholder="按负责人筛选"
-          />
-          <div class="todo-plugin__filter-actions">
+        <YdListToolbar v-model:status="quickFilter" :status-items="statusItems" :status-ratio="false">
+          <template #search><YdInput
+              v-model="filters.keyword"
+              placeholder="搜索标题或备注，输入后自动搜索"
+              clearable
+              @keydown.enter="searchNow"
+            /></template>
+          <template #filters>
+            <YdFilterSelect width="100%" :min-width="0"
+              v-model="statusModel"
+              :options="STATUS_OPTIONS"
+              @change="applyFilters"
+            />
+            <YdFilterSelect width="100%" :min-width="0"
+              v-model="filters.priority"
+              :options="PRIORITY_FILTER_OPTIONS"
+              @change="applyFilters"
+            />
+            <UserPicker
+              v-model="ownerFilter"
+              class="todo-plugin__filters-picker"
+              :sdk="sdk"
+              :multiple="false"
+              placeholder="按负责人筛选"
+            />
+          </template>
+          <template #actions>
             <YdButton
               variant="outline"
               :disabled="quickRange === 'all' && !filters.keyword && !filters.priority && ownerIds.length === 0"
@@ -426,10 +349,16 @@ function confirmDelete(task: TodoTask) {
               <YdIcon name="i-ri:search-line" />
               查询
             </YdButton>
-          </div>
-        </div>
+          </template>
+        </YdListToolbar>
       </template>
 
+      <template #stats>
+        <div class="flex flex-wrap items-center gap-3 text-sm">
+          <span>已完成 {{ stats.done }} 条，完成率 {{ completionRate }}%</span>
+          <YdProgress :model-value="completionRate" aria-label="完成率" class="max-w-xs" />
+        </div>
+      </template>
       <template #table>
         <YdLoadingOverlay :loading="loading">
           <YdResponsiveEnhancedTable

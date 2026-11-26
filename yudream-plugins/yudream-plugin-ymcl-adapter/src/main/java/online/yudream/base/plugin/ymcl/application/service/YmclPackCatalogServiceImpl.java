@@ -27,12 +27,14 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
     private static final String VERSIONS = "ymcl_pack_versions";
     private static final String BINDINGS = "ymcl_bindings";
 
+    private final YmclDistributionAccess access;
     private final PluginContext context;
     private final PluginDocumentStore documents;
     private final PluginFileStore files;
 
     public YmclPackCatalogServiceImpl(PluginContext context, PluginDocumentStore documents,
                                       PluginFileStore files) {
+        this.access = new YmclDistributionAccess(documents, () -> new YmclContributionAggregator(context).serverBindings());
         this.context = context;
         this.documents = documents;
         this.files = files;
@@ -63,7 +65,7 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
         for (Map<String, Object> binding : documents.findAll(BINDINGS, 1, 200)) {
             String packId = text(binding.get("packId"));
             String serverId = text(binding.get("serverId"));
-            if (packId == null || serverId == null) {
+            if (packId == null || serverId == null || access.packRestricted(packId) || !access.serverVisible(serverId, null)) {
                 continue;
             }
             Map<String, Object> version = resolveVersion(latest, versions, packId,
@@ -190,6 +192,7 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
                     if (item instanceof Map<?, ?> view
                             && serverId != null
                             && serverId.equals(String.valueOf(view.get("serverId")))) {
+                        if (Boolean.FALSE.equals(view.get("enabled"))) return null;
                         Map<String, Object> copy = new LinkedHashMap<>();
                         view.forEach((key, value) -> copy.put(String.valueOf(key), value));
                         return copy;

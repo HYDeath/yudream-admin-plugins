@@ -17,7 +17,7 @@ const editSort = ref(0)
 const saving = ref(false)
 
 const columns: TableColumn<CategoryView>[] = [
-  { accessorKey: 'name', header: '分类名称', minWidth: 180 },
+  { fixed: 'left', accessorKey: 'name', header: '分类名称', minWidth: 180 },
   { accessorKey: 'sort', header: '排序', width: 90 },
   { id: 'materials', header: '物料数', width: 100 },
   { accessorKey: 'createdAt', header: '创建时间', width: 180 },

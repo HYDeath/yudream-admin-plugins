@@ -2,6 +2,7 @@ package online.yudream.base.plugin.alipay.interfaces.res;
 
 public record AlipayConfigRes(
         String appId,
+        String sellerId,
         String privateKey,
         String alipayPublicKey,
         String gatewayUrl,

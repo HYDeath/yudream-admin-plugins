@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import McpConnectButton from '../../components/McpConnectButton.vue'
 import { YdLoadingOverlay } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type {TableColumn, ActionMenuItem } from '@yudream/components'
 import type { McpNode, McpNodeContainerStat } from '../../types'
-import { YdTablePageLayout, YdAction, YdButton, YdButtonGroup, YdCheckbox, YdIcon, YdInput, YdModal, YdPagination, YdSelect, YdTag, YdTooltip, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdTablePageLayout, YdAction, YdButton, YdButtonGroup, YdCheckbox, YdIcon, YdInput, YdModal, YdPagination, YdTag, YdTooltip, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { createMcPanelApi } from '../../api/mcpanel-api'
@@ -465,22 +466,22 @@ const rowActions: ActionMenuItem<unknown>[] = [
   </YdButton>
     </template>
     <template #search>
-      <div class="flex flex-wrap items-center gap-2">
-              <div class="yd-filter-grid" style="--yd-filter-columns: 3">
-                <YdInput v-model="filters.keyword" clearable placeholder="实例名 / 备注" class="w-full" @keydown.enter="search" @clear="search" />
-                <YdSelect v-model="filters.status" :options="STATUS_OPTIONS" class="w-full" @change="search" />
-                <YdSelect v-model="filters.nodeId" :options="nodeOptions" class="w-full" @change="search" />
-                <div class="flex items-center justify-end gap-2">
-                  <YdButton variant="outline" @click="resetFilters">
-  重置
-                  </YdButton>
-                  <YdButton @click="search">
-  <YdIcon name="i-ri:search-line" />
-  查询
-                  </YdButton>
-                </div>
-              </div>
-      </div>
+      <YdListToolbar>
+        <template #search><YdInput v-model="filters.keyword" clearable placeholder="实例名 / 备注" @keydown.enter="search" @clear="search" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.status" :options="STATUS_OPTIONS" @change="search" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.nodeId" :options="nodeOptions" @change="search" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="resetFilters">
+            重置
+          </YdButton>
+          <YdButton @click="search">
+            <YdIcon name="i-ri:search-line" />
+            查询
+          </YdButton>
+        </template>
+      </YdListToolbar>
     </template>
     <template #table>
             <div v-if="selectedIds.length" class="flex flex-wrap items-center gap-2 rounded-md border border-dashed px-3 py-2">

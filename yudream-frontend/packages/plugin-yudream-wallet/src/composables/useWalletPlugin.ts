@@ -3,11 +3,14 @@ import type { AssetForm, BalanceChangeForm, RechargeForm, RechargeSettingsForm, 
 import { useYdToast } from '@yudream/components'
 import { computed, reactive, ref } from 'vue'
 import { createWalletApi, errorMessage } from '../api/wallet-api'
+import { estimateRechargeAmount, rechargeAmountError, webPaymentProduct } from '../utils/recharge'
+import { openRechargePayment } from '../utils/recharge-payment'
 
 export function useWalletPlugin(sdk: YuDreamPluginSdk) {
   const api = createWalletApi(sdk)
   const toast = useYdToast()
   const loading = ref(false)
+  const loadError = ref('')
   const saving = ref(false)
   const summary = ref<WalletSummary | null>(null)
   const assets = ref<WalletAsset[]>([])
@@ -17,6 +20,7 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
   const transactions = ref<WalletTransaction[]>([])
   const rechargeOptions = ref<WalletRechargeOptions | null>(null)
   const rechargeResult = ref<WalletRechargeResult | null>(null)
+  const rechargeError = ref('')
   const selectedAssetCode = ref('CNY')
   const selectedBalanceAssetCode = ref('')
   const balancePager = reactive({ page: 1, size: 10, total: 0, hasNext: false })
@@ -73,18 +77,13 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
   const accountName = computed(() => sdk.account.username || `用户 ${sdk.account.userId}`)
   const primaryAsset = computed(() => assets.value.find(item => item.code === selectedAssetCode.value) || assets.value[0])
   const transferableAssets = computed(() => assets.value.filter(asset => asset.enabled && asset.transferEnabled))
-  const paymentChannels = computed<WalletPaymentChannel[]>(() => rechargeOptions.value?.channels ?? [])
+  const paymentChannels = computed<WalletPaymentChannel[]>(() => (rechargeOptions.value?.channels ?? []).filter(channel => channel.enabled && webPaymentProduct(channel)))
   const rechargeableAssets = computed<WalletAsset[]>(() => rechargeOptions.value?.assets ?? [])
   const hasRecharge = computed(() => !!rechargeOptions.value?.enabled && paymentChannels.value.length > 0 && rechargeableAssets.value.length > 0)
   const selectedRechargeRule = computed(() => rechargeRule(rechargeForm.assetCode))
-  const estimatedWalletAmount = computed(() => {
-    const payAmount = Number(rechargeForm.payAmount || 0)
-    const ratio = Number(selectedRechargeRule.value?.ratio ?? 1)
-    if (!Number.isFinite(payAmount) || !Number.isFinite(ratio) || payAmount <= 0) {
-      return '0'
-    }
-    return String(payAmount * ratio)
-  })
+  const selectedRechargeAsset = computed(() => rechargeableAssets.value.find(asset => asset.code === rechargeForm.assetCode))
+  const rechargeValidationError = computed(() => rechargeAmountError(rechargeForm.payAmount, selectedRechargeRule.value, selectedRechargeAsset.value?.scale))
+  const estimatedWalletAmount = computed(() => estimateRechargeAmount(rechargeForm.payAmount, selectedRechargeRule.value?.ratio ?? 1, selectedRechargeAsset.value?.scale ?? 2))
   const sortedBalances = computed(() => {
     const order = new Map(assets.value.map((asset, index) => [asset.code, index]))
     return [...balances.value].sort((a, b) => (order.get(a.assetCode) ?? 99) - (order.get(b.assetCode) ?? 99))
@@ -172,6 +171,7 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
   async function load(surface = 'user') {
     currentSurface.value = surface
     loading.value = true
+    loadError.value = ''
     try {
       const userSurface = surface === 'user' || surface === 'recharge'
       const [nextSummary, nextAssets, nextBalances, nextRechargeOptions] = await Promise.all([
@@ -210,12 +210,13 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
       else if (surface === 'recharge-settings') {
         await loadRechargeSettings()
       }
-      else {
+      else if (surface !== 'recharge') {
         await loadMyTransactions()
       }
     }
     catch (error) {
-      toast.error(errorMessage(error, '加载钱包数据失败'))
+      loadError.value = errorMessage(error, '加载钱包数据失败')
+      toast.error(loadError.value)
     }
     finally {
       loading.value = false
@@ -258,33 +259,54 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
   }
 
   async function submitRecharge() {
+    if (saving.value || loading.value) return null
     if (!hasRecharge.value) {
       toast.warning('当前没有可用充值渠道')
       return
     }
-    if (!rechargeForm.channelCode || !rechargeForm.assetCode || !rechargeForm.payAmount.trim()) {
+    const channel = paymentChannels.value.find(item => item.code === rechargeForm.channelCode)
+    if (!channel || !selectedRechargeAsset.value) {
       toast.warning('请选择渠道、币种并填写支付金额')
       return
     }
+    if (rechargeValidationError.value) {
+      toast.warning(rechargeValidationError.value)
+      return null
+    }
     saving.value = true
+    rechargeError.value = ''
     try {
-      rechargeResult.value = null
       rechargeResult.value = await api.createRecharge({
         channelCode: rechargeForm.channelCode,
         assetCode: rechargeForm.assetCode,
-        payAmount: rechargeForm.payAmount,
-        productType: 'PAGE',
+        payAmount: rechargeForm.payAmount.trim(),
+        productType: webPaymentProduct(channel),
         remark: rechargeForm.remark.trim() || undefined,
       })
-      toast.success('充值订单已创建')
+      continueRecharge()
       return rechargeResult.value
     }
     catch (error) {
-      toast.error(errorMessage(error, '提交充值订单失败'))
+      rechargeError.value = errorMessage(error, '提交充值订单失败')
+      toast.error(rechargeError.value)
       return null
     }
     finally {
       saving.value = false
+    }
+  }
+
+  function continueRecharge() {
+    if (!rechargeResult.value) return false
+    rechargeError.value = ''
+    try {
+      openRechargePayment(rechargeResult.value)
+      return true
+    }
+    catch (error) {
+      rechargeError.value = errorMessage(error, '打开支付页面失败，请继续支付此订单')
+      toast.error(rechargeError.value)
+      return false
     }
   }
 
@@ -568,6 +590,7 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
 
   return reactive({
     loading,
+    loadError,
     saving,
     summary,
     assets,
@@ -577,6 +600,7 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
     transactions,
     rechargeOptions,
     rechargeResult,
+    rechargeError,
     selectedAssetCode,
     selectedBalanceAssetCode,
     balancePager,
@@ -594,6 +618,9 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
     paymentChannels,
     rechargeableAssets,
     hasRecharge,
+    selectedRechargeRule,
+    selectedRechargeAsset,
+    rechargeValidationError,
     estimatedWalletAmount,
     sortedBalances,
     assetName,
@@ -619,6 +646,7 @@ export function useWalletPlugin(sdk: YuDreamPluginSdk) {
     prevTransactionPage,
     submitTransfer,
     submitRecharge,
+    continueRecharge,
     editAsset,
     resetAssetForm,
     saveAsset,

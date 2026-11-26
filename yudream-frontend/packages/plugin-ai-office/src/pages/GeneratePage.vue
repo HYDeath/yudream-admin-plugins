@@ -120,8 +120,8 @@ function resetJobSearch() {
 }
 
 const jobColumns: TableColumn<DocJob>[] = [
+  { fixed: 'left', id: 'target', header: '目标', minWidth: 200 },
   { id: 'docType', header: '文档类型', width: 160 },
-  { id: 'target', header: '目标', minWidth: 200 },
   { id: 'status', header: '状态', width: 120 },
   { accessorKey: 'updatedAt', header: '更新时间', width: 170 },
   { id: 'result', header: '产物', minWidth: 180 },

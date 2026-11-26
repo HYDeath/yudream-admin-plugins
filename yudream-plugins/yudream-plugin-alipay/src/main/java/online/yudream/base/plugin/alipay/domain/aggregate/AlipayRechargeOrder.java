@@ -23,7 +23,9 @@ public record AlipayRechargeOrder(
         String walletTransactionId,
         long createdAt,
         long updatedAt,
-        long paidAt
+        long paidAt,
+        String appId,
+        String sellerId
 ) {
 
     public static AlipayRechargeOrder create(String userId, String assetCode, BigDecimal amount, BigDecimal walletAmount,
@@ -45,14 +47,16 @@ public record AlipayRechargeOrder(
                 null,
                 now,
                 now,
-                0
+                0,
+                null,
+                null
         );
     }
 
     public AlipayRechargeOrder withOrderString(String orderString) {
         return new AlipayRechargeOrder(outTradeNo, userId, assetCode, amount, walletAmount, subject, body, productType,
                 AlipayOrderStatus.PAYING, tradeNo, orderString, walletTransactionId, createdAt,
-                System.currentTimeMillis(), paidAt);
+                System.currentTimeMillis(), paidAt, appId, sellerId);
     }
 
     public AlipayRechargeOrder markPaid(String tradeNo, String walletTransactionId) {
@@ -62,7 +66,12 @@ public record AlipayRechargeOrder(
         long now = System.currentTimeMillis();
         return new AlipayRechargeOrder(outTradeNo, userId, assetCode, amount, walletAmount, subject, body, productType,
                 AlipayOrderStatus.PAID, trimToNull(tradeNo), orderString, trimToNull(walletTransactionId),
-                createdAt, now, now);
+                createdAt, now, now, appId, sellerId);
+    }
+
+    public AlipayRechargeOrder withIdentity(String appId, String sellerId) {
+        return new AlipayRechargeOrder(outTradeNo, userId, assetCode, amount, walletAmount, subject, body, productType,
+                status, tradeNo, orderString, walletTransactionId, createdAt, updatedAt, paidAt, appId, sellerId);
     }
 
     private static String nextTradeNo() {

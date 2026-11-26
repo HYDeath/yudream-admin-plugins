@@ -1,0 +1,9 @@
+name: mc-guild
+displayName: Minecraft 公会
+description: 接入 PlayerGuild 公会数据：公会总览、详情、排行榜，玩家以 UUID 为锚自助上传公会 LOGO。
+icon: i-ri:team-line
+main: online.yudream.base.plugin.mcguild.bootstrap.McGuildPlugin
+version: 1.0.0
+menu:
+  # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
+  category: social

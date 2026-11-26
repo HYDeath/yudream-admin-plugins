@@ -1,0 +1,211 @@
+package online.yudream.base.plugin.ymcl.application.service;
+
+import online.yudream.base.plugin.spi.system.security.PluginPrincipal;
+import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/** 分发数据范围。限制独立持久化，解绑、删服或撤包不将历史资源解密为公开资源。 */
+public final class YmclDistributionAccess {
+    public static final String TEST_VIEW = "plugin:minecraft-server:test:view";
+    public static final String TEST_DOWNLOAD = "plugin:minecraft-server:test:download";
+    private static final String ACCESS = "ymcl_pack_access";
+    private record Grant(String packId, String version, long expiresAt, java.util.Set<String> hashes) {}
+    private final java.util.concurrent.ConcurrentMap<String, Grant> grants = new java.util.concurrent.ConcurrentHashMap<>();
+    private final PluginDocumentStore documents;
+    private final Supplier<List<Object>> servers;
+    private final java.time.Clock clock;
+
+    public YmclDistributionAccess(PluginDocumentStore documents) {
+        this(documents, List::of);
+    }
+
+    public YmclDistributionAccess(PluginDocumentStore documents, Supplier<List<Object>> servers) {
+        this(documents, servers, java.time.Clock.systemUTC());
+    }
+
+    public YmclDistributionAccess(PluginDocumentStore documents, Supplier<List<Object>> servers, java.time.Clock clock) {
+        this.documents = documents;
+        this.servers = servers;
+        this.clock = clock;
+    }
+
+    public List<Map<String, Object>> serverViews() {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object source : servers.get()) append(result, source);
+        return result;
+    }
+
+    private static void append(List<Map<String, Object>> result, Object value) {
+        if (value instanceof List<?> list) list.forEach(item -> append(result, item));
+        else if (value instanceof Map<?, ?> map) {
+            Map<String, Object> copy = new LinkedHashMap<>();
+            map.forEach((key, item) -> copy.put(String.valueOf(key), item));
+            result.add(copy);
+        }
+    }
+
+    public boolean testServer(String id) {
+        if (id == null || id.isBlank()) return false;
+        return documents.findById("ymcl_bindings", id).map(row -> Boolean.TRUE.equals(row.get("testServer"))).orElse(false)
+                || serverViews().stream().anyMatch(row -> id.equals(text(row.get("serverId")))
+                        && Boolean.TRUE.equals(row.get("testServer")));
+    }
+
+    public boolean serverVisible(String id, PluginPrincipal principal) {
+        return !testServer(id) || has(principal, TEST_VIEW);
+    }
+
+    public boolean packRestricted(String packId) {
+        if (packId == null) return false;
+        if (documents.findById(ACCESS, packId).isPresent()) return true;
+        if (documents.findById("ymcl_packs", packId).map(row -> Boolean.TRUE.equals(row.get("testOnly"))).orElse(false)) return true;
+        boolean restricted = bindings().stream().anyMatch(binding -> references(binding, packId)
+                && testServer(text(binding.get("serverId"))));
+        if (restricted) protect(packId);
+        return restricted;
+    }
+
+    public boolean packVisible(String packId, PluginPrincipal principal) {
+        return !packRestricted(packId) || has(principal, TEST_VIEW);
+    }
+
+    public boolean packDownloadable(String packId, PluginPrincipal principal) {
+        return !packRestricted(packId) || has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD);
+    }
+
+    /** 验证与保护在发布之前完成，MCP 与网页共用同一调用。 */
+    public void preparePublication(String packId, Map<String, Object> binding, boolean testOnly) {
+        String serverId = binding == null ? null : text(binding.get("serverId"));
+        if (binding != null) {
+            validateBinding(serverId, List.of(packId));
+            if (testOnly && !testServer(serverId)) throw new IllegalArgumentException("测试客户端不能绑定公开服务器");
+        }
+        if (testOnly || serverId != null && testServer(serverId) || packRestricted(packId)) {
+            for (var row : bindings()) {
+                if (references(row, packId) && !testServer(text(row.get("serverId")))) {
+                    throw new IllegalArgumentException("整合包仍绑定公开服务器，请为测试服使用独立 packId");
+                }
+            }
+            protect(packId);
+        }
+    }
+
+    public void validateBinding(String serverId, List<String> packIds) {
+        if (serverId == null || serverId.isBlank()) throw new IllegalArgumentException("serverId is required");
+        boolean test = testServer(serverId);
+        if (!test && packIds.stream().anyMatch(this::packRestricted)) {
+            throw new IllegalArgumentException("测试客户端不能绑定公开服务器");
+        }
+        if (test) {
+            for (String packId : packIds) {
+                for (var row : bindings()) {
+                    if (references(row, packId) && !testServer(text(row.get("serverId")))) {
+                        throw new IllegalArgumentException("整合包仍绑定公开服务器，请为测试服使用独立 packId");
+                    }
+                }
+            }
+        }
+    }
+
+    public void sealBinding(Map<String, Object> binding) {
+        String id = text(binding.get("serverId"));
+        boolean test = testServer(id);
+        binding.put("testServer", test);
+        if (test) {
+            for (String key : List.of("packId", "optionalPackId")) {
+                String packId = text(binding.get(key));
+                if (packId != null && !packId.isBlank()) protect(packId);
+            }
+        }
+    }
+
+    public void protect(String packId) {
+        documents.save(ACCESS, packId, Map.of("packId", packId, "testOnly", true));
+    }
+
+    /** CAS 地址没有 packId：按实际版本引用授权，共享公开内容保持可用，孤立对象不公开。 */
+    public boolean objectDownloadable(String hash, PluginPrincipal principal) {
+        if (objectPublic(hash)) return true;
+        return has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD)
+                && scan("ymcl_pack_versions").stream().anyMatch(row -> containsHash(row, hash));
+    }
+
+    public boolean objectPublic(String hash) {
+        if (!documents.findByField("ymcl_mirrors", "sha512", hash, 1, 1).isEmpty()) return true;
+        return scan("ymcl_pack_versions").stream().anyMatch(row -> containsHash(row, hash)
+                && !packRestricted(text(row.get("packId"))));
+    }
+
+    private static boolean containsHash(Map<String, Object> version, String hash) {
+        if (!(version.get("manifest") instanceof Map<?, ?> manifest)
+                || !(manifest.get("files") instanceof List<?> files)) return false;
+        return files.stream().anyMatch(file -> file instanceof Map<?, ?> entry && hash.equals(entry.get("sha512")));
+    }
+
+    /** 启动器的并发下载器不携带域会话；签发 15 分钟、单版本和摘要集合范围的随机授权。 */
+    public String objectTicket(String packId, String version, PluginPrincipal principal) {
+        if (!packRestricted(packId)) return null;
+        if (!packDownloadable(packId, principal)) throw new IllegalArgumentException("没有测试客户端下载权限");
+        long now = clock.millis();
+        grants.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
+        if (grants.size() >= 4096) throw new IllegalStateException("下载授权过多，请稍后重试");
+        var doc = documents.findById("ymcl_pack_versions", packId + "@" + version).orElseThrow();
+        java.util.Set<String> hashes = new java.util.HashSet<>();
+        if (doc.get("manifest") instanceof Map<?, ?> manifest && manifest.get("files") instanceof List<?> files) {
+            for (Object file : files) if (file instanceof Map<?, ?> row && row.get("sha512") instanceof String hash) hashes.add(hash);
+        }
+        byte[] random = new byte[32];
+        new java.security.SecureRandom().nextBytes(random);
+        String ticket = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        grants.put(ticket, new Grant(packId, version, now + 15 * 60_000, java.util.Set.copyOf(hashes)));
+        return ticket;
+    }
+
+    public boolean ticketAllows(String ticket, String hash) {
+        if (ticket == null || ticket.length() != 43) return false;
+        Grant grant = grants.get(ticket);
+        if (grant == null) return false;
+        if (grant.expiresAt() <= clock.millis()) { grants.remove(ticket); return false; }
+        return grant.hashes().contains(hash) && documents.findById("ymcl_pack_versions", grant.packId() + "@" + grant.version())
+                .map(row -> containsHash(row, hash)).orElse(false);
+    }
+
+    public boolean eventVisible(Object envelope, PluginPrincipal principal) {
+        if (!(envelope instanceof Map<?, ?> event) || !(event.get("payload") instanceof Map<?, ?> data)) return true;
+        String packId = text(data.get("packId"));
+        String serverId = text(data.get("serverId"));
+        return (packId == null || packVisible(packId, principal))
+                && (serverId == null || serverVisible(serverId, principal));
+    }
+
+    private static boolean references(Map<String, Object> binding, String packId) {
+        return packId.equals(binding.get("packId")) || packId.equals(binding.get("optionalPackId"))
+                || binding.get("packIds") instanceof List<?> ids && ids.contains(packId);
+    }
+
+    private List<Map<String, Object>> bindings() {
+        List<Map<String, Object>> result = new ArrayList<>(scan("ymcl_bindings"));
+        result.addAll(serverViews());
+        return result;
+    }
+
+    public List<Map<String, Object>> scan(String collection) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (int page = 1; ; page++) {
+            var batch = documents.findAll(collection, page, 200);
+            result.addAll(batch);
+            if (batch.size() < 200) return result;
+        }
+    }
+
+    private static boolean has(PluginPrincipal principal, String permission) {
+        return principal != null && principal.userId() != null && principal.hasPermission(permission);
+    }
+
+    private static String text(Object value) { return value == null ? null : String.valueOf(value); }
+}

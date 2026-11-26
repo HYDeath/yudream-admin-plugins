@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import { YdAlert, YdButton, YdIcon, YdInput, YdPagination, YdSelect, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdAlert, YdButton, YdIcon, YdInput, YdPagination, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { createMcPanelExtra } from '../../api/api-extra'
 import { MCPANEL_PERMISSION, accountHasPermission } from '../../composables/permissions'
@@ -89,10 +90,10 @@ function targetTypeLabel(targetType: unknown): string {
 }
 
 const columns: TableColumn<Record<string, unknown>>[] = [
-  { accessorKey: 'at', header: '时间', width: 165 },
+  { fixed: 'left', accessorKey: 'target', header: '对象', minWidth: 180 },
   { accessorKey: 'actor', header: '操作者', minWidth: 150 },
   { accessorKey: 'action', header: '动作', minWidth: 150 },
-  { accessorKey: 'target', header: '对象', minWidth: 180 },
+  { accessorKey: 'at', header: '时间', width: 165 },
   { accessorKey: 'detail', header: '详情', minWidth: 160 },
 ]
 
@@ -237,7 +238,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
   <YdTablePageLayout title="操作审计">
             <template #actions>
     <YdButton :loading="exporting" @click="exportCsv">
@@ -248,25 +249,25 @@ const rowActions: ActionMenuItem<unknown>[] = [
       一键清理
     </YdButton>
             </template>
-            <template #search>
-              <div class="flex flex-wrap items-center gap-2">
-                <div class="yd-filter-grid" style="--yd-filter-columns: 4">
-            <YdInput v-model="filters.action" clearable placeholder="动作，如 instance.start" class="w-full" @keydown.enter="() => { pager.page = 1; load() }" />
-            <YdInput v-model="filters.actor" clearable placeholder="操作者" class="w-full" @keydown.enter="() => { pager.page = 1; load() }" />
-            <YdSelect v-model="filters.targetType" :options="TARGET_TYPES" class="w-full" @change="() => { pager.page = 1; load() }" />
-            <YdInput v-model="filters.targetId" clearable placeholder="对象 ID" class="w-full" @keydown.enter="() => { pager.page = 1; load() }" />
-            <div class="flex items-center justify-end gap-2">
-              <YdButton variant="outline" @click="reset">
-                重置
-              </YdButton>
-              <YdButton @click="() => { pager.page = 1; load() }">
-                <YdIcon name="i-ri:search-line" />
-                查询
-              </YdButton>
-            </div>
-          </div>
-              </div>
-            </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search><YdInput v-model="filters.action" clearable placeholder="动作，如 instance.start" @keydown.enter="() => { pager.page = 1; load() }" /></template>
+        <template #filters>
+          <YdInput v-model="filters.actor" clearable placeholder="操作者" @keydown.enter="() => { pager.page = 1; load() }" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.targetType" :options="TARGET_TYPES" @change="() => { pager.page = 1; load() }" />
+          <YdInput v-model="filters.targetId" clearable placeholder="对象 ID" @keydown.enter="() => { pager.page = 1; load() }" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="reset">
+            重置
+          </YdButton>
+          <YdButton @click="() => { pager.page = 1; load() }">
+            <YdIcon name="i-ri:search-line" />
+            查询
+          </YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
             <template #table>
 <YdAlert v-if="error" variant="destructive" title="无法加载审计日志" :description="error" class="mb-4" />
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
@@ -282,7 +283,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
       column-visibility
       empty-text="暂无审计记录"
     >
-      
+
       <template #cell-at="{ row }">
         <span class="mcp-status-meta">{{ formatDateTime(row.original.at as number) }}</span>
       </template>

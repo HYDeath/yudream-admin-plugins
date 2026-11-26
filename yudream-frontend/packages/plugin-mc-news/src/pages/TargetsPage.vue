@@ -2,7 +2,7 @@
 import type { ActionMenuItem, TableColumn, YdTablePageAction } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { PushTargetView } from '../types'
-import { YdButton, YdIcon, YdLoadingOverlay, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, useYdModal, useYdToast } from '@yudream/components'
+import { YdButton, YdLoadingOverlay, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, useYdModal, useYdToast } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import { createMcNewsApi } from '../api/mc-news-api'
 import { errorMessage } from '../composables/utils'
@@ -19,7 +19,7 @@ const editorOpen = ref(false)
 const editing = ref<PushTargetView | null>(null)
 
 const columns: TableColumn<PushTargetView>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { id: 'type', header: '类型', width: 110 },
   { id: 'target', header: '推送位置', minWidth: 240 },
   { id: 'enabled', header: '启用', width: 80 },

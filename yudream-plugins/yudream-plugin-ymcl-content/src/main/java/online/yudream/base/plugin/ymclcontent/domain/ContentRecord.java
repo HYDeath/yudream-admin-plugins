@@ -8,7 +8,9 @@ import java.util.Map;
  * YMCL 内容分发的一条记录（公告/指引/在线内容）。
  * 消费方是启动器 helpers/ymcl-content.ts：updatedAt 必须是可 Date.parse 的 ISO-8601 文本，
  * 纯毫秒数字串会被 JS 引擎当作年份解析成远未来，导致公告永不生效。
- * <p>category 是二级分类（公告用），可空 = 未分类；它不参与路由，与 kind 是两回事。
+ *
+ * category 是二级分类（仅公告有实际意义），空串 = 未分类；老记录没有该字段，读出来同样归一成空串。
+ * 后端不校验枚举，见 {@link ContentCategories}。
  */
 public record ContentRecord(
         String id,
@@ -28,8 +30,16 @@ public record ContentRecord(
     public static final String KIND_UPDATES = "updates";
     public static final String KIND_ONLINE = "online";
 
+    public ContentRecord {
+        category = ContentCategories.normalize(category);
+    }
+
     public boolean isPubliclyVisible() {
         return enabled && title != null && !title.isBlank();
+    }
+
+    public String categoryLabel() {
+        return ContentCategories.labelOf(category);
     }
 
     /** 启动器消费形态：时间字段为 ISO-8601。 */
@@ -37,9 +47,8 @@ public record ContentRecord(
         Map<String, Object> record = new LinkedHashMap<>();
         record.put("id", id);
         record.put("kind", kind);
-        // 分类可空：空串表示「未分类」，与老记录（无该字段）行为一致
         record.put("category", category == null ? "" : category);
-        record.put("categoryLabel", ContentCategories.labelOf(category));
+        record.put("categoryLabel", categoryLabel());
         record.put("title", title == null ? "" : title);
         record.put("summary", summary == null ? "" : summary);
         record.put("body", body == null ? "" : body);
@@ -96,7 +105,8 @@ public record ContentRecord(
         }
         try {
             return Long.parseLong(String.valueOf(value));
-        } catch (NumberFormatException ignored) {
+        }
+        catch (NumberFormatException ignored) {
             return 0L;
         }
     }

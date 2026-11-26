@@ -34,7 +34,7 @@ import java.util.Map;
 @PluginSpec(
         code = WalletPlugin.CODE,
         name = "yudream-wallet",
-        version = "1.1.6",
+        version = "1.2.1",
         description = "提供人民币余额和可扩展积分资产的钱包能力，支持余额增减、转账和流水幂等。"
 )
 @PluginPermissions({

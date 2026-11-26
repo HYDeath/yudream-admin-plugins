@@ -1,6 +1,10 @@
 package online.yudream.base.plugin.alipay.application.service;
 
 import online.yudream.base.plugin.alipay.application.assembler.AlipayAppAssembler;
+import online.yudream.base.plugin.alipay.api.AlipayPaymentService;
+import online.yudream.base.plugin.alipay.api.AlipayPaymentRequest;
+import online.yudream.base.plugin.alipay.api.AlipayPaymentResult;
+import online.yudream.base.plugin.alipay.api.AlipayPaymentNotification;
 import online.yudream.base.plugin.alipay.application.cmd.AlipayConfigSaveCmd;
 import online.yudream.base.plugin.alipay.application.cmd.AlipayRechargeCreateCmd;
 import online.yudream.base.plugin.alipay.application.dto.AlipayNotifyResultDTO;
@@ -26,13 +30,11 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-public class AlipayAppService {
+public class AlipayAppService implements AlipayPaymentService {
 
     public static final String CHANNEL_CODE = "alipay";
     public static final String CHANNEL_NAME = "支付宝";
     private static final AlipayProductType SUPPORTED_PRODUCT_TYPE = AlipayProductType.PAGE;
-    private static final String TRADE_SUCCESS = "TRADE_SUCCESS";
-    private static final String TRADE_FINISHED = "TRADE_FINISHED";
     private static final String APP_WEB_URL_SETTING = "app.web-url";
     private static final String APP_BASE_URL_SETTING = "app.base-url";
     private static final String NOTIFY_PATH = "/api/plugins/yudream-alipay/notify";
@@ -58,6 +60,7 @@ public class AlipayAppService {
 
     public AlipayConfig saveConfig(AlipayConfigSaveCmd cmd) {
         AlipayConfig config = storageConfig(assembler.merge(repository.config(), cmd));
+        if (config.enabled()) config.ensureUsable();
         return effectiveConfig(repository.saveConfig(config)).withoutSecrets();
     }
 
@@ -108,6 +111,12 @@ public class AlipayAppService {
     }
 
     public AlipayRechargeCreateDTO createRecharge(AlipayRechargeCreateCmd cmd, Long currentUserId) {
+        if (currentUserId != null) {
+            PluginPaymentCreateResult payment = walletService.createRecharge(
+                    new online.yudream.base.plugin.wallet.api.payment.PluginWalletRechargeRequest(
+                            String.valueOf(currentUserId), CHANNEL_CODE, cmd.assetCode(), cmd.amount(), cmd.productType(), cmd.body()));
+            return new AlipayRechargeCreateDTO(repository.findOrder(payment.outTradeNo()).orElseThrow(), payment.payPayload());
+        }
         AlipayConfig config = effectiveConfig(repository.config());
         config.ensureUsable();
         String userId = ownerId(cmd.userId(), currentUserId);
@@ -121,32 +130,32 @@ public class AlipayAppService {
                 cmd.subject(),
                 cmd.body(),
                 productType(cmd.productType())
-        );
+        ).withIdentity(config.appId(), config.sellerId());
         String payload = gatewayService.createPayPayload(config, order);
         AlipayRechargeOrder saved = repository.saveOrder(order.withOrderString(payload));
         return new AlipayRechargeCreateDTO(saved, payload);
     }
 
-    public AlipayNotifyResultDTO handleNotify(Map<String, String> params) {
+    public synchronized AlipayNotifyResultDTO handleNotify(Map<String, String> params) {
         if (params == null || params.isEmpty()) {
             return new AlipayNotifyResultDTO(false, "支付宝通知参数为空", null, null);
         }
-        AlipayConfig config = effectiveConfig(repository.config());
-        if (!gatewayService.verifyNotify(config, params)) {
-            return new AlipayNotifyResultDTO(false, "支付宝通知验签失败", params.get("out_trade_no"), params.get("trade_no"));
-        }
         String outTradeNo = requireText(params.get("out_trade_no"), "商户订单号不能为空");
-        String tradeNo = trimToNull(params.get("trade_no"));
-        String tradeStatus = trimToNull(params.get("trade_status"));
-        if (!TRADE_SUCCESS.equals(tradeStatus) && !TRADE_FINISHED.equals(tradeStatus)) {
-            return new AlipayNotifyResultDTO(true, "忽略未完成交易状态：" + tradeStatus, outTradeNo, tradeNo);
-        }
         AlipayRechargeOrder order = repository.findOrder(outTradeNo)
                 .orElseThrow(() -> new IllegalArgumentException("充值订单不存在：" + outTradeNo));
+        AlipayConfig config = effectiveConfig(repository.config());
+        AlipayPaymentNotification notification = verifyNotification(params,
+                hasText(order.appId()) ? order.appId() : config.appId(),
+                hasText(order.sellerId()) ? order.sellerId() : config.sellerId());
+        String tradeNo = notification.tradeNo();
+        verifyAmount(order, params.get("total_amount"));
+        if (!notification.paid()) {
+            return new AlipayNotifyResultDTO(true, "忽略未完成交易状态", outTradeNo, tradeNo);
+        }
         if (order.status() == AlipayOrderStatus.PAID) {
+            if (!tradeNo.equals(order.tradeNo())) throw new IllegalArgumentException("支付宝交易号与已入账订单不一致");
             return new AlipayNotifyResultDTO(true, "订单已入账", outTradeNo, tradeNo);
         }
-        verifyAmount(order, params.get("total_amount"));
         PluginWalletTransaction walletTransaction = walletService.credit(new PluginWalletChangeRequest(
                 order.userId(),
                 order.assetCode(),
@@ -156,6 +165,52 @@ public class AlipayAppService {
         ));
         repository.saveOrder(order.markPaid(tradeNo, walletTransaction.id()));
         return new AlipayNotifyResultDTO(true, "success", outTradeNo, tradeNo);
+    }
+
+    @Override
+    public AlipayPaymentResult createPayment(AlipayPaymentRequest request) {
+        AlipayConfig current = effectiveConfig(repository.config());
+        current.ensureUsable();
+        BigDecimal amount = requirePaymentAmount(request.amount());
+        String outTradeNo = requireText(request.outTradeNo(), "订单号不能为空");
+        if (!outTradeNo.matches("[A-Za-z0-9_-]{1,64}")) throw new IllegalArgumentException("订单号格式不正确");
+        AlipayConfig config = new AlipayConfig(current.appId(), current.sellerId(), current.privateKey(),
+                current.alipayPublicKey(), current.gatewayUrl(), callbackUrl(request.notifyUrl()),
+                callbackUrl(request.returnUrl()), current.signType(), current.charset(), current.enabled());
+        String form = gatewayService.createPagePayForm(config, outTradeNo, amount,
+                requireText(request.subject(), "商品名称不能为空"), request.body());
+        return new AlipayPaymentResult(outTradeNo, form, config.appId(), config.sellerId());
+    }
+
+    @Override
+    public AlipayPaymentNotification verifyNotification(Map<String, String> params, String appId, String sellerId) {
+        AlipayConfig config = effectiveConfig(repository.config());
+        if (!gatewayService.verifyNotify(config, params)) throw new IllegalArgumentException("支付宝通知验签失败");
+        if (!requireText(appId, "订单应用身份缺失").equals(params.get("app_id"))
+                || !requireText(sellerId, "请配置支付宝收款账号 UID").equals(params.get("seller_id"))) {
+            throw new IllegalArgumentException("支付宝通知应用或收款方不匹配");
+        }
+        return new AlipayPaymentNotification(requireText(params.get("out_trade_no"), "通知订单号缺失"),
+                requireText(params.get("trade_no"), "通知交易号缺失"),
+                requirePaymentAmount(new BigDecimal(requireText(params.get("total_amount"), "通知金额缺失"))),
+                requireText(params.get("trade_status"), "通知交易状态缺失"));
+    }
+
+    private BigDecimal requirePaymentAmount(BigDecimal value) {
+        if (value == null || value.signum() <= 0 || value.compareTo(new BigDecimal("100000000")) >= 0) {
+            throw new IllegalArgumentException("支付金额超出范围");
+        }
+        try { return value.setScale(2, java.math.RoundingMode.UNNECESSARY); }
+        catch (ArithmeticException ex) { throw new IllegalArgumentException("支付金额最多两位小数"); }
+    }
+
+    private String callbackUrl(String value) {
+        java.net.URI uri = java.net.URI.create(requireText(value, "支付回调地址不能为空"));
+        if (uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null
+                || !("https".equals(uri.getScheme()) || "http".equals(uri.getScheme()))) {
+            throw new IllegalArgumentException("支付回调地址无效");
+        }
+        return uri.toASCIIString();
     }
 
     public Optional<AlipayRechargeOrder> findOrder(String outTradeNo) {
@@ -182,6 +237,7 @@ public class AlipayAppService {
         AlipayConfig normalized = config == null ? AlipayConfig.defaults() : config.normalized();
         return new AlipayConfig(
                 normalized.appId(),
+                normalized.sellerId(),
                 normalized.privateKey(),
                 normalized.alipayPublicKey(),
                 normalized.gatewayUrl(),
@@ -197,6 +253,7 @@ public class AlipayAppService {
         AlipayConfig normalized = config == null ? AlipayConfig.defaults() : config.normalized();
         return new AlipayConfig(
                 normalized.appId(),
+                normalized.sellerId(),
                 normalized.privateKey(),
                 normalized.alipayPublicKey(),
                 normalized.gatewayUrl(),

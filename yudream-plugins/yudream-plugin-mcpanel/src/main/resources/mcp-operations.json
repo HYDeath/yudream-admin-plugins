@@ -1,0 +1,2972 @@
+{
+  "McpanelInstanceController.page": {
+    "name": "mcpanel_instance_list",
+    "title": "实例列表",
+    "module": "instances",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.create": {
+    "name": "mcpanel_instance_create",
+    "title": "创建实例（保持停止；启动请单独调用 instance_start）",
+    "module": "instances",
+    "body": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mcVersion": {
+          "type": "string"
+        },
+        "templateKey": {
+          "type": "string"
+        },
+        "dockerImageId": {
+          "type": "string"
+        },
+        "autoDownloadCore": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "memoryMb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpuMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "毫核；0 表示不限制 CPU"
+        },
+        "diskMb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hostPort": {
+                "type": "integer"
+              },
+              "containerPort": {
+                "type": "integer"
+              },
+              "proto": {
+                "type": "string",
+                "enum": [
+                  "tcp",
+                  "udp"
+                ]
+              }
+            },
+            "required": [
+              "containerPort"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "mcServerId": {
+          "type": "string"
+        },
+        "remark": {
+          "type": "string"
+        },
+        "domainSlug": {
+          "type": "string"
+        },
+        "domainEnabled": {
+          "type": "boolean"
+        },
+        "p2pEnabled": {
+          "type": "boolean"
+        },
+        "p2pWhitelist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nodeTrust": {
+          "type": "string"
+        },
+        "modpack": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "startDetect": {
+          "type": "string"
+        },
+        "autoRestart": {
+          "type": "boolean"
+        },
+        "autoStart": {
+          "type": "boolean",
+          "enum": [
+            false
+          ],
+          "default": false
+        }
+      },
+      "required": [
+        "id",
+        "nodeId",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.detail": {
+    "name": "mcpanel_instance_detail",
+    "title": "实例详情",
+    "module": "instances",
+    "readOnly": true
+  },
+  "McpanelInstanceController.update": {
+    "name": "mcpanel_instance_update",
+    "title": "完整更新实例规格（先获取详情；实例须停止）",
+    "module": "instances",
+    "body": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "mcVersion": {
+          "type": "string"
+        },
+        "templateKey": {
+          "type": "string"
+        },
+        "dockerImageId": {
+          "type": "string"
+        },
+        "autoDownloadCore": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "memoryMb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpuMillis": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "毫核；0 表示不限制 CPU"
+        },
+        "diskMb": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "hostPort": {
+                "type": "integer"
+              },
+              "containerPort": {
+                "type": "integer"
+              },
+              "proto": {
+                "type": "string",
+                "enum": [
+                  "tcp",
+                  "udp"
+                ]
+              }
+            },
+            "required": [
+              "containerPort"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "mcServerId": {
+          "type": "string"
+        },
+        "remark": {
+          "type": "string"
+        },
+        "domainSlug": {
+          "type": "string"
+        },
+        "domainEnabled": {
+          "type": "boolean"
+        },
+        "p2pEnabled": {
+          "type": "boolean"
+        },
+        "p2pWhitelist": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nodeTrust": {
+          "type": "string"
+        },
+        "modpack": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "startDetect": {
+          "type": "string"
+        },
+        "autoRestart": {
+          "type": "boolean"
+        },
+        "autoStart": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "nodeId",
+        "name",
+        "kind",
+        "image",
+        "command",
+        "memoryMb",
+        "cpuMillis",
+        "diskMb"
+      ],
+      "additionalProperties": true
+    }
+  },
+  "McpanelInstanceController.portsView": {
+    "name": "mcpanel_port_list",
+    "title": "实例端口列表与可用端口",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelInstanceController.portAdd": {
+    "name": "mcpanel_port_add",
+    "title": "开放实例端口",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "proto": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "udp"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.portRemove": {
+    "name": "mcpanel_port_remove",
+    "title": "回收实例附加端口",
+    "module": "network",
+    "query": {
+      "type": "object",
+      "properties": {
+        "proto": {
+          "type": "string",
+          "enum": [
+            "tcp",
+            "udp"
+          ]
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.portsClose": {
+    "name": "mcpanel_port_close_all",
+    "title": "关闭实例全部端口（须停止）",
+    "module": "network"
+  },
+  "McpanelInstanceController.saveEventTask": {
+    "name": "mcpanel_instance_event_task_set",
+    "title": "保存实例自动重启与节点上线自动启动设置",
+    "module": "automation",
+    "body": {
+      "type": "object",
+      "properties": {
+        "autoRestart": {
+          "type": "boolean"
+        },
+        "autoStart": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "autoRestart",
+        "autoStart"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.delete": {
+    "name": "mcpanel_instance_delete",
+    "title": "删除实例（默认进回收站；purge=true 永久删除）",
+    "module": "instances",
+    "query": {
+      "type": "object",
+      "properties": {
+        "purge": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.start": {
+    "name": "mcpanel_instance_start",
+    "title": "实例 start",
+    "module": "instances",
+    "query": {
+      "type": "object",
+      "properties": {
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.stop": {
+    "name": "mcpanel_instance_stop",
+    "title": "实例 stop",
+    "module": "instances",
+    "query": {
+      "type": "object",
+      "properties": {
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.restart": {
+    "name": "mcpanel_instance_restart",
+    "title": "实例 restart",
+    "module": "instances",
+    "query": {
+      "type": "object",
+      "properties": {
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.kill": {
+    "name": "mcpanel_instance_kill",
+    "title": "实例 kill",
+    "module": "instances",
+    "query": {
+      "type": "object",
+      "properties": {
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.command": {
+    "name": "mcpanel_instance_command",
+    "title": "发送实例控制台命令",
+    "module": "instances",
+    "body": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.output": {
+    "name": "mcpanel_instance_logs",
+    "title": "读取实例控制台日志",
+    "module": "instances",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "tail": {
+          "type": "integer"
+        },
+        "since": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.tpsProbe": {
+    "name": "mcpanel_instance_tps_probe",
+    "title": "发送 TPS 探测命令（结果从日志读取）",
+    "module": "instances"
+  },
+  "McpanelInstanceController.players": {
+    "name": "mcpanel_instance_players",
+    "title": "在线玩家信息",
+    "module": "instances",
+    "readOnly": true
+  },
+  "McpanelInstanceController.listFiles": {
+    "name": "mcpanel_file_list",
+    "title": "实例文件列表",
+    "module": "files",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.readFile": {
+    "name": "mcpanel_file_read",
+    "title": "读取实例文件片段",
+    "module": "files",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 98304,
+          "default": 98304
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.downloadFile": {
+    "name": "mcpanel_file_download",
+    "title": "下载实例文件片段（base64，按 offset/length 续读）",
+    "module": "files",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 98304,
+          "default": 98304
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.writeFile": {
+    "name": "mcpanel_file_write",
+    "title": "写入实例文件",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "text",
+            "base64"
+          ]
+        },
+        "charset": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.mkdir": {
+    "name": "mcpanel_file_mkdir",
+    "title": "创建实例目录",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.rename": {
+    "name": "mcpanel_file_move",
+    "title": "移动或重命名实例文件",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.deleteFile": {
+    "name": "mcpanel_file_delete",
+    "title": "删除实例文件或目录",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.upload": {
+    "name": "mcpanel_file_upload",
+    "title": "上传实例文件（大文件用 upload_begin/chunk/commit）",
+    "module": "files",
+    "query": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "uploadPart": "file"
+  },
+  "McpanelInstanceController.createBackup": {
+    "name": "mcpanel_backup_create",
+    "title": "创建实例备份",
+    "module": "backups"
+  },
+  "McpanelInstanceController.listBackups": {
+    "name": "mcpanel_backup_list",
+    "title": "实例备份列表",
+    "module": "backups",
+    "readOnly": true
+  },
+  "McpanelInstanceController.triggerBackup": {
+    "name": "mcpanel_backup_trigger",
+    "title": "触发异地备份",
+    "module": "backups",
+    "body": {
+      "type": "object",
+      "properties": {
+        "targetCode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "targetCode"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.backupPolicy": {
+    "name": "mcpanel_backup_policy_view",
+    "title": "查看备份保留策略",
+    "module": "backups",
+    "readOnly": true
+  },
+  "McpanelInstanceController.saveBackupPolicy": {
+    "name": "mcpanel_backup_policy_set",
+    "title": "保存备份保留策略（0 为不限）",
+    "module": "backups",
+    "body": {
+      "type": "object",
+      "properties": {
+        "keepCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "keepDays": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "keepCount",
+        "keepDays"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.restoreBackup": {
+    "name": "mcpanel_backup_restore",
+    "title": "恢复实例备份（覆盖当前数据）",
+    "module": "backups",
+    "body": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.deleteBackup": {
+    "name": "mcpanel_backup_delete",
+    "title": "删除实例备份",
+    "module": "backups",
+    "body": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.pullImage": {
+    "name": "mcpanel_image_pull",
+    "title": "节点拉取 Docker 镜像",
+    "module": "docker",
+    "body": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.imageList": {
+    "name": "mcpanel_image_list",
+    "title": "节点本地镜像列表",
+    "module": "docker",
+    "readOnly": true
+  },
+  "McpanelInstanceController.nodeContainers": {
+    "name": "mcpanel_container_list",
+    "title": "节点容器列表",
+    "module": "docker",
+    "readOnly": true
+  },
+  "McpanelInstanceController.imageRemove": {
+    "name": "mcpanel_image_remove",
+    "title": "删除节点本地镜像",
+    "module": "docker",
+    "query": {
+      "type": "object",
+      "properties": {
+        "image": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.task": {
+    "name": "mcpanel_task_detail",
+    "title": "查询节点异步任务状态",
+    "module": "automation",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.fileZip": {
+    "name": "mcpanel_file_zip",
+    "title": "压缩实例文件或目录",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dest": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dest"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.fileUnzip": {
+    "name": "mcpanel_file_unzip",
+    "title": "解压实例压缩文件",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "dest": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string",
+          "maxLength": 2048,
+          "writeOnly": true,
+          "description": "可选解压密码；原样传递，支持 ZipCrypto/AES，需节点 file.unzip.password 能力"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.ftpOpen": {
+    "name": "mcpanel_instance_sftp_open",
+    "title": "实例 SFTP Open",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "ttlMinutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelInstanceController.ftpClose": {
+    "name": "mcpanel_instance_sftp_close",
+    "title": "实例 SFTP Close",
+    "module": "files"
+  },
+  "McpanelInstanceController.outputSubscribe": {
+    "name": "mcpanel_output_subscribe",
+    "title": "订阅实例输出",
+    "module": "instances"
+  },
+  "McpanelInstanceController.outputUnsubscribe": {
+    "name": "mcpanel_output_unsubscribe",
+    "title": "取消实例输出订阅",
+    "module": "instances"
+  },
+  "McpanelInstanceController.outputEvents": {
+    "name": "mcpanel_output_events",
+    "title": "采样实例实时输出事件",
+    "module": "instances",
+    "readOnly": true,
+    "stream": true
+  },
+  "McpanelInstanceController.instanceEvents": {
+    "name": "mcpanel_instance_events",
+    "title": "采样实例状态/输出/节点统计事件",
+    "module": "instances",
+    "readOnly": true,
+    "stream": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "scopes": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scopes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.copy": {
+    "name": "mcpanel_instance_copy",
+    "title": "从当前实例复制独立测试服（副本保持停止，隔离端口）",
+    "module": "deployments",
+    "body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.preview": {
+    "name": "mcpanel_deployment_preview",
+    "title": "预览指定路径覆盖到目标实例并生成计划",
+    "module": "deployments",
+    "body": {
+      "type": "object",
+      "properties": {
+        "targetId": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "targetId",
+        "paths"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.deploy": {
+    "name": "mcpanel_deployment_apply",
+    "title": "执行已预览的覆盖计划（目标停机，保留回退）",
+    "module": "deployments",
+    "body": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.list": {
+    "name": "mcpanel_deployment_list",
+    "title": "覆盖与 CE 安装历史",
+    "module": "deployments",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.status": {
+    "name": "mcpanel_deployment_status",
+    "title": "查询复制/覆盖/回退任务状态",
+    "module": "deployments",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.rollback": {
+    "name": "mcpanel_deployment_rollback",
+    "title": "回退覆盖或 CE 安装",
+    "module": "deployments",
+    "body": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "jobId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDeploymentController.inspectPackage": {
+    "name": "mcpanel_ce_inspect",
+    "title": "上传并校验 mcpanel-ce/1 资源 ZIP",
+    "module": "deployments",
+    "uploadPart": "file"
+  },
+  "McpanelDeploymentController.installPackage": {
+    "name": "mcpanel_ce_install",
+    "title": "安装已校验 CE 资源包（保留回退）",
+    "module": "deployments",
+    "body": {
+      "type": "object",
+      "properties": {
+        "packageId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "packageId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController.page": {
+    "name": "mcpanel_node_list",
+    "title": "节点列表",
+    "module": "nodes",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController.create": {
+    "name": "mcpanel_node_create",
+    "title": "新增节点",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "tlsMode": {
+          "type": "string",
+          "enum": [
+            "pkix",
+            "pinned"
+          ]
+        },
+        "pinSha256": {
+          "type": "string"
+        },
+        "localDevelopment": {
+          "type": "boolean"
+        },
+        "remark": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "portRangeStart": {
+          "type": "integer"
+        },
+        "portRangeEnd": {
+          "type": "integer"
+        },
+        "sftpHost": {
+          "type": "string"
+        },
+        "accessMode": {
+          "type": "string"
+        },
+        "accessHost": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "endpoint"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController.detail": {
+    "name": "mcpanel_node_detail",
+    "title": "节点详情与统计",
+    "module": "nodes",
+    "readOnly": true
+  },
+  "McpanelAdminController.update": {
+    "name": "mcpanel_node_update",
+    "title": "更新节点配置",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "tlsMode": {
+          "type": "string",
+          "enum": [
+            "pkix",
+            "pinned"
+          ]
+        },
+        "pinSha256": {
+          "type": "string"
+        },
+        "localDevelopment": {
+          "type": "boolean"
+        },
+        "remark": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "portRangeStart": {
+          "type": "integer"
+        },
+        "portRangeEnd": {
+          "type": "integer"
+        },
+        "sftpHost": {
+          "type": "string"
+        },
+        "accessMode": {
+          "type": "string"
+        },
+        "accessHost": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController.delete": {
+    "name": "mcpanel_node_delete",
+    "title": "删除节点",
+    "module": "nodes"
+  },
+  "McpanelAdminController.issueEnrollment": {
+    "name": "mcpanel_node_enrollment_issue",
+    "title": "签发节点注册令牌",
+    "module": "nodes"
+  },
+  "McpanelAdminController.reconnect": {
+    "name": "mcpanel_node_reconnect",
+    "title": "重连节点",
+    "module": "nodes"
+  },
+  "McpanelAdminController.events": {
+    "name": "mcpanel_node_events",
+    "title": "采样节点实时事件",
+    "module": "nodes",
+    "readOnly": true,
+    "stream": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "lastEventId": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController2.linkOptions": {
+    "name": "mcpanel_link_options",
+    "title": "MC 服务器联动选项",
+    "module": "configuration",
+    "readOnly": true
+  },
+  "McpanelAdminController2.templates": {
+    "name": "mcpanel_template_list",
+    "title": "服务端模板列表",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController2.saveTemplate": {
+    "name": "mcpanel_template_save",
+    "title": "新增或更新服务端模板（先读取模板结构）",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "installer": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelAdminController2.templateDetail": {
+    "name": "mcpanel_template_detail",
+    "title": "服务端模板详情",
+    "module": "software",
+    "readOnly": true
+  },
+  "McpanelAdminController2.deleteTemplate": {
+    "name": "mcpanel_template_delete",
+    "title": "删除服务端模板",
+    "module": "software"
+  },
+  "McpanelAdminController2.viewSettings": {
+    "name": "mcpanel_settings_view",
+    "title": "查看面板设置（密钥脱敏）",
+    "module": "configuration",
+    "readOnly": true
+  },
+  "McpanelAdminController2.saveSettings": {
+    "name": "mcpanel_settings_save",
+    "title": "完整保存面板设置（先查看设置；secrets 缺省保持，空串清除）",
+    "module": "configuration",
+    "body": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "McpanelAdminController2.uploadArtifact": {
+    "name": "mcpanel_artifact_upload",
+    "title": "上传注入制品文件",
+    "module": "software",
+    "uploadPart": "file"
+  },
+  "McpanelAdminController2.downloadArtifact": {
+    "name": "mcpanel_artifact_download",
+    "title": "分片下载注入制品（base64）",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "fileId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fileId"
+      ],
+      "additionalProperties": false
+    },
+    "binary": true
+  },
+  "McpanelAdminController2.contributions": {
+    "name": "mcpanel_contribution_list",
+    "title": "管理员贡献申请列表",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController2.review": {
+    "name": "mcpanel_contribution_review",
+    "title": "审核贡献申请",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "approve": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "approve"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController2.myContributions": {
+    "name": "mcpanel_me_contribution_list",
+    "title": "当前用户的贡献申请",
+    "module": "software",
+    "readOnly": true
+  },
+  "McpanelAdminController2.submitContribution": {
+    "name": "mcpanel_me_contribution_submit",
+    "title": "提交当前用户贡献申请",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "machineSpec": {
+          "type": "string"
+        },
+        "bandwidth": {
+          "type": "string"
+        },
+        "onlineHours": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelAdminController2.withdraw": {
+    "name": "mcpanel_me_contribution_withdraw",
+    "title": "撤回当前用户贡献申请",
+    "module": "software"
+  },
+  "McpanelCoreController.cores": {
+    "name": "mcpanel_core_list",
+    "title": "可用服务端核心类型",
+    "module": "software",
+    "readOnly": true
+  },
+  "McpanelCoreController.versions": {
+    "name": "mcpanel_core_versions",
+    "title": "核心版本列表",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelCoreController.resolve": {
+    "name": "mcpanel_core_resolve",
+    "title": "解析核心下载计划（不安装）",
+    "module": "software",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "mcVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "mcVersion"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDockerImageController.page": {
+    "name": "mcpanel_docker_catalog_list",
+    "title": "Docker 镜像目录列表",
+    "module": "docker",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelDockerImageController.options": {
+    "name": "mcpanel_docker_catalog_options",
+    "title": "Docker 镜像目录选项",
+    "module": "docker",
+    "readOnly": true
+  },
+  "McpanelDockerImageController.detail": {
+    "name": "mcpanel_docker_catalog_detail",
+    "title": "Docker 镜像目录详情",
+    "module": "docker",
+    "readOnly": true
+  },
+  "McpanelDockerImageController.save": {
+    "name": "mcpanel_docker_catalog_save",
+    "title": "新增或更新 Docker 镜像目录",
+    "module": "docker",
+    "body": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelDockerImageController.delete": {
+    "name": "mcpanel_docker_catalog_delete",
+    "title": "删除 Docker 镜像目录项",
+    "module": "docker"
+  },
+  "McpanelNodeOpsController.terminalOpen": {
+    "name": "mcpanel_node_terminal_open",
+    "title": "打开节点终端",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "shell": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer"
+        },
+        "rows": {
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelNodeOpsController.terminalInput": {
+    "name": "mcpanel_node_terminal_input",
+    "title": "向节点终端输入命令",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId",
+        "data"
+      ],
+      "additionalProperties": true
+    },
+    "captureMethod": "terminalEvents"
+  },
+  "McpanelNodeOpsController.terminalClose": {
+    "name": "mcpanel_node_terminal_close",
+    "title": "关闭节点终端",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.terminalComplete": {
+    "name": "mcpanel_node_terminal_complete",
+    "title": "节点终端命令补全",
+    "module": "nodes",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "prefix": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prefix"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.terminalEvents": {
+    "name": "mcpanel_node_terminal_events",
+    "title": "采样节点终端实时输出事件（不重放历史）",
+    "module": "nodes",
+    "readOnly": true,
+    "stream": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminalId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileList": {
+    "name": "mcpanel_node_file_list",
+    "title": "列出节点目录",
+    "module": "nodes",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileRead": {
+    "name": "mcpanel_node_file_read",
+    "title": "读取节点文件",
+    "module": "nodes",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 98304,
+          "default": 98304
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileWrite": {
+    "name": "mcpanel_node_file_write",
+    "title": "写入节点文件",
+    "module": "nodes",
+    "readOnly": false,
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        },
+        "charset": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "content"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileMkdir": {
+    "name": "mcpanel_node_file_mkdir",
+    "title": "创建节点目录",
+    "module": "nodes",
+    "readOnly": false,
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileRename": {
+    "name": "mcpanel_node_file_move",
+    "title": "移动节点文件",
+    "module": "nodes",
+    "readOnly": false,
+    "body": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileDelete": {
+    "name": "mcpanel_node_file_delete",
+    "title": "删除节点文件或目录",
+    "module": "nodes",
+    "readOnly": false,
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileZip": {
+    "name": "mcpanel_node_file_zip",
+    "title": "压缩节点文件",
+    "module": "nodes",
+    "readOnly": false,
+    "body": {
+      "type": "object",
+      "properties": {
+        "dest": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "dest"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.fileDownload": {
+    "name": "mcpanel_node_file_download",
+    "title": "分片下载节点文件",
+    "module": "nodes",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 98304,
+          "default": 98304
+        },
+        "root": {
+          "type": "string",
+          "description": "节点允许的根目录标识；例如 data 或 trash，沿用节点安全白名单"
+        }
+      },
+      "required": [
+        "root",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelNodeOpsController.ftpOpen": {
+    "name": "mcpanel_node_sftp_open",
+    "title": "节点 SFTP Open",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "ttlMinutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelNodeOpsController.ftpClose": {
+    "name": "mcpanel_node_sftp_close",
+    "title": "节点 SFTP Close",
+    "module": "nodes",
+    "body": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "ttlSec": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelP2pController.openSession": {
+    "name": "mcpanel_me_p2p_open",
+    "title": "为当前用户创建 P2P 会话（只签发连接信息）",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instanceId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelP2pController.signal": {
+    "name": "mcpanel_me_p2p_signal",
+    "title": "为当前用户会话中继 ICE 候选",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "proto": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer"
+              },
+              "priority": {
+                "type": "integer"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "sessionId",
+        "candidates"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelP2pController.sessionStatus": {
+    "name": "mcpanel_me_p2p_status",
+    "title": "查询当前用户 P2P 会话",
+    "module": "network",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelP2pController.closeSession": {
+    "name": "mcpanel_me_p2p_close",
+    "title": "关闭当前用户 P2P 会话",
+    "module": "network",
+    "query": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelP2pController.adminSessions": {
+    "name": "mcpanel_p2p_list",
+    "title": "管理员查看活跃 P2P 会话",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelP2pController.adminCloseSession": {
+    "name": "mcpanel_p2p_close",
+    "title": "管理员强制关闭 P2P 会话",
+    "module": "network",
+    "query": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelTrashController.page": {
+    "name": "mcpanel_trash_list",
+    "title": "回收站列表",
+    "module": "backups",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelTrashController.restore": {
+    "name": "mcpanel_trash_restore",
+    "title": "从回收站找回实例",
+    "module": "backups",
+    "body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelTrashController.remove": {
+    "name": "mcpanel_trash_delete",
+    "title": "永久删除回收站实例数据",
+    "module": "backups"
+  },
+  "McpanelOpsController.quickPackages": {
+    "name": "mcpanel_quickstart_list",
+    "title": "快速开始包列表",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.quickPackageOptions": {
+    "name": "mcpanel_quickstart_options",
+    "title": "快速开始包选项",
+    "module": "software",
+    "readOnly": true
+  },
+  "McpanelOpsController.quickPackageSave": {
+    "name": "mcpanel_quickstart_save",
+    "title": "新增或更新快速开始包",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "McpanelOpsController.quickPackageDelete": {
+    "name": "mcpanel_quickstart_delete",
+    "title": "删除快速开始包",
+    "module": "software"
+  },
+  "McpanelOpsController.quickPackageDetail": {
+    "name": "mcpanel_quickstart_detail",
+    "title": "快速开始包详情",
+    "module": "software",
+    "readOnly": true
+  },
+  "McpanelOpsController.auditPage": {
+    "name": "mcpanel_audit_list",
+    "title": "审计日志分页",
+    "module": "audit",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "keyword": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.auditClear": {
+    "name": "mcpanel_audit_clear",
+    "title": "删除筛选范围内的审计日志（空筛选为清空）",
+    "module": "audit",
+    "query": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.auditDelete": {
+    "name": "mcpanel_audit_delete",
+    "title": "删除单条审计日志",
+    "module": "audit"
+  },
+  "McpanelOpsController.auditExport": {
+    "name": "mcpanel_audit_export",
+    "title": "导出审计日志 CSV",
+    "module": "audit",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "targetType": {
+          "type": "string"
+        },
+        "targetId": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modrinthSearch": {
+    "name": "mcpanel_modrinth_search",
+    "title": "搜索 Modrinth 插件/模组/整合包",
+    "module": "software",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modrinthResolve": {
+    "name": "mcpanel_modrinth_resolve",
+    "title": "解析 Modrinth 安装文件计划",
+    "module": "software",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "gameVersion": {
+          "type": "string"
+        },
+        "loader": {
+          "type": "string"
+        },
+        "projectType": {
+          "type": "string"
+        },
+        "targetDir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.installFiles": {
+    "name": "mcpanel_install_files",
+    "title": "按 URL 下载文件安装到实例（异步）",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.installRetry": {
+    "name": "mcpanel_install_retry",
+    "title": "重试最近的核心/整合包安装",
+    "module": "software"
+  },
+  "McpanelOpsController.overview": {
+    "name": "mcpanel_overview",
+    "title": "面板概览",
+    "module": "instances",
+    "readOnly": true
+  },
+  "McpanelOpsController.schedulePage": {
+    "name": "mcpanel_schedule_list",
+    "title": "定时任务分页",
+    "module": "automation",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.scheduleSave": {
+    "name": "mcpanel_schedule_save",
+    "title": "保存定时任务",
+    "module": "automation",
+    "body": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "instanceId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "cron": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": true
+    }
+  },
+  "McpanelOpsController.scheduleDelete": {
+    "name": "mcpanel_schedule_delete",
+    "title": "删除定时任务",
+    "module": "automation"
+  },
+  "McpanelOpsController.scheduleRun": {
+    "name": "mcpanel_schedule_run",
+    "title": "立即执行定时任务",
+    "module": "automation"
+  },
+  "McpanelOpsController.serverConfigView": {
+    "name": "mcpanel_config_view",
+    "title": "查看实例配置文件",
+    "module": "configuration",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.serverConfigSave": {
+    "name": "mcpanel_config_set",
+    "title": "保存实例配置文件",
+    "module": "configuration",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "content": {
+          "type": "string"
+        },
+        "preferRaw": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.proxyGroupView": {
+    "name": "mcpanel_proxy_group_view",
+    "title": "实例代理组状态",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.proxyGroupDetect": {
+    "name": "mcpanel_proxy_group_detect",
+    "title": "检测代理类型和子服配置（只读）",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.proxyGroupSave": {
+    "name": "mcpanel_proxy_group_save",
+    "title": "保存代理组绑定与配置",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "McpanelOpsController.proxyGroupDelete": {
+    "name": "mcpanel_proxy_group_delete",
+    "title": "解除代理组纳管",
+    "module": "network"
+  },
+  "McpanelOpsController.authlibInjectionView": {
+    "name": "mcpanel_authlib_injection_view",
+    "title": "Authlib注入状态",
+    "module": "configuration",
+    "readOnly": true
+  },
+  "McpanelOpsController.authlibInjectionApply": {
+    "name": "mcpanel_authlib_injection_set",
+    "title": "切换Authlib注入（须停机）",
+    "module": "configuration",
+    "body": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.playtimeInjectionView": {
+    "name": "mcpanel_playtime_injection_view",
+    "title": "在线时长注入状态",
+    "module": "configuration",
+    "readOnly": true
+  },
+  "McpanelOpsController.playtimeInjectionApply": {
+    "name": "mcpanel_playtime_injection_set",
+    "title": "切换在线时长注入（须停机）",
+    "module": "configuration",
+    "body": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.uploadTaskList": {
+    "name": "mcpanel_upload_list",
+    "title": "实例上传任务与进度",
+    "module": "files",
+    "readOnly": true
+  },
+  "McpanelOpsController.uploadTaskBegin": {
+    "name": "mcpanel_upload_begin",
+    "title": "创建实例文件分片上传（目录上传对每个相对路径建任务）",
+    "module": "files",
+    "body": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.uploadTaskChunk": {
+    "name": "mcpanel_upload_chunk",
+    "title": "上传实例文件分片（base64）",
+    "module": "files",
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "taskId",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "uploadPart": "data"
+  },
+  "McpanelOpsController.uploadTaskCommit": {
+    "name": "mcpanel_upload_commit",
+    "title": "完成实例上传并校验 SHA-256",
+    "module": "files",
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.uploadTaskCancel": {
+    "name": "mcpanel_upload_cancel",
+    "title": "取消实例上传并清理暂存",
+    "module": "files",
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.domainView": {
+    "name": "mcpanel_domain_view",
+    "title": "实例域名与连接信息",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.domainAssign": {
+    "name": "mcpanel_domain_assign",
+    "title": "分配或重新同步实例域名",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "srv": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.domainRelease": {
+    "name": "mcpanel_domain_release",
+    "title": "释放实例域名",
+    "module": "network"
+  },
+  "McpanelOpsController.domainVerify": {
+    "name": "mcpanel_domain_verify",
+    "title": "核对实例 DNS 解析（只读）",
+    "module": "network",
+    "readOnly": true,
+    "body": {
+      "type": "object",
+      "properties": {
+        "srv": {
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.proxyProtocolView": {
+    "name": "mcpanel_proxy_protocol_view",
+    "title": "查看 PROXY protocol 状态",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.proxyProtocolToggle": {
+    "name": "mcpanel_proxy_protocol_set",
+    "title": "设置 PROXY protocol（重启后生效）",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.entryStatus": {
+    "name": "mcpanel_entry_status",
+    "title": "查询单端口入口状态与路由差异",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.entryReconcile": {
+    "name": "mcpanel_entry_reconcile",
+    "title": "对账单端口入口路由",
+    "module": "network"
+  },
+  "McpanelOpsController.instanceMetrics": {
+    "name": "mcpanel_instance_metrics",
+    "title": "查询实例性能历史",
+    "module": "instances",
+    "readOnly": true,
+    "query": {
+      "type": "object",
+      "properties": {
+        "windowMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modpackInspect": {
+    "name": "mcpanel_modpack_inspect",
+    "title": "上传并解析整合包（返回 token）",
+    "module": "software",
+    "uploadPart": "file"
+  },
+  "McpanelOpsController.modpackUploadBegin": {
+    "name": "mcpanel_modpack_upload_begin",
+    "title": "创建整合包分片上传",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "size",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modpackUploadChunk": {
+    "name": "mcpanel_modpack_upload_chunk",
+    "title": "上传整合包分片（base64）",
+    "module": "software",
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "taskId",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "uploadPart": "data"
+  },
+  "McpanelOpsController.modpackUploadCommit": {
+    "name": "mcpanel_modpack_upload_commit",
+    "title": "完成整合包上传校验并解析",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modpackUploadCancel": {
+    "name": "mcpanel_modpack_upload_cancel",
+    "title": "取消整合包上传",
+    "module": "software",
+    "query": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.modpackApply": {
+    "name": "mcpanel_modpack_apply",
+    "title": "将已解析整合包安装到实例（不会启动）",
+    "module": "software",
+    "body": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.proxyGroupsList": {
+    "name": "mcpanel_proxy_group_list",
+    "title": "已纳管代理列表",
+    "module": "network",
+    "readOnly": true
+  },
+  "McpanelOpsController.proxyAttach": {
+    "name": "mcpanel_proxy_attach",
+    "title": "将 body.instanceId 子服挂到路径 id 代理",
+    "module": "network",
+    "body": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instanceId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.syncLinkView": {
+    "name": "mcpanel_sync_link_view",
+    "title": "查看实例同步关系",
+    "module": "automation",
+    "readOnly": true
+  },
+  "McpanelOpsController.syncLinkSave": {
+    "name": "mcpanel_sync_link_save",
+    "title": "建立实例文件同步关系",
+    "module": "automation",
+    "body": {
+      "type": "object",
+      "properties": {
+        "sourceInstanceId": {
+          "type": "string"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "sourceInstanceId",
+        "paths"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "McpanelOpsController.syncLinkDelete": {
+    "name": "mcpanel_sync_link_delete",
+    "title": "解除实例同步关系",
+    "module": "automation"
+  },
+  "McpanelOpsController.syncLinkRun": {
+    "name": "mcpanel_sync_link_run",
+    "title": "立即从来源实例同步文件",
+    "module": "automation"
+  },
+  "McpanelOpsController.batchInstances": {
+    "name": "mcpanel_instance_batch",
+    "title": "批量启停实例（最多 50 个）",
+    "module": "instances",
+    "body": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "start",
+            "stop",
+            "restart",
+            "kill"
+          ]
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "action",
+        "ids"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

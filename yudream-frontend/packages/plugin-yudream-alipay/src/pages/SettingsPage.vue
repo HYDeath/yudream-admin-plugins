@@ -24,6 +24,7 @@ const sectionList: { icon?: string, label: string, value: string }[] = [
 function defaults(config: Partial<AlipayConfig>): AlipayConfig {
   return {
     appId: config.appId || '',
+    sellerId: config.sellerId || '',
     privateKey: config.privateKey || '',
     alipayPublicKey: config.alipayPublicKey || '',
     gatewayUrl: config.gatewayUrl || DEFAULT_GATEWAY_URL,
@@ -87,6 +88,9 @@ onMounted(load)
                 </YdFormItem>
                 <YdFormItem label="AppId" required>
                   <YdInput v-model="form.appId" placeholder="支付宝开放平台应用 AppId" />
+                </YdFormItem>
+                <YdFormItem label="收款账号 UID" required extra="支付宝商家账号的 2088 开头 UID，用于核对支付通知的 seller_id；升级后请补填。">
+                  <YdInput v-model="form.sellerId" placeholder="2088 开头的支付宝账号 UID" />
                 </YdFormItem>
                 <YdFormItem label="签名类型">
                   <YdSelect v-model="form.signType" :options="signOptions" />

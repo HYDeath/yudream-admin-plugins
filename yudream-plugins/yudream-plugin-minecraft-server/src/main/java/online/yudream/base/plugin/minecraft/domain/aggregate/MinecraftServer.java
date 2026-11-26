@@ -18,8 +18,20 @@ public record MinecraftServer(
         List<MinecraftServerSeason> seasons,
         MinecraftServerMap map,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        boolean testServer
 ) {
+
+    public MinecraftServer(String id, String name, String descriptionMarkdown, boolean enabled, int sort,
+                           List<MinecraftServerEndpoint> endpoints, List<MinecraftServerSeason> seasons,
+                           MinecraftServerMap map, long createdAt, long updatedAt) {
+        this(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, map, createdAt, updatedAt, false);
+    }
+
+    public MinecraftServer withTestServer(boolean testServer) {
+        return new MinecraftServer(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, map,
+                createdAt, System.currentTimeMillis(), testServer);
+    }
 
     public MinecraftServer {
         id = id == null || id.isBlank() ? UUID.randomUUID().toString() : id.trim();
@@ -52,12 +64,12 @@ public record MinecraftServer(
                 seasons == null ? this.seasons : seasons,
                 map,
                 createdAt,
-                System.currentTimeMillis()
+                System.currentTimeMillis(), testServer
         );
     }
 
     public MinecraftServer withMap(MinecraftServerMap map) {
-        return new MinecraftServer(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, map, createdAt, System.currentTimeMillis());
+        return new MinecraftServer(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, map, createdAt, System.currentTimeMillis(), testServer);
     }
 
     public List<MinecraftServerEndpoint> enabledEndpoints() {

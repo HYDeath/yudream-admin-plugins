@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
@@ -238,29 +239,29 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
 
   <YdTablePageLayout title="回收站">
     <template #search>
-      <div class="yd-filter-grid" style="--yd-filter-columns: 1">
-        <YdInput v-model="keyword" clearable placeholder="搜索实例名 / 节点 / ID" class="w-full" @keyup.enter="search" />
-        <div class="flex items-center justify-end gap-2">
-          <span class="text-muted-foreground text-xs">
-            保留期由节点配置 trash.retentionDays 控制（默认 14 天，0=永久保留），到期后节点自动永久清除。
-          </span>
+      <YdListToolbar>
+        <template #search><YdInput v-model="keyword" clearable placeholder="搜索实例名 / 节点 / ID" @keyup.enter="search" /></template>
+        <template #actions>
           <YdButton @click="search">
             <YdIcon name="i-ri:search-line" />
             查询
           </YdButton>
-        </div>
-      </div>
+        </template>
+      </YdListToolbar>
+      <span class="text-muted-foreground text-xs">
+        保留期由节点配置 trash.retentionDays 控制（默认 14 天，0=永久保留），到期后节点自动永久清除。
+      </span>
     </template>
             <template #table>
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
       class="mcp-page-gap"
-      
+
       :columns="columns"
       :data="rows"
       row-key="trashId"

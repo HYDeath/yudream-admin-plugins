@@ -15,8 +15,17 @@ public record MinecraftServerDTO(
         MinecraftServerMapDTO map,
         TopologyDTO topology,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        boolean testServer
 ) {
+
+    public MinecraftServerDTO(String id, String name, String descriptionMarkdown, boolean enabled, int sort,
+                              List<EndpointDTO> endpoints, List<SeasonDTO> seasons, SeasonDTO currentSeason,
+                              MinecraftServerStatusDTO status, MinecraftServerMapDTO map, TopologyDTO topology,
+                              long createdAt, long updatedAt) {
+        this(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, currentSeason, status, map, topology,
+                createdAt, updatedAt, false);
+    }
 
     /**
      * The proxy's reported downstream-server list. Absent for a server that is not a proxy, or a

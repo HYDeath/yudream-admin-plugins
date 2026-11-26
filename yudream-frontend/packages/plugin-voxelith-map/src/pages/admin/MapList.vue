@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import type { FileItem, FileUploadRequestOptions, TableColumn, ActionMenuItem } from '@yudream/components'
 import type { ClientJarEntry } from '../../types'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
@@ -684,25 +685,21 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <template>
 
   <YdTablePageLayout title="Voxelith 地图管理">
-      <template #search>
-        <div class="yd-filter-grid" style="--yd-filter-columns: 3">
-            <div class="min-w-0">
-              <YdInput v-model="search" placeholder="搜索地图名称 / 存档名" clearable class="w-full" />
-            </div>
-            <div class="min-w-0">
-              <YdSelect v-model="stateFilter" :options="stateFilterOptions" class="w-full" />
-            </div>
-            <div class="min-w-0">
-              <YdSelect v-model="dimensionFilter" :options="dimensionFilterOptions" class="w-full" />
-            </div>
-            <div class="flex items-center gap-2 md:justify-end">
-              <YdButton size="sm" variant="outline" :disabled="!filtersActive" @click="resetFilters">
-                <YdIcon name="i-mdi:filter-off-outline" />
-                重置筛选
-              </YdButton>
-            </div>
-          </div>
-      </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search><YdInput v-model="search" placeholder="搜索地图名称 / 存档名" clearable /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="stateFilter" :options="stateFilterOptions" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="dimensionFilter" :options="dimensionFilterOptions" />
+        </template>
+        <template #actions>
+          <YdButton size="sm" variant="outline" :disabled="!filtersActive" @click="resetFilters">
+            <YdIcon name="i-mdi:filter-off-outline" />
+            重置筛选
+          </YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
     <template #actions>
       <div class="flex gap-2">
       <YdButton size="sm" variant="outline" @click="openJarLibrary">

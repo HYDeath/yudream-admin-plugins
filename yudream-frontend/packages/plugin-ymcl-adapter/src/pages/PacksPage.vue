@@ -32,20 +32,20 @@ const detailLoading = ref(false)
 const editForm = reactive({ packId: '', name: '', description: '', icon: '', defaultChannel: '' })
 
 const packColumns: TableColumn<PackDoc>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'packId', header: '整合包 ID', minWidth: 180 },
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
   { id: 'versionCount', header: '版本数', width: 90 },
   { id: 'latest', header: '最新版本', minWidth: 140 },
 ]
 
 const versionColumns: TableColumn<PackVersionSummary>[] = [
-  { accessorKey: 'version', header: '版本', minWidth: 140 },
+  { fixed: 'left', accessorKey: 'version', header: '版本', minWidth: 140 },
   { accessorKey: 'channel', header: '渠道', width: 100 },
   { id: 'releasedAt', header: '发布时间', width: 180 },
 ]
 
 const fileColumns: TableColumn<ManifestFileEntry>[] = [
-  { accessorKey: 'path', header: '文件路径', minWidth: 240 },
+  { fixed: 'left', accessorKey: 'path', header: '文件路径', minWidth: 240 },
   { accessorKey: 'sha512', header: 'sha512', width: 130 },
   { accessorKey: 'size', header: '大小', width: 100 },
   { accessorKey: 'policy', header: '策略', width: 100 },
@@ -150,7 +150,7 @@ async function publishFile() {
   if (!base || !deltaFile.value || publishing.value) return
   publishing.value = true
   try {
-    await createYmclApi(props.sdk).publishFile(base.packId, base.version, deltaVersion.value.trim(), deltaPath.value.trim(), deltaFile.value)
+    await createYmclApi(props.sdk).publishFile(base.packId, base.version, deltaVersion.value.trim(), deltaPath.value.trim(), deltaFile.value, activeVersions.value.find(row => row.version === base.version)?.channel || 'stable', versionFiles.value.find(row => row.path === deltaPath.value.trim()))
     toast.success('新版本已保存')
     manifestDrawer.value = false
     if (activePack.value) await openVersions(activePack.value)
@@ -163,7 +163,7 @@ async function publishFile() {
 async function openManifest(row: PackVersionSummary) {
   deltaFile.value = undefined
   deltaVersion.value = ''
-  deltaPath.value = '' 
+  deltaPath.value = ''
   if (!activePack.value) {
     return
   }
@@ -174,7 +174,7 @@ async function openManifest(row: PackVersionSummary) {
     const doc = await model.rawGet<Record<string, unknown>>(
       `/mip/api/packs/${encodeURIComponent(activePack.value.packId)}/manifest/${encodeURIComponent(row.version)}`,
     )
-    versionDetail.value = doc
+    versionDetail.value = doc.manifest ? doc : { manifest: doc }
   }
   catch (error) {
     versionDetail.value = null
@@ -256,6 +256,7 @@ const fileActions: ActionMenuItem<ManifestFileEntry>[] = [
           <template #cell-name="{ row }">
             <div class="ymcl-pack-name">
               <span>{{ row.original.name || '-' }}</span>
+              <YdTag v-if="row.original.testOnly" variant="secondary">测试客户端 · 需授权</YdTag>
               <span v-if="row.original.description" class="ymcl-muted">{{ row.original.description }}</span>
             </div>
           </template>

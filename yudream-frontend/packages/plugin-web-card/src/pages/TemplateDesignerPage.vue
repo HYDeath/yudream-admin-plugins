@@ -98,12 +98,12 @@ const draftSignature = computed(() => JSON.stringify({
 const previewIsCurrent = computed(() => Boolean(preview.value) && lastPreviewSignature.value === draftSignature.value)
 
 const templateColumns: TableColumn<CardTemplate>[] = [
-  { accessorKey: 'name', header: '模板名称', minWidth: 220 },
+  { fixed: 'left', accessorKey: 'name', header: '模板名称', minWidth: 220 },
   { accessorKey: 'siteId', header: '站点', minWidth: 180 },
   { id: 'updatedAt', header: '更新时间', width: 180 },
 ]
 const versionColumns: TableColumn<TemplateVersion>[] = [
-  { accessorKey: 'version', header: '版本', width: 80 },
+  { fixed: 'left', accessorKey: 'version', header: '版本', width: 80 },
   { accessorKey: 'origin', header: '来源', width: 100 },
   { accessorKey: 'summary', header: '变更说明', minWidth: 300 },
   { id: 'status', header: '状态', width: 120 },
@@ -443,7 +443,7 @@ const versionActions: ActionMenuItem<unknown>[] = [
           <YdTag>{{ templateTotal }} 个模板</YdTag>
         </div>
         <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
-          
+
           row-key="id"
           table-root-class="rounded-lg overflow-hidden"
           table-class="min-w-[760px]"
@@ -577,7 +577,7 @@ const versionActions: ActionMenuItem<unknown>[] = [
       :footer="false"
     >
       <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
-        
+
         row-key="id"
         table-root-class="rounded-lg overflow-hidden"
         table-class="min-w-[860px]"

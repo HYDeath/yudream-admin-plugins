@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, YdTablePageAction } from '@yudream/components'
 import type { ProjectProgressModel } from '../composables/useProjectProgress'
-import { YdPagination, YdResponsiveEnhancedTable, YdSelect } from '@yudream/components'
+import { YdPagination, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, reactive, watch } from 'vue'
 
 interface MemberCheckInRow { userId: string, total: number, image: number, file: number, location: number, minecraft: number, lastAt: number }
@@ -55,7 +56,12 @@ async function selectProject(projectId: unknown) {
 <template>
   <YdTablePageLayout title="打卡统计" :stats-default-expanded="true" :actions="pageActions">
     <template #search>
-      <YdSelect :model-value="model.selectedProjectId" :options="projectOptions" placeholder="选择项目" class="pp-project-select" @update:model-value="selectProject" />
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" :model-value="model.selectedProjectId" :options="projectOptions" placeholder="选择项目" @update:model-value="selectProject" />
+        </template>
+      </YdListToolbar>
     </template>
 
     <template #stats>

@@ -10,7 +10,7 @@ const router = useRouter()
 const modal = useYdModal()
 
 const columns: TableColumn<MinecraftServer>[] = [
-  { accessorKey: 'name', header: '服务器', width: 240 },
+  { fixed: 'left', accessorKey: 'name', header: '服务器', width: 240 },
   { id: 'status', header: '状态', width: 110 },
   { accessorKey: 'sort', header: '排序', width: 80 },
 ]

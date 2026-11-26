@@ -9,6 +9,7 @@
 #   YUDREAM_MARKET_URL            宿主根地址，如 https://yudream.example.com
 #   YUDREAM_MARKET_API_KEY        具备 platform:plugin-market-source:upload 的 API Key
 #   YUDREAM_MARKET_RELEASE_NOTES  可选，覆盖 store.json / 单行发布说明
+#   YUDREAM_MARKET_RESOLVE        可选，curl host:port:address 映射，供内网 Runner 访问同域市场
 # 分类/标签/许可证写在各插件 store.json，不要配仓库级 CI 变量。
 #   DRY_RUN                       非空时只打印将要发布的条目，不请求
 #
@@ -166,6 +167,8 @@ PY
     -H "X-API-Key: $YUDREAM_MARKET_API_KEY" \
     -H "Accept: application/json" \
     -F "file=@$jar_path"
+  # 保留 URL、Host 与 TLS 校验域名，仅覆盖连接地址，避免内网 Runner 依赖 NAT 回环。
+  [ -z "${YUDREAM_MARKET_RESOLVE:-}" ] || set -- "$@" --resolve "$YUDREAM_MARKET_RESOLVE"
   [ -z "$notes" ] || set -- "$@" -F "releaseNotes=$notes"
   [ -z "$category" ] || set -- "$@" -F "category=$category"
   [ -z "$tags" ] || set -- "$@" -F "tags=$tags"

@@ -1,5 +1,6 @@
 package online.yudream.base.plugin.mcwiki.interfaces;
 
+import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -17,6 +18,12 @@ public final class McWikiPublicController {
     public McWikiPublicController(PublishedWikiQueryService query,WikiAssetService assets,WikiIconRenderer icons,online.yudream.base.plugin.mcwiki.infrastructure.RenderAssetStore renders){this.query=query;this.assets=assets;this.icons=icons;this.renders=renders;}
     @PluginHttpEndpoint(method="GET",path="/public/meta")
     public PluginHttpResponse meta(){return PluginHttpResponse.ok(query.meta());}
+    /**
+     * 渲染资产版本号，供公开页给图标地址拼 &amp;v= 做缓存失效。
+     * 只暴露 updated/updatedAt —— 完整元信息（commit、文件明细）属于管理面。
+     */
+    @PluginHttpEndpoint(method="GET",path="/public/renders")
+    public PluginHttpResponse rendersMeta(){return renders.meta().map(m->PluginHttpResponse.ok(Map.of("updated",true,"updatedAt",String.valueOf(m.updatedAt())))).orElseGet(()->PluginHttpResponse.ok(Map.of("updated",false)));}
     @PluginHttpEndpoint(method="GET",path="/public/recipes")
     public PluginHttpResponse recipes(PluginHttpRequest request){var page=query.recipes(first(request,"version"),first(request,"keyword"),number(request,"page",1),number(request,"size",24));return PluginHttpResponse.ok(Map.of("records",page.records(),"total",page.total()));}
     @PluginHttpEndpoint(method="GET",path="/public/items")
@@ -30,16 +37,36 @@ public final class McWikiPublicController {
     @PluginHttpEndpoint(method="GET",path="/public/icon")
     public PluginHttpResponse icon(PluginHttpRequest request){
         String id=required(first(request,"id"),"id"); int size=icons.clampSize(sizeParam(request));
+        // 带 v（资产版本）说明前端知道自己在看哪一版，可以放宽缓存；不带则保持短缓存，
+        // 否则一次一键更新后用户会长期看到旧图。这里不设 immutable —— 清理/重渲染后仍需可失效。
+        Map<String,String> cache=first(request,"v")==null||first(request,"v").isBlank()
+                ?Map.of("Cache-Control","public, max-age=300")
+                :Map.of("Cache-Control","public, max-age=86400");
         Optional<Map<String,Object>> textures=query.itemTextures(first(request,"version"),id);
         if(textures.isEmpty())return PluginHttpResponse.rawJson(404,Map.of("message","物品不存在或尚无已发布版本"));
         String kind=String.valueOf(textures.get().getOrDefault("kind","item"));
         Optional<byte[]> rendered=renders.render(id,kind).flatMap(bytes->icons.scaleRender(bytes,size));
-        if(rendered.isPresent())return rendered.map(bytes->new PluginHttpResponse(200,Map.of("Cache-Control","public, max-age=300"),"image/png",bytes,false)).orElseThrow();
+        if(rendered.isPresent())return rendered.map(bytes->new PluginHttpResponse(200,cache,"image/png",bytes,false)).orElseThrow();
         String version=String.valueOf(textures.get().get("version"));
         @SuppressWarnings("unchecked") List<String> layers=(List<String>)textures.get().getOrDefault("iconLayers",List.of());
         Optional<byte[]> png=layers.isEmpty()?Optional.empty():icons.renderLayers(version,layers,size);
-        if(png.isEmpty()){Object key=textures.get().get("textureKey");if(key==null)return PluginHttpResponse.rawJson(404,Map.of("message","该物品没有可用贴图，请先在版本管理中一键更新渲染资产"));png=icons.renderSingle(version,String.valueOf(key),size);}
-        return png.map(bytes->new PluginHttpResponse(200,Map.of("Cache-Control","public, max-age=300"),"image/png",bytes,false)).orElseGet(()->PluginHttpResponse.rawJson(404,Map.of("message","贴图文件缺失")));
+        // textureKey 为空时不再直接 404：走到占位图，前端布局才不会塌。
+        if(png.isEmpty()){Object key=textures.get().get("textureKey");if(key!=null)png=icons.renderSingle(version,String.valueOf(key),size);}
+        return png.map(bytes->new PluginHttpResponse(200,cache,"image/png",bytes,false)).orElseGet(this::placeholder);
+    }
+
+    /**
+     * 缺图占位：返回 200 + 半透明方块，并禁止缓存。
+     * 返回 404 会让前端 <img> 破图、移动端留白，比一张占位图糟得多；
+     * no-store 保证资产补上之后刷新即可见到真图。
+     */
+    private PluginHttpResponse placeholder(){
+        try(InputStream input=McWikiPublicController.class.getResourceAsStream("/renders/placeholder/item.png")){
+            if(input==null)return PluginHttpResponse.rawJson(404,Map.of("message","该物品暂无渲染图"));
+            return new PluginHttpResponse(200,Map.of("Cache-Control","no-store, must-revalidate"),"image/png",input.readAllBytes(),false);
+        }catch(java.io.IOException ignored){
+            return PluginHttpResponse.rawJson(404,Map.of("message","该物品暂无渲染图"));
+        }
     }
     /** 原始贴图文件：version 可省略（默认已发布版本）；size 传像素尺寸时按最近邻缩放输出。 */
     @PluginHttpEndpoint(method="GET",path="/public/assets/file")

@@ -83,6 +83,41 @@ class RiskMonitorServiceTest {
         assertEquals(1, documents.values("risk-check-log").size());
     }
 
+    @Test void flushesLowTrafficGroupsAndDeduplicatesModelFindingsWithAccurateMuteFailure() {
+        var documents = new InMemoryDocuments(); var policies = new AutomationPolicyService(documents);
+        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+                List.of(), List.of(), false, true, "", "", true, 5, 60, true, false, List.of(), true, 50, 600, 90, 86400, "alert-group"));
+        var groups = new ArrayList<PluginMessageRequest>(); var calls = new AtomicInteger();
+        var framework = frameworkWithAi(new AtomicReference<>(), "[{\"index\":1,\"confidence\":95},{\"index\":1,\"confidence\":95},{\"index\":999,\"confidence\":99}]",
+                (method, payload) -> { calls.incrementAndGet(); throw new IllegalStateException("禁言接口不可用"); }, groups, new ArrayList<>());
+        try (var monitor = new RiskMonitorService(policies, documents, framework, new GroupModerationService(framework))) {
+            monitor.handle(event("12345", "少量风险发言"));
+            assertEquals(0, calls.get());
+            monitor.flush(System.currentTimeMillis() + 60_001);
+            assertEquals(1, calls.get()); assertEquals(1, groups.size());
+            assertTrue(groups.getFirst().content().content().contains("禁言失败"));
+            assertTrue(!groups.getFirst().content().content().contains("已禁言"));
+            assertEquals(1, documents.values("risk-check-log").getFirst().get("riskyCount"));
+            assertEquals("ACTION_FAILED", documents.values("risk-check-log").getFirst().get("status"));
+        }
+    }
+    @Test void closeCancelsPendingInspectionAndStopsActions() {
+        var documents = new InMemoryDocuments(); var policies = new AutomationPolicyService(documents);
+        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+                List.of(), List.of(), false, true, "", "", true, 5, 60, true, false, List.of(), true, 50, 600, 90, 86400, "alert-group"));
+        var ai = new CompletableFuture<online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse>();
+        var rawCalls = new AtomicInteger(); var groups = new ArrayList<PluginMessageRequest>();
+        var delegate = frameworkWithAi(new AtomicReference<>(), "[]", (m,p) -> rawCalls.incrementAndGet(), groups, new ArrayList<>());
+        var framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{FrameworkServices.class}, (p,m,args) -> {
+            if (m.getName().equals("ai")) return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.ai.PluginAiService.class}, (a,b,c) -> ai);
+            return m.invoke(delegate,args);
+        });
+        var monitor = new RiskMonitorService(policies, documents, framework, new GroupModerationService(framework));
+        monitor.handle(event("12345", "一条消息")); monitor.flush(System.currentTimeMillis() + 60_001); monitor.close();
+        assertTrue(ai.isCancelled());
+        ai.complete(new online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse("[{\"index\":1,\"confidence\":99}]", List.of()));
+        assertEquals(0, rawCalls.get()); assertTrue(groups.isEmpty());
+    }
     private PluginEvent event(String userId, String content) {
         return new PluginEvent("", "message_receive", "milky", userId, "777",
                 content, null, null, Map.of(), "message_receive", Map.of(), "connection-a", "self-a", null);

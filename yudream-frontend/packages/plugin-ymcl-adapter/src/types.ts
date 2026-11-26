@@ -104,6 +104,11 @@ export interface PageDescriptor {
 
 export interface DataSourceDescriptor {
   id: string
+  title?: string
+  name?: string
+  label?: string
+  provider_code?: string
+  source_code?: string
   schema_version?: number
   cache_ttl?: number
 }
@@ -124,6 +129,7 @@ export interface PackVersionSummary {
 }
 
 export interface PackDoc {
+  testOnly?: boolean
   packId: string
   name?: string
   description?: string
@@ -192,6 +198,7 @@ export interface ServerBinding {
 }
 
 export interface ServerView {
+  testServer?: boolean
   serverId?: string
   name?: string
   mcAddress?: string
@@ -214,11 +221,52 @@ export interface HomeCard {
   [key: string]: unknown
 }
 
+export interface DomainAnnouncement {
+	id: string
+	title: string
+	summary: string
+	body: string
+	published: boolean
+	pinned: boolean
+	publishedAt: string
+	updatedAt: string
+}
+
 export interface HomeConfig {
   schemaVersion?: number
   locked?: boolean
   cards?: HomeCard[]
+  landing?: DomainHomeConfig
   updatedAt?: string
+  [key: string]: unknown
+}
+
+/** 管理员在插件管理页发布的域首页；保留所有扩展字段。 */
+export interface DomainHomeConfig {
+  enabled?: boolean
+  title?: string
+  description?: string
+  copyMode?: 'shared' | 'individual'
+  slides?: { id: string, image?: string, video?: string, title?: string, description?: string, [key: string]: unknown }[]
+  interval?: number
+  overlay?: number
+  focusSources?: string[]
+  featuredServerId?: string
+  music?: { url?: string, title?: string, autoplay?: boolean, volume?: number }
+  [key: string]: unknown
+}
+
+export interface DomainHomeDraft extends DomainHomeConfig {
+  enabled: boolean
+  title: string
+  description: string
+  copyMode: 'shared' | 'individual'
+  slides: { id: string, image: string, video: string, title: string, description: string, [key: string]: unknown }[]
+  interval: number
+  overlay: number
+  focusSources: string[]
+  featuredServerId: string
+  music: { url: string, title: string, autoplay: boolean, volume: number, [key: string]: unknown }
 }
 
 /**
@@ -395,4 +443,88 @@ export interface DownloadPlayerView {
   lastSeenAt: number
   lastCategory?: string | null
   lastSource?: string | null
+}
+export interface PdsSettings {
+  enabled: boolean
+  storageEnabled: boolean
+  domainId: string
+  driveId: string
+  parentFileId: string
+  folderName: string
+  publicOrigin: string
+  maxObjectBytes: number
+  additionalSourceHosts: string[]
+  credentialConfigured: boolean
+  proxy: {
+    enabled: boolean
+    active: boolean
+    auth: 'token' | 'public'
+    maxPending: number
+    curseforgeCredentialConfigured: boolean
+  }
+}
+
+export interface PdsSettingsUpdate {
+  enabled: boolean
+  domainId: string
+  driveId: string
+  parentFileId: string
+  folderName: string
+  publicOrigin: string
+  maxObjectBytes: number
+  additionalSourceHosts: string[]
+  apiKey?: string
+  clearApiKey?: boolean
+  proxy: {
+    enabled: boolean
+    auth: 'token' | 'public'
+    maxPending: number
+    curseforgeApiKey?: string
+    clearCurseforgeApiKey?: boolean
+  }
+}
+
+export type PdsCacheStatus = 'pending' | 'resolving' | 'syncing' | 'ready' | 'failed' | 'blocked'
+export interface PdsCacheCounts {
+  total: number
+  counts: Record<PdsCacheStatus, number>
+  readyBytes: number
+  queued: number
+  active: number
+  retrying: number
+  stopped: number
+  queueLimit?: number
+}
+export interface PdsCacheSummary {
+  enabled: boolean
+  proxyEnabled: boolean
+  objects: PdsCacheCounts
+  resources: PdsCacheCounts | null
+  downloads: { requests: number, hits: number, fallbacks: number, since: string }
+  trafficAvailable: boolean
+  generatedAt: string
+}
+export interface PdsCacheEntry {
+  id?: string
+  sha512?: string
+  provider?: 'modrinth' | 'curseforge'
+  type?: string
+  title?: string
+  projectId?: string
+  versionId?: string
+  filename?: string
+  size?: number
+  expectedSize?: number
+  status: PdsCacheStatus
+  attempts: number
+  error?: string
+  updatedAt: string
+  nextAttemptAt?: string
+  categoryPath?: string
+}
+export interface PdsCachePage {
+  items: PdsCacheEntry[]
+  total: number
+  page: number
+  size: number
 }

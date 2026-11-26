@@ -47,7 +47,8 @@ public class MinecraftServerWebAssembler {
                 request.enabled(),
                 request.sort(),
                 request.endpoints() == null ? java.util.List.of() : request.endpoints().stream().map(this::toCmd).toList(),
-                request.seasons() == null ? java.util.List.of() : request.seasons().stream().map(this::toCmd).toList()
+                request.seasons() == null ? java.util.List.of() : request.seasons().stream().map(this::toCmd).toList(),
+                request.testServer()
         );
     }
 
@@ -154,7 +155,8 @@ public class MinecraftServerWebAssembler {
                 dto.map() == null ? null : new MinecraftServerRes.MapRes(dto.map().fileId(), dto.map().originalName(), dto.map().publicAccess(), dto.map().externalUrl()),
                 toRes(dto.topology()),
                 dto.createdAt(),
-                dto.updatedAt()
+                dto.updatedAt(),
+                dto.testServer()
         );
     }
 

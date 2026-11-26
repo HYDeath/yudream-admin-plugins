@@ -20,6 +20,7 @@ run_step "plugin maven boundary validation" "ci/verify-plugin-maven-boundary.sh"
 run_step "plugin dependency acyclic validation" "ci/verify-plugin-dependency-acyclic.sh"
 run_step "plugin development conformance validation" "ci/verify-plugin-development-conformance.sh"
 run_step "plugin publish pipeline validation" "ci/verify-plugin-publish-pipeline.sh"
+run_step "plugin store catalog validation" "ci/verify-plugin-store-catalog.sh"
 run_step "core npm contract reinstall validation" "ci/verify-core-npm-contracts.sh"
 run_step "docs independence validation" "ci/verify-doc-independence.sh"
 

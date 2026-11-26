@@ -34,10 +34,15 @@ public class AiChatbotMessageLogService {
         this.documents = Objects.requireNonNull(documents, "documents");
     }
 
-    public record LoggedMessage(String userId, String nickname, String content, long occurredAt) { }
+    public record LoggedMessage(String userId, String nickname, String content, long occurredAt, String messageId) {
+        public LoggedMessage(String userId, String nickname, String content, long occurredAt) { this(userId, nickname, content, occurredAt, ""); }
+    }
 
     /** 记录一条群消息并按需清理过期数据（每群 30 分钟最多全量清理一次）。 */
     public void log(String connectionId, String channelId, String userId, String nickname, String content) {
+        log(connectionId, channelId, userId, nickname, content, "");
+    }
+    public void log(String connectionId, String channelId, String userId, String nickname, String content, String messageId) {
         if (connectionId == null || channelId == null || userId == null || content == null || content.isBlank()) {
             return;
         }
@@ -53,6 +58,7 @@ public class AiChatbotMessageLogService {
         document.put("nickname", nickname == null ? "" : nickname);
         document.put("content", text.substring(0, Math.min(text.length(), MAX_CONTENT_LENGTH)));
         document.put("occurredAt", now);
+        document.put("messageId", messageId == null ? "" : messageId);
         try {
             documents.save(COLLECTION, String.valueOf(document.get("id")), document);
             purgeExpired(connectionId, channelId, now);
@@ -94,7 +100,7 @@ public class AiChatbotMessageLogService {
                 continue;
             }
             result.add(new LoggedMessage(String.valueOf(row.get("userId")),
-                    row.get("nickname") == null ? "" : String.valueOf(row.get("nickname")), content, occurredAt));
+                    row.get("nickname") == null ? "" : String.valueOf(row.get("nickname")), content, occurredAt, row.get("messageId") == null ? "" : String.valueOf(row.get("messageId"))));
         }
         return result;
     }

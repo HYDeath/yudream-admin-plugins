@@ -10,7 +10,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
 <artifactId>yudream-plugin-todo</artifactId>
-    <version>1.4.37</version>
+    <version>1.4.38</version>
 
     <build>
         <resources>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { ActionMenuItem, TableColumn, YdTablePageAction } from '@yudream/components'
 import type { ProjectProgressModel } from '../composables/useProjectProgress'
@@ -63,7 +64,12 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <template>
   <YdTablePageLayout title="工作细节" :actions="pageActions">
     <template #search>
-      <YdSelect :model-value="model.selectedProjectId" :options="projectOptions" placeholder="选择项目" class="pp-project-select" @update:model-value="selectProject" />
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" :model-value="model.selectedProjectId" :options="projectOptions" placeholder="选择项目" @update:model-value="selectProject" />
+        </template>
+      </YdListToolbar>
     </template>
 
     <template #table>

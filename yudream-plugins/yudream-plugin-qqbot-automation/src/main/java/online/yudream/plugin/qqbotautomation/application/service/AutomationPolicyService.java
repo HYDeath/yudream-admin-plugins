@@ -3,8 +3,9 @@ package online.yudream.plugin.qqbotautomation.application.service;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.plugin.qqbotautomation.application.dto.AutomationPolicy;
 import online.yudream.plugin.qqbotautomation.application.dto.AutomationPolicyOverride;
+import online.yudream.plugin.qqbotautomation.application.dto.MuteLevel;
+import online.yudream.plugin.qqbotautomation.application.dto.CommunitySettings;
 
-import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +57,7 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), safe(policy.riskAlertAdminUserIds()),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                text(policy.riskAlertGroupChannelId()), policy.websiteApprovalRequired());
+                text(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
         validateEffective(normalized);
         documents.save(DEFAULT_COLLECTION, normalized.connectionId(), toDocument(normalized));
         return normalized;
@@ -187,7 +188,9 @@ public class AutomationPolicyService {
                 value(override.riskMuteHighConfidence(), defaults.riskMuteHighConfidence()),
                 value(override.riskMuteHighSeconds(), defaults.riskMuteHighSeconds()),
                 value(override.riskAlertGroupChannelId(), defaults.riskAlertGroupChannelId()),
-                value(override.websiteApprovalRequired(), defaults.websiteApprovalRequired()));
+                value(override.muteCommandEnabled(), defaults.muteCommandEnabled()),
+                value(override.muteCommandLevels(), defaults.muteCommandLevels()),
+                value(override.community(), defaults.community()), value(override.websiteApprovalRequired(), defaults.websiteApprovalRequired()));
     }
 
     private List<AutomationPolicyOverride> mergedOverrides(String connectionId) {
@@ -258,7 +261,9 @@ public class AutomationPolicyService {
                 longValue(document.get("riskMuteLowSeconds"), defaults.riskMuteLowSeconds()),
                 integer(document.get("riskMuteHighConfidence"), defaults.riskMuteHighConfidence()),
                 longValue(document.get("riskMuteHighSeconds"), defaults.riskMuteHighSeconds()),
-                text(document.get("riskAlertGroupChannelId")), bool(document.get("websiteApprovalRequired"), false));
+                text(document.get("riskAlertGroupChannelId")),
+                bool(document.get("muteCommandEnabled"), false), muteLevels(document.get("muteCommandLevels")),
+                CommunitySettings.from(document.get("community")), bool(document.get("websiteApprovalRequired"), false));
     }
 
     private AutomationPolicyOverride overrideFromDocument(Map<String, Object> document) {
@@ -274,7 +279,9 @@ public class AutomationPolicyService {
                 nullableBoolean(document.get("riskMuteEnabled")), nullableInteger(document.get("riskMuteLowConfidence")),
                 nullableLong(document.get("riskMuteLowSeconds")), nullableInteger(document.get("riskMuteHighConfidence")),
                 nullableLong(document.get("riskMuteHighSeconds")),
-                nullableText(document.get("riskAlertGroupChannelId")), nullableBoolean(document.get("websiteApprovalRequired")));
+                nullableText(document.get("riskAlertGroupChannelId")),
+                nullableBoolean(document.get("muteCommandEnabled")), muteLevels(document.get("muteCommandLevels")),
+                document.get("community") == null ? null : CommunitySettings.from(document.get("community")), nullableBoolean(document.get("websiteApprovalRequired")));
     }
 
     private AutomationPolicyOverride normalize(AutomationPolicyOverride policy) {
@@ -286,7 +293,7 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), nullableList(policy.riskAlertAdminUserIds()),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                nullableText(policy.riskAlertGroupChannelId()), policy.websiteApprovalRequired());
+                nullableText(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
     }
 
     private Map<String, Object> toDocument(AutomationPolicy policy) {
@@ -315,6 +322,9 @@ public class AutomationPolicyService {
         value.put("riskMuteHighConfidence", policy.riskMuteHighConfidence());
         value.put("riskMuteHighSeconds", policy.riskMuteHighSeconds());
         value.put("riskAlertGroupChannelId", policy.riskAlertGroupChannelId());
+        value.put("muteCommandEnabled", policy.muteCommandEnabled());
+        value.put("muteCommandLevels", levelDocuments(policy.muteCommandLevels()));
+        value.put("community", policy.community().toDocument());
         value.put("websiteApprovalRequired", policy.websiteApprovalRequired());
         value.put("updatedAt", System.currentTimeMillis());
         return value;
@@ -346,18 +356,19 @@ public class AutomationPolicyService {
         put(value, "riskMuteHighConfidence", policy.riskMuteHighConfidence());
         put(value, "riskMuteHighSeconds", policy.riskMuteHighSeconds());
         put(value, "riskAlertGroupChannelId", policy.riskAlertGroupChannelId());
+        put(value, "muteCommandEnabled", policy.muteCommandEnabled());
+        if (policy.muteCommandLevels() != null) value.put("muteCommandLevels", levelDocuments(policy.muteCommandLevels()));
+        if (policy.community() != null) value.put("community", policy.community().toDocument());
         put(value, "websiteApprovalRequired", policy.websiteApprovalRequired());
         value.put("updatedAt", System.currentTimeMillis());
         return value;
     }
 
     private void validateEffective(AutomationPolicy policy) {
-        if (policy.mediaEnabled() && policy.mediaProviderEndpoint() != null && !policy.mediaProviderEndpoint().isBlank()) {
-            try {
-                URI.create(policy.mediaProviderEndpoint().trim());
-            } catch (IllegalArgumentException exception) {
-                throw new IllegalArgumentException("Media provider endpoint is invalid", exception);
-            }
+        if (policy.muteCommandLevels().isEmpty() || policy.muteCommandLevels().size() > 10
+                || policy.muteCommandLevels().stream().map(MuteLevel::level).distinct().count() != policy.muteCommandLevels().size()
+                || policy.muteCommandLevels().stream().noneMatch(level -> level.level() == 1)) {
+            throw new IllegalArgumentException("请配置 1-10 个不重复的禁言等级，且必须包含默认的 1 级");
         }
         if (policy.riskBatchSize() < 5 || policy.riskBatchSize() > 100) {
             throw new IllegalArgumentException("风险监测送检条数需在 5-100 之间");
@@ -370,8 +381,9 @@ public class AutomationPolicyService {
         if (policy.riskMuteLowConfidence() > policy.riskMuteHighConfidence()) {
             throw new IllegalArgumentException("禁言低档置信度不能高于高档置信度");
         }
-        if (policy.riskMuteLowSeconds() < 0 || policy.riskMuteHighSeconds() < 0) {
-            throw new IllegalArgumentException("禁言时长不能为负数");
+        if (policy.riskMuteLowSeconds() < 0 || policy.riskMuteHighSeconds() < 0
+                || policy.riskMuteLowSeconds() > MuteLevel.MAX_SECONDS || policy.riskMuteHighSeconds() > MuteLevel.MAX_SECONDS) {
+            throw new IllegalArgumentException("自动禁言时长需在 0-2592000 秒（30 天）之间");
         }
         if (policy.riskAlertGroup() && (policy.riskAlertGroupChannelId() == null || policy.riskAlertGroupChannelId().isBlank())) {
             throw new IllegalArgumentException("开启群告警时必须指定推送群");
@@ -386,7 +398,21 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), policy.riskAlertAdminUserIds(),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                policy.riskAlertGroupChannelId(), policy.websiteApprovalRequired());
+                policy.riskAlertGroupChannelId(), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
+    }
+
+    private List<MuteLevel> muteLevels(Object value) {
+        if (value == null) return null;
+        if (!(value instanceof List<?> levels)) throw new IllegalArgumentException("禁言等级必须是列表");
+        return levels.stream().map(item -> {
+            if (item instanceof MuteLevel level) return level;
+            if (!(item instanceof Map<?, ?> level)) throw new IllegalArgumentException("禁言等级格式无效");
+            return new MuteLevel(integer(level.get("level"), 0), integer(level.get("minSeconds"), 0), integer(level.get("maxSeconds"), 0));
+        }).toList();
+    }
+
+    private List<Map<String, Object>> levelDocuments(List<MuteLevel> levels) {
+        return levels.stream().map(level -> Map.<String, Object>of("level", level.level(), "minSeconds", level.minSeconds(), "maxSeconds", level.maxSeconds())).toList();
     }
 
     private <T> T value(T override, T fallback) {

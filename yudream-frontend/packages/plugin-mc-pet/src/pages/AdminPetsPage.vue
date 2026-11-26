@@ -13,7 +13,7 @@ const model = usePetAdmin(props.sdk)
 const { loading, acting, records, pager, detail, detailVisible } = model
 
 const columns: TableColumn<PetAdminItem>[] = [
-  { accessorKey: 'userId', header: '用户', width: 200 },
+  { fixed: 'left', accessorKey: 'userId', header: '用户', width: 200 },
   { id: 'mode', header: '偏好模式', width: 110 },
   { id: 'source', header: '皮肤来源', width: 160 },
   { id: 'size', header: '尺寸', width: 90 },

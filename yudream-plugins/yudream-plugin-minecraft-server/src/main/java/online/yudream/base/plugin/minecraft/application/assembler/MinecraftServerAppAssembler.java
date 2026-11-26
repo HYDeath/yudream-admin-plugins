@@ -50,7 +50,8 @@ public class MinecraftServerAppAssembler {
                 server.map() == null ? null : toDTO(server.map()),
                 toDTO(topology),
                 server.createdAt(),
-                server.updatedAt()
+                server.updatedAt(),
+                server.testServer()
         );
     }
 
@@ -79,7 +80,7 @@ public class MinecraftServerAppAssembler {
         if (dto.map() == null) {
             return dto;
         }
-        MinecraftServerMapDTO map = dto.map().publicAccess() ? dto.map() : dto.map().withoutExternalUrl();
+        MinecraftServerMapDTO map = dto.map().publicAccess() && !dto.testServer() ? dto.map() : dto.map().withoutExternalUrl();
         return new MinecraftServerDTO(
                 dto.id(),
                 dto.name(),
@@ -93,7 +94,8 @@ public class MinecraftServerAppAssembler {
                 map,
                 dto.topology(),
                 dto.createdAt(),
-                dto.updatedAt()
+                dto.updatedAt(),
+                dto.testServer()
         );
     }
 

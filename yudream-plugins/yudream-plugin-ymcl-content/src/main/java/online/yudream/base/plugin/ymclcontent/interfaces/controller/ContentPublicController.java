@@ -15,6 +15,9 @@ import java.util.Map;
  * YMCL 内容分发公开端点（匿名，wrapResult=false）。
  * 消费方：YMCL 启动器 helpers/ymcl-content.ts（公告/指引/在线内容）。
  * 路径前缀：/api/plugins/ymcl-content/v1/content/**、/api/plugins/ymcl-content/v1/catalog
+ *
+ * 路由：宿主 pathMatches 要求段数完全一致，所以 /v1/content/{kind}（3 段）与
+ * /v1/content/{kind}/categories（4 段）互不吞并，注册顺序无关。
  */
 public class ContentPublicController {
 
@@ -24,10 +27,7 @@ public class ContentPublicController {
         this.content = content;
     }
 
-    /**
-     * 单分类列表：GET /v1/content/{guides|updates|online}?category=notice。
-     * category 省略或空白 = 不按分类过滤（向后兼容）；传 {@code __none__} 只看未分类。
-     */
+    /** 单分类列表：GET /v1/content/{guides|updates|online}?category=。 */
     @PluginHttpEndpoint(method = "GET", path = "/v1/content/{kind}", wrapResult = false)
     public PluginHttpResponse listByKind(PluginHttpRequest request) {
         String kind = UpdateHttpSupport.segmentAfter(request.path(), "content", 0);
@@ -40,6 +40,7 @@ public class ContentPublicController {
                     "kind", kind == null ? "" : kind,
                     "supported", ContentDistributionService.KINDS));
         }
+        // 空串与省略同义 = 不过滤；__none__ = 只取未分类
         String category = UpdateHttpSupport.firstQuery(request, "category");
         List<Map<String, Object>> records = new ArrayList<>();
         for (var record : content.listVisibleByKind(kind, category)) {
@@ -48,17 +49,15 @@ public class ContentPublicController {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("apiVersion", ContentDistributionService.API_VERSION);
         payload.put("kind", kind);
-        // 回显过滤值便于排查；null 表示本次未按分类过滤
-        payload.put("category", category == null ? "" : category);
+        payload.put("category", category == null ? "" : category.trim());
         payload.put("records", records);
         payload.put("total", records.size());
         return PluginHttpResponse.rawJson(200, payload);
     }
 
     /**
-     * 分类清单：GET /v1/content/{kind}/categories。
-     * 段数（4）与 listByKind（3）不同，宿主 pathMatches 要求段数相等，
-     * 不会把 /categories 误解析成 kind，故无需退回 /v1/categories/{kind}。
+     * 某 kind 下出现过的分类：GET /v1/content/{kind}/categories。
+     * 返回 [{id,title,count}]，未分类不进清单（空串在查询里表示「不过滤」）。
      */
     @PluginHttpEndpoint(method = "GET", path = "/v1/content/{kind}/categories", wrapResult = false)
     public PluginHttpResponse listCategories(PluginHttpRequest request) {

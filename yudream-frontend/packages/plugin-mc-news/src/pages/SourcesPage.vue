@@ -3,7 +3,7 @@ import type { ActionMenuItem, TableColumn, YdTablePageAction } from '@yudream/co
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { NewsSourceView } from '../types'
 
-import { YdIcon, YdLoadingOverlay, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
+import { YdLoadingOverlay, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import { createMcNewsApi } from '../api/mc-news-api'
 import { checkKeywordDraft, describeKeywordDraft, errorMessage, parseKeywordDraft, SOURCE_TYPE_OPTIONS } from '../composables/utils'
@@ -24,7 +24,7 @@ function typeLabel(type: string) {
 }
 
 const columns: TableColumn<NewsSourceView>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 180 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 180 },
   { id: 'type', header: '类型', width: 180 },
   { id: 'url', header: '地址', minWidth: 260 },
   { id: 'keywords', header: '关键词', minWidth: 160 },

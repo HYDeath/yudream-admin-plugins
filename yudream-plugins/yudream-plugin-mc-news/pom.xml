@@ -12,11 +12,16 @@
     </parent>
 
     <artifactId>yudream-plugin-mc-news</artifactId>
-    <version>1.4.12</version>
+    <version>1.5.0</version>
     <name>YuDream Plugin - Mc News</name>
     <description>MC 新闻推送：轮询 Minecraft 官网新闻与反馈隧道版本文章，AI 整合后推送到机器人群聊、Webhook 与订阅用户。</description>
 
     <dependencies>
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-ymcl-adapter</artifactId>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>online.yudream.base</groupId>
             <artifactId>yudream-plugin-spi</artifactId>

@@ -39,11 +39,28 @@ public final class WikiImportPipeline {
             control.checkpoint(); control.progress("PARSE_JAR",4,PHASES,"正在解析语言、配方、标签和实体战利品"); ClientJarExtractor.Extraction data=extractor.extract(jar,serverJar,zhLang);
             control.checkpoint(); control.progress("SAVE_RECORDS",5,PHASES,"正在写入物品、生物与配方清单");
             Map<String,String> kinds=new java.util.LinkedHashMap<>();
-            data.names().forEach((key,name)->{String id=LangMerger.namespaced(key);if(id!=null)kinds.put(id,key.startsWith("block.minecraft.")?"block":key.startsWith("entity.minecraft.")?"entity":"item");});
+            Map<String,LangMerger.Name> namesById=new java.util.LinkedHashMap<>();
+            // 语言文件里混着大量"变体键"（banner.base.black、*_wall_sign 之类），
+            // LangMerger.namespaced() 只剥前缀不校验注册表，直接收会把语言键当成物品。
+            // 权威判据就在同一个 JAR 里：物品模型的目录名 = 真实物品 id，
+            // 再加方块状态名 = 真实方块 id。两者都不命中的条目一律丢弃。
+            boolean registryKnown=!data.itemModelIds().isEmpty()||!data.blockstates().isEmpty();
+            int droppedUnknown=0;
+            for(Map.Entry<String,LangMerger.Name> entry:data.names().entrySet()){
+                String key=entry.getKey(); String id=LangMerger.namespaced(key); if(id==null)continue;
+                String kind=key.startsWith("block.minecraft.")?"block":key.startsWith("entity.minecraft.")?"entity":"item";
+                if(registryKnown&&!"entity".equals(kind)){
+                    String path=id.substring(id.indexOf(':')+1);
+                    if(!inRegistry(data.itemModelIds(),data.blockstates(),path)){droppedUnknown++;continue;}
+                }
+                // 名称与原语言键成对保存：反推语言键对变体键必然 miss，会造出一批"有条目无名称"。
+                kinds.put(id,kind); namesById.put(id,entry.getValue());
+            }
+            if(droppedUnknown>0)control.log("INFO","已丢弃 "+droppedUnknown+" 个不在物品模型/方块状态注册表中的语言键");
             for(String entity:data.entityIds())kinds.putIfAbsent("minecraft:"+entity,"entity");
             for(String path:data.blockstates().keySet()){kinds.putIfAbsent("minecraft:"+path,"block");resources.saveBlockstate(version,path,data.blockstates().get(path));}
             int savedItems=0;
-            for(Map.Entry<String,String> entry:kinds.entrySet()){String id=entry.getKey(),kind=entry.getValue();LangMerger.Name name=data.names().get(langKeyOf(id,kind));resources.saveItem(new McWikiApi.McItemEntry(version,id,kind,name==null?null:name.en(),name==null?null:name.zh(),List.of(),null,""));savedItems++;}
+            for(Map.Entry<String,String> entry:kinds.entrySet()){String id=entry.getKey(),kind=entry.getValue();LangMerger.Name name=namesById.get(id);resources.saveItem(new McWikiApi.McItemEntry(version,id,kind,name==null?null:name.en(),name==null?null:name.zh(),List.of(),null,""));savedItems++;}
             int savedRecipes=0;
             for(ClientJarExtractor.RecipeRecord recipe:data.recipes()) if(recipe.resultId()!=null){resources.saveRecipe(new McWikiApi.McRecipe(recipe.id(),version,recipe.type(),recipe.resultId(),recipe.resultCount(),recipe.ingredients(),recipe.grid(),recipe.rawJson()));savedRecipes++;}
             resources.saveImport(version,savedItems,savedRecipes);
@@ -52,6 +69,12 @@ public final class WikiImportPipeline {
             for(String diagnostic:data.diagnostics())control.log("WARN",diagnostic); control.progress("DONE",PHASES,PHASES,"已导入 "+savedItems+" 个条目、 "+savedRecipes+" 个配方；诊断 "+data.diagnostics().size()+" 条");
         } catch(java.io.IOException ex){throw new IllegalStateException("导入临时文件处理失败",ex);} finally {if(jar!=null)try{Files.deleteIfExists(jar);}catch(Exception ignored){} if(serverJar!=null)try{Files.deleteIfExists(serverJar);}catch(Exception ignored){}}
     }
-    /** 由 namespacedId 反推语言键（LangMerger 产出的 names 键为 kind.minecraft.path 形式）。 */
-    private String langKeyOf(String id,String kind){String path=id.contains(":")?id.substring(id.indexOf(':')+1):id;return kind+".minecraft."+path;}
+
+    /**
+     * 语言键对应的路径是否真的存在于注册表：物品模型目录名或方块状态名任一命中即为真。
+     * 抽成静态方法是为了能单独单测——这条判据决定了整份图鉴会不会混进语言键假条目。
+     */
+    static boolean inRegistry(java.util.Set<String> itemModels,java.util.Map<String,String> blockstates,String path){
+        return itemModels.contains(path)||blockstates.containsKey(path);
+    }
 }

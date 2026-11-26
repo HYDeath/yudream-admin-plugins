@@ -30,6 +30,7 @@ public class YmclMipController {
 
     private static final String BINDING_COLLECTION = "ymcl_bindings";
 
+    private final online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access;
     private final YmclContributionAggregator aggregator;
     private final PluginDocumentStore documents;
     private final YmclEventBus eventBus;
@@ -37,6 +38,14 @@ public class YmclMipController {
 
     public YmclMipController(YmclContributionAggregator aggregator, PluginDocumentStore documents,
                              YmclEventBus eventBus, YmclP2pLink p2p) {
+        this(aggregator, documents, eventBus, p2p,
+                new online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess(documents, aggregator::serverBindings));
+    }
+
+    public YmclMipController(YmclContributionAggregator aggregator, PluginDocumentStore documents,
+            YmclEventBus eventBus, YmclP2pLink p2p,
+            online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access) {
+        this.access = access;
         this.aggregator = aggregator;
         this.documents = documents;
         this.eventBus = eventBus;
@@ -46,20 +55,26 @@ public class YmclMipController {
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/servers",
             permission = YmclAdapterPlugin.VIEW_PERMISSION)
     public PluginHttpResponse servers(PluginHttpRequest request) {
-        List<Map<String, Object>> servers = new ArrayList<>();
-        for (Object source : aggregator.serverBindings()) {
-            // 契约形态是服务器列表；兼容提供方只给单个档案 Map 的写法
-            if (source instanceof List<?> list) {
-                for (Object item : list) {
-                    appendServer(servers, item);
-                }
-            } else {
-                appendServer(servers, source);
-            }
+        return servers(request, false);
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/v1/admin/servers", permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
+    public PluginHttpResponse adminServers(PluginHttpRequest request) {
+        return servers(request, true);
+    }
+
+    private PluginHttpResponse servers(PluginHttpRequest request, boolean admin) {
+        List<Map<String, Object>> visible = new ArrayList<>();
+        for (var view : access.serverViews()) {
+            if (Boolean.FALSE.equals(view.get("enabled"))) continue;
+            String id = String.valueOf(view.get("serverId"));
+            if (admin || access.serverVisible(id, request.principal())) appendServer(visible, view);
         }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("servers", servers);
-        return PluginHttpResponse.rawJson(200, payload);
+        int page = Math.max(1, YmclDataController.intParam(request, "page", 1));
+        int size = Math.max(1, Math.min(200, YmclDataController.intParam(request, "size", 20)));
+        List<Map<String, Object>> records = admin ? visible.stream().skip((long) (page - 1) * size).limit(size).toList() : visible;
+        return new PluginHttpResponse(200, Map.of("Cache-Control", "private, no-store", "Vary", "Authorization, Cookie"),
+                "application/json", Map.of("servers", records, "total", visible.size()), admin);
     }
 
     private void appendServer(List<Map<String, Object>> servers, Object item) {
@@ -187,6 +202,16 @@ public class YmclMipController {
         }
         if (!hasVersion) {
             binding.remove("mcVersion");
+        }
+        try {
+            List<String> packs = new ArrayList<>();
+            for (String key : List.of("packId", "optionalPackId")) {
+                if (binding.get(key) instanceof String id && !id.isBlank()) packs.add(id);
+            }
+            access.validateBinding(serverId, packs);
+            access.sealBinding(binding);
+        } catch (IllegalArgumentException error) {
+            return PluginHttpResponse.rawJson(400, YmclSessionController.error("invalid_binding", error.getMessage()));
         }
         binding.put("updatedAt", String.valueOf(System.currentTimeMillis()));
         documents.save(BINDING_COLLECTION, serverId, binding);

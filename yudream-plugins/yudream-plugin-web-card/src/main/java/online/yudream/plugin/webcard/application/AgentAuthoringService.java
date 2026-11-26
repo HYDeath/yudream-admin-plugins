@@ -37,6 +37,29 @@ public final class AgentAuthoringService implements AutoCloseable {
         return repository.save(WebCardApplicationService.SESSIONS, value.id(), value);
     }
     public Page<AgentSession> sessions(int page, int size) { return new Page<>(repository.page(WebCardApplicationService.SESSIONS, page, size, AgentSession.class), repository.count(WebCardApplicationService.SESSIONS)); }
+    public AgentSession session(String id) { return requireSession(id); }
+    public String activeStream(String sessionId) {
+        return streams.entrySet().stream().filter(value -> value.getValue().stream().sessionId().equals(sessionId)
+                && !value.getValue().stream().isCompleted()).map(Map.Entry::getKey).findFirst().orElse(null);
+    }
+    public AgentSession updateSession(String id, String title, Boolean pinned) {
+        AgentSession current = requireSession(id);
+        String nextTitle = title == null ? current.title() : title.trim();
+        if (title != null && (nextTitle.isBlank() || nextTitle.length() > 100)) throw new IllegalArgumentException("会话名称需为 1 至 100 个字符");
+        return repository.save(WebCardApplicationService.SESSIONS, id, new AgentSession(id, current.siteId(), current.templateId(),
+                current.agentCode(), current.messages(), current.createdAt(), System.currentTimeMillis(), nextTitle,
+                pinned == null ? current.pinned() : pinned));
+    }
+    public AgentProposal pendingProposal(String sessionId) {
+        requireSession(sessionId);
+        AgentProposal newest = null;
+        for (int page = 1; ; page++) {
+            List<AgentProposal> values = repository.findBy(WebCardApplicationService.PROPOSALS, "sessionId", sessionId, page, 200, AgentProposal.class);
+            for (AgentProposal value : values) if (value.status() == ProposalStatus.PENDING
+                    && (newest == null || value.updatedAt() > newest.updatedAt())) newest = value;
+            if (values.size() < 200) return newest;
+        }
+    }
     public void delete(String sessionId) {
         requireSession(sessionId);
         boolean active = streams.values().stream().anyMatch(value -> value.stream().sessionId().equals(sessionId) && !value.stream().isCompleted());
@@ -58,10 +81,13 @@ public final class AgentAuthoringService implements AutoCloseable {
         return saveProposal(session.id(), compilePlan(session.id(), message, assistant, history));
     }
 
-    public String startMessage(String sessionId, String message) {
+    public synchronized String startMessage(String sessionId, String message) {
         AgentSession session = requireSession(sessionId);
         requireMessage(message);
         pruneStreams();
+        if (streams.values().stream().anyMatch(value -> value.stream().sessionId().equals(sessionId) && !value.stream().isCompleted())) {
+            throw new IllegalStateException("当前会话仍在生成中");
+        }
         if (streams.size() >= 100) throw new IllegalStateException("Agent 流任务过多，请稍后重试");
         String streamId = UUID.randomUUID().toString();
         AgentMessageStream stream = new AgentMessageStream(streamId, sessionId,
@@ -76,21 +102,29 @@ public final class AgentAuthoringService implements AutoCloseable {
         if (managed == null) throw new IllegalArgumentException("Agent 消息流不存在或已过期");
         return managed.stream();
     }
+    public void cancelStream(String streamId) {
+        ManagedStream managed = streams.get(streamId);
+        if (managed == null) throw new IllegalArgumentException("Agent 消息流不存在或已过期");
+        managed.stream().cancel();
+    }
 
     private void executeStream(AgentSession session, String message, AgentMessageStream stream) {
         stream.start();
         List<PluginAiChatMessage> history = history(session);
         StringBuilder received = new StringBuilder();
-        String assistant = ai.runAgentStream(BUILTIN_AGENT, humanRequest(message, history), delta -> {
+        String assistant = stream.await(ai.runAgentStream(BUILTIN_AGENT, humanRequest(message, history), delta -> {
             if (delta == null || delta.isEmpty()) return;
             received.append(delta);
             stream.delta(delta);
-        }).toCompletableFuture().join().content();
+        }).toCompletableFuture()).content();
+        stream.requireActive();
         if (assistant == null || assistant.isBlank()) assistant = received.toString();
-        persistTurn(session, message, assistant);
-        stream.completeMessage(assistant);
-        AgentPlanParser.Result result = compilePlanResult(session.id(), message, assistant, history);
-        if (result.plan().isPresent()) stream.proposal(saveProposal(session.id(), result.plan().orElseThrow()));
+        String completedAnswer = assistant;
+        stream.whileActive(() -> persistTurn(session, message, completedAnswer));
+        stream.completeMessage(completedAnswer);
+        AgentPlanParser.Result result = compilePlanResult(session.id(), message, assistant, history, stream);
+        stream.requireActive();
+        if (result.plan().isPresent()) stream.whileActive(() -> stream.proposal(saveProposal(session.id(), result.plan().orElseThrow())));
         else stream.warning(result.warning().orElse("Agent 未返回有效的结构化提案"));
         stream.complete();
     }
@@ -112,7 +146,7 @@ public final class AgentAuthoringService implements AutoCloseable {
                 你是网站卡片工作室的方案编译器。根据对话生成完整、可审阅的 WorkspacePlan。
                 只输出一个 JSON 对象；不要解释、使用 Markdown 或只给变更说明。
                 {"summary":"方案摘要","site":{"id":"可空","name":"名称","enabled":true,"hosts":["example.com"],"accessMode":"PUBLIC_HTTP|CUSTOM_HEADERS","responseType":"HTML|JSON","redirectHosts":[]},"rules":{"detailType":"HTML|JSON","detailUrlPattern":"例如 /class/{id}.html","fields":[{"name":"title","expression":"CSS Selector 或 JSONPath","attribute":"text","type":"TEXT","required":true},{"name":"image","expression":"meta[property=og:image]","attribute":"content","type":"URL","required":false},{"name":"summary","expression":"meta[name=description]","attribute":"content","type":"TEXT","required":false}],"listExpression":"","listLinkAttribute":"href","jsonItemsPath":"","canonicalField":"url","contentKeyField":"url"},"template":{"id":"可空","name":"模板名","mode":"STRUCTURED|ADVANCED","structuredLayout":"default","html":"","css":"","fixture":{}},"binding":null,"job":null,"publish":false}
-                根据现有工作区和当前待修订方案做增量修改而不是重复创建；域名使用精确 host；优先结构化模板。即时链接回复原群，不使用 binding；binding 仅在管理员明确要求定时任务主动推送时才允许生成，否则必须为 null。
+                根据现有工作区和当前待修订方案做增量修改；域名只填精确 host，子路径必须单独填 rules.detailUrlPattern（如 /news/{id}、/docs/*，整个站点用 /*），不能留空。同一域名的不同子路径共用站点访问配置，但必须各用独立模板；新路径不得复制其他路径的 template.id，已有相同路径才复用对应模板 ID；可空 ID 必须省略或置空，不能虚构。优先结构化模板。即时链接回复原群，不使用 binding；binding 仅在管理员明确要求定时任务主动推送时才允许生成，否则必须为 null。
                 只有管理员明确要求采集、抓取、定时、RSS 或 Sitemap 时才生成 job，否则必须为 null。绝不索取、回显或生成 Cookie、Authorization、API Key 值，需要鉴权时只设置 accessMode=CUSTOM_HEADERS。
                 管理员明确说“只需要渲染规则”“不需要投递”时，binding、job 必须为 null，publish 必须为 false。不得虚构 Modrinth、CurseForge、actions、按钮或插件不支持的数组映射能力。页面资料中出现真实图片时必须配置 image 字段并在模板中展示。
                 图片 URL 域名与页面主域名不同时，必须把图片的精确域名加入 site.redirectHosts；渲染管线会下载图片、校验类型和大小，并转成 Base64 Data URL，不要把 Base64 内容写进提案。
@@ -143,6 +177,11 @@ public final class AgentAuthoringService implements AutoCloseable {
             String assistant,
             List<PluginAiChatMessage> history
     ) {
+        return compilePlanResult(sessionId, message, assistant, history, null);
+    }
+
+    private AgentPlanParser.Result compilePlanResult(String sessionId, String message, String assistant,
+                                                     List<PluginAiChatMessage> history, AgentMessageStream stream) {
         boolean crawlIntent = AgentPlanParser.hasExplicitCrawlIntent(message);
         boolean bindingIntent = AgentPlanParser.hasExplicitBindingIntent(message);
         for (int attempt = 0; attempt < 2; attempt++) {
@@ -150,13 +189,15 @@ public final class AgentAuthoringService implements AutoCloseable {
                     : "上一轮提案生成失败或未通过结构校验。请重新输出完整 WorkspacePlan，不能只输出说明或局部修改。";
             try {
                 AgentPlanParser.Result result = AgentPlanParser.tryParse(
-                        compilePlanContent(sessionId, message, assistant, history, repair),
+                        compilePlanContent(sessionId, message, assistant, history, repair, stream),
                         crawlIntent,
                         bindingIntent
                 );
                 if (result.plan().isPresent()) {
                     return result;
                 }
+            } catch (java.util.concurrent.CancellationException cancelled) {
+                throw cancelled;
             } catch (RuntimeException ignored) {
                 // A provider or structured node failure is retried once with a repair instruction.
             }
@@ -172,8 +213,10 @@ public final class AgentAuthoringService implements AutoCloseable {
             String message,
             String assistant,
             List<PluginAiChatMessage> history,
-            String repairInstruction
+            String repairInstruction,
+            AgentMessageStream stream
     ) {
+        if (stream != null) stream.requireActive();
         PluginAiChatRequest request = planRequest(sessionId, message, assistant, history);
         if (repairInstruction != null && !repairInstruction.isBlank()) {
             request = new PluginAiChatRequest(
@@ -186,7 +229,8 @@ public final class AgentAuthoringService implements AutoCloseable {
                     request.toolCallingEnabled()
             );
         }
-        return ai.runAgent(PLAN_COMPILER_AGENT, request).toCompletableFuture().join().content();
+        var call = ai.runAgent(PLAN_COMPILER_AGENT, request).toCompletableFuture();
+        return (stream == null ? call.join() : stream.await(call)).content();
     }
 
     private AgentSession requireSession(String id) {
@@ -205,6 +249,7 @@ public final class AgentAuthoringService implements AutoCloseable {
     }
 
     private void persistTurn(AgentSession session, String user, String assistant) {
+        AgentSession latest = requireSession(session.id());
         long now = System.currentTimeMillis();
         List<Map<String, String>> messages = new ArrayList<>(session.messages());
         messages.add(Map.of("role", "user", "content", user));
@@ -212,7 +257,7 @@ public final class AgentAuthoringService implements AutoCloseable {
         if (messages.size() > 20) messages = new ArrayList<>(messages.subList(messages.size() - 20, messages.size()));
         repository.save(WebCardApplicationService.SESSIONS, session.id(), new AgentSession(
                 session.id(), session.siteId(), session.templateId(), session.agentCode(), messages,
-                session.createdAt(), now));
+                session.createdAt(), now, latest.title(), latest.pinned()));
     }
 
     private AgentProposal saveProposal(String sessionId, Map<String, Object> plan) {
@@ -229,8 +274,7 @@ public final class AgentAuthoringService implements AutoCloseable {
     }
 
     private String pendingWorkspace(String sessionId) {
-        return repository.findBy(WebCardApplicationService.PROPOSALS, "sessionId", sessionId, 1, 200, AgentProposal.class).stream()
-                .filter(value -> value.status() == ProposalStatus.PENDING).max(java.util.Comparator.comparingLong(AgentProposal::updatedAt))
+        return java.util.Optional.ofNullable(pendingProposal(sessionId))
                 .map(value -> { try { return JsonSupport.MAPPER.writeValueAsString(value.operations().stream().filter(operation -> "workspace".equals(operation.target())).findFirst().map(PatchOperation::value).orElse(Map.of())); } catch (Exception ignored) { return "{}"; } }).orElse("{}");
     }
 
@@ -270,7 +314,7 @@ public final class AgentAuthoringService implements AutoCloseable {
                 current.previewVersionId(), current.createdAt(), System.currentTimeMillis());
         return repository.save(WebCardApplicationService.PROPOSALS, id, updated);
     }
-    public TemplateVersion apply(String proposalId) {
+    public synchronized TemplateVersion apply(String proposalId) {
         AgentProposal proposal = requirePending(proposalId); AgentSession session = repository.find(WebCardApplicationService.SESSIONS, proposal.sessionId(), AgentSession.class).orElseThrow();
         Map<String,Object> plan = JsonSupport.MAPPER.convertValue(proposal.operations().getFirst().value(), new TypeReference<>() { });
         TemplateVersion saved = applyWorkspace(plan, proposal.summary());
@@ -285,6 +329,7 @@ public final class AgentAuthoringService implements AutoCloseable {
                     "accessMode", value.accessMode(), "responseType", value.responseType(),
                     "redirectHosts", value.redirectHosts(), "headerNames", value.headerNames())).toList();
             return JsonSupport.MAPPER.writeValueAsString(Map.of("sites", sites,
+                    "routeRules", app.sites(1, 100).records().stream().flatMap(value -> app.routeRules(value.id()).stream()).toList(),
                     "templates", app.templates(1, 100).records(), "bindings", app.bindings(1, 100).records(),
                     "jobs", app.jobs(1, 100).records(), "connections", framework.messaging().connections(),
                     "groups", framework.messaging().connections().stream().collect(java.util.stream.Collectors.toMap(
@@ -293,24 +338,9 @@ public final class AgentAuthoringService implements AutoCloseable {
             throw new IllegalArgumentException("工作区序列化失败", error);
         }
     }
-    private TemplateVersion applyWorkspace(Map<String,Object> plan, String summary) {
-        long now=System.currentTimeMillis(); Map<String,Object> siteMap=map(plan,"site"); String host=String.valueOf(((List<?>)siteMap.get("hosts")).getFirst());
-        Site existing=app.sites(1,100).records().stream().filter(value->value.matches(host)).findFirst().orElse(null); String siteId=text(siteMap.get("id"),existing==null?UUID.randomUUID().toString():existing.id());
-        List<String> hosts=JsonSupport.MAPPER.convertValue(siteMap.get("hosts"),new TypeReference<>(){}); List<String> redirects=JsonSupport.MAPPER.convertValue(siteMap.getOrDefault("redirectHosts",List.of()),new TypeReference<>(){});
-        Site site=app.saveSite(new Site(siteId,text(siteMap.get("name"),host),bool(siteMap.get("enabled"),true),hosts,AccessMode.valueOf(text(siteMap.get("accessMode"),"PUBLIC_HTTP")),existing==null?List.of():existing.headerNames(),existing==null?null:existing.secretRef(),SourceType.valueOf(text(siteMap.get("responseType"),"HTML")),redirects,existing==null?null:existing.defaultTemplateId(),existing==null?now:existing.createdAt(),now),null);
-        ParseRules rules=JsonSupport.MAPPER.convertValue(map(plan,"rules"),ParseRules.class); rules=app.saveRules(new ParseRules(siteId,rules.detailType(),rules.fields(),rules.listExpression(),rules.listLinkAttribute(),rules.jsonItemsPath(),rules.canonicalField(),rules.contentKeyField(),rules.detailUrlPattern()));
-        Map<String,Object> templateMap=map(plan,"template"); Template existingTemplate=app.templates(1,100).records().stream().filter(value->value.siteId().equals(siteId)).findFirst().orElse(null); String templateId=text(templateMap.get("id"),existingTemplate==null?UUID.randomUUID().toString():existingTemplate.id());
-        TemplateMode mode=TemplateMode.valueOf(text(templateMap.get("mode"),"STRUCTURED")); Template template=app.saveTemplate(new Template(templateId,siteId,text(templateMap.get("name"),"网站卡片"),mode,existingTemplate==null?null:existingTemplate.draftVersionId(),existingTemplate==null?null:existingTemplate.publishedVersionId(),existingTemplate==null?now:existingTemplate.createdAt(),now));
-        TemplateVersion version=app.saveVersion(new TemplateVersion(null,template.id(),0,rules,mode,text(templateMap.get("structuredLayout"),"default"),text(templateMap.get("html"),""),text(templateMap.get("css"),""),JsonSupport.MAPPER.convertValue(templateMap.getOrDefault("fixture",Map.of()),new TypeReference<>(){}),"AGENT",summary,false,now));
-        String routePattern=rules.detailUrlPattern();
-        SiteRouteRule existingRoute=app.routeRules(siteId).stream().filter(value->value.rules().detailUrlPattern().equals(routePattern)).findFirst().orElse(null);
-        app.saveRouteRule(new SiteRouteRule(existingRoute==null?UUID.randomUUID().toString():existingRoute.id(),siteId,text(templateMap.get("name"),"网站卡片规则"),true,template.id(),rules,existingRoute==null?now:existingRoute.createdAt(),now));
-        if(plan.get("binding") instanceof Map<?,?> raw){Map<String,Object> bindingMap=JsonSupport.MAPPER.convertValue(raw,new TypeReference<>(){});String connection=text(bindingMap.get("connectionId"),"");String channel=text(bindingMap.get("channelId"),"");if(!connection.isBlank()&&!channel.isBlank()){var connectionOption=framework.messaging().connections().stream().filter(value->value.id().equals(connection)).findFirst().orElseThrow();GroupBinding old=app.bindings(1,100).records().stream().filter(value->value.siteId().equals(siteId)&&value.connectionId().equals(connection)&&value.channelId().equals(channel)).findFirst().orElse(null);app.saveBinding(new GroupBinding(old==null?UUID.randomUUID().toString():old.id(),siteId,connection,connectionOption.platform(),connectionOption.userId(),channel,bool(bindingMap.get("enabled"),true),version.id(),text(bindingMap.get("quietStart"),""),text(bindingMap.get("quietEnd"),""),number(bindingMap.get("cooldownSeconds"),0),number(bindingMap.get("hourlyLimit"),0),old==null?0:old.lastDeliveryAt(),old==null?now:old.createdAt(),now));}}
-        if(plan.get("job") instanceof Map<?,?> raw){Map<String,Object> job=JsonSupport.MAPPER.convertValue(raw,new TypeReference<>(){});String source=text(job.get("sourceUrl"),"");if(!source.isBlank()){CrawlJob old=app.jobs(1,100).records().stream().filter(value->value.siteId().equals(siteId)&&value.sourceUrl().equals(source)).findFirst().orElse(null);app.saveJob(new CrawlJob(old==null?UUID.randomUUID().toString():old.id(),siteId,source,SourceType.valueOf(text(job.get("sourceType"),"RSS")),bool(job.get("enabled"),true),number(job.get("intervalMinutes"),30),number(job.get("initialItemCount"),3),old==null?now:old.nextRunAt(),null,0,old!=null&&old.initialized(),old==null?now:old.createdAt(),now));}}
-        if(bool(plan.get("publish"),false)){Map<String,Object> preview=app.preview(version.id(),version.fixture());TemplateVersion prepared=(TemplateVersion)preview.get("version");app.publish(template.id(),prepared.id());return prepared;}
-        return version;
+    private TemplateVersion applyWorkspace(Map<String, Object> plan, String summary) {
+        return new WorkspacePlanApplier(repository, app, framework).apply(plan, summary);
     }
-    @SuppressWarnings("unchecked") private Map<String,Object> map(Map<String,Object> value,String key){return JsonSupport.MAPPER.convertValue(value.get(key),new TypeReference<>(){});} private String text(Object value,String fallback){return value==null||String.valueOf(value).isBlank()?fallback:String.valueOf(value);} private int number(Object value,int fallback){try{return Integer.parseInt(String.valueOf(value));}catch(Exception e){return fallback;}} private boolean bool(Object value,boolean fallback){return value==null?fallback:Boolean.parseBoolean(String.valueOf(value));}
-    @Override public void close() { streams.clear(); workers.close(); }
+    @Override public void close() { streams.values().forEach(value -> value.stream().cancel()); streams.clear(); workers.close(); }
     private record ManagedStream(AgentMessageStream stream, long createdAt) { }
 }

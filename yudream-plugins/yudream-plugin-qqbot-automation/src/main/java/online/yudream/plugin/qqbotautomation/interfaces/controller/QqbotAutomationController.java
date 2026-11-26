@@ -9,6 +9,7 @@ import online.yudream.plugin.qqbotautomation.interfaces.http.QqbotAutomationHttp
 public class QqbotAutomationController {
     private final QqbotAutomationHttpFacade http;
     public QqbotAutomationController(QqbotAutomationHttpFacade http) { this.http = http; }
+    @PluginHttpEndpoint(method = "POST", path = "/admin/platform-sessions/{platform}/{operation}", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse platformSession(PluginHttpRequest request) { return http.platformSession(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/policies", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse policies() { return http.policies(); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/policy", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse policy(PluginHttpRequest request) { return http.policy(request); }
     @PluginHttpEndpoint(method = "PUT", path = "/admin/policy", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse save(PluginHttpRequest request) { return http.save(request); }
@@ -22,6 +23,7 @@ public class QqbotAutomationController {
     @PluginHttpEndpoint(method = "GET", path = "/admin/options/groups", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse groups(PluginHttpRequest request) { return http.groups(request); }
     @PluginHttpEndpoint(method = "PUT", path = "/admin/group-aliases", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse saveGroupAlias(PluginHttpRequest request) { return http.saveGroupAlias(request); }
     @PluginHttpEndpoint(method = "POST", path = "/admin/group-aliases/identify", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse identifyGroup(PluginHttpRequest request) { return http.identifyGroup(request); }
+    @PluginHttpEndpoint(method = "GET", path = "/admin/group-diagnostics", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse diagnostics(PluginHttpRequest request) { return http.diagnostics(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/options/ai", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse aiOptions() { return http.aiOptions(); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/options/users", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse users(PluginHttpRequest request) { return http.users(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/media-jobs/{id}", permission = QqbotAutomationPlugin.MANAGE_PERMISSION) public PluginHttpResponse mediaJob(PluginHttpRequest request) { return http.mediaJob(request); }

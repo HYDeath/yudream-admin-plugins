@@ -18,6 +18,7 @@ public class AlipayWebAssembler {
     public AlipayConfigSaveCmd toCmd(AlipayConfigSaveRequest request) {
         return new AlipayConfigSaveCmd(
                 request.appId(),
+                request.sellerId(),
                 request.privateKey(),
                 request.alipayPublicKey(),
                 request.gatewayUrl(),
@@ -31,11 +32,11 @@ public class AlipayWebAssembler {
 
     public AlipayRechargeCreateCmd toCmd(AlipayRechargeCreateRequest request) {
         return new AlipayRechargeCreateCmd(
-                request.userId(),
+                null,
                 request.assetCode(),
                 request.amount(),
-                request.walletAmount(),
-                request.subject(),
+                null,
+                null,
                 request.body(),
                 request.productType()
         );
@@ -44,6 +45,7 @@ public class AlipayWebAssembler {
     public AlipayConfigRes toRes(AlipayConfig config) {
         return new AlipayConfigRes(
                 config.appId(),
+                config.sellerId(),
                 config.privateKey(),
                 config.alipayPublicKey(),
                 config.gatewayUrl(),

@@ -34,9 +34,9 @@ function applySearch() {
 }
 
 const columns: TableColumn<UnionAuditLog>[] = [
-  { accessorKey: 'at', header: '时间', width: 180 },
+  { fixed: 'left', accessorKey: 'target', header: '目标', minWidth: 150 },
   { accessorKey: 'action', header: '动作', width: 150 },
-  { accessorKey: 'target', header: '目标', minWidth: 150 },
+  { accessorKey: 'at', header: '时间', width: 180 },
   { id: 'detail', header: '详情', minWidth: 280, enableSorting: false },
   { accessorKey: 'actor', header: '操作者', width: 140, defaultHidden: true },
 ]

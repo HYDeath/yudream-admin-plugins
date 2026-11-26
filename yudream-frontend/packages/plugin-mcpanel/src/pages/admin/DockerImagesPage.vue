@@ -68,8 +68,8 @@ const catalogForm = reactive({
 const selectedNode = computed(() => nodes.value.find(n => n.id === nodeId.value) ?? null)
 
 const imageColumns: TableColumn<Record<string, unknown>>[] = [
+  { fixed: 'left', accessorKey: 'nameText', header: '名称', minWidth: 280 },
   { accessorKey: 'idText', header: 'ID', minWidth: 320 },
-  { accessorKey: 'nameText', header: '名称', minWidth: 280 },
   { accessorKey: 'sizeText', header: '占用空间', width: 110, align: 'center' },
 ]
 
@@ -470,7 +470,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
 
   <YdPageHeader title="Docker 镜像" description="镜像构建与容器运行依赖 Docker；节点上所有镜像与容器在此统一查看。">
     <YdButton variant="outline" @click="refreshAll">
@@ -503,7 +503,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
       <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
           :actions="rowActions"
 
-        
+
         :columns="imageColumns"
         :data="pagedImages"
         row-key="id"
@@ -542,7 +542,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 
     <YdCard title="远程主机容器列表" description="节点上全部 Docker 容器（含非面板启动），MCSM 同款列表。" class="mcp-page-gap">
       <YdLoadingOverlay :loading="containerLoading"><YdResponsiveEnhancedTable
-        
+
         :columns="containerColumns"
         :data="allContainers.length ? allContainers : containerRows"
         row-key="id"
@@ -610,7 +610,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
       </div>
 
       <YdLoadingOverlay :loading="catalogLoading"><YdResponsiveEnhancedTable
-        
+
         :columns="catalogColumns"
         :data="catalogRows"
         row-key="id"

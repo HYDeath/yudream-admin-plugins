@@ -25,6 +25,8 @@ public class AiChatbotController {
     public PluginHttpResponse agents(PluginHttpRequest request) { return http.agents(); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/options/ai-providers", permission = AiChatbotPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse aiProviders(PluginHttpRequest request) { return http.aiProviders(); }
+    @PluginHttpEndpoint(method = "GET", path = "/admin/options/decision-providers", permission = AiChatbotPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse decisionProviders(PluginHttpRequest request) { return http.decisionProviders(); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/memory-profiles", permission = AiChatbotPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse profiles(PluginHttpRequest request) { return http.profiles(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/memory-profile", permission = AiChatbotPlugin.MANAGE_PERMISSION)
@@ -39,6 +41,8 @@ public class AiChatbotController {
     public PluginHttpResponse analyzeProfile(PluginHttpRequest request) { return http.analyzeProfile(request); }
     @PluginHttpEndpoint(method = "POST", path = "/admin/memory-profiles/analyze-all", permission = AiChatbotPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse analyzeAllProfiles(PluginHttpRequest request) { return http.analyzeAllProfiles(request); }
+    @PluginHttpEndpoint(method = "GET", path = "/admin/memory-profile/analysis-status", permission = AiChatbotPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse profileAnalysisStatus(PluginHttpRequest request) { return http.profileAnalysisStatus(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/memory-profile/observations", permission = AiChatbotPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse profileObservations(PluginHttpRequest request) { return http.profileObservations(request); }
     @PluginHttpEndpoint(method = "GET", path = "/admin/statistics/overview", permission = AiChatbotPlugin.MANAGE_PERMISSION)

@@ -17,6 +17,17 @@ function fakeFetch(events: string[], authorization?: string) {
 }
 
 describe('Agent message event stream', () => {
+  it('settles when the observer closes instead of leaving the send action pending', async () => {
+    const stream = openAgentMessageStream('/events', {}, vi.fn(() => new Promise<Response>(() => {})))
+    stream.close()
+    await expect(stream.done).resolves.toEqual({ kind: 'closed' })
+  })
+
+  it('settles on the server cancellation event', async () => {
+    const stream = openAgentMessageStream('/events', {}, fakeFetch(['event: message.cancelled\ndata: {}\n\n']))
+    await expect(stream.done).resolves.toEqual({ kind: 'cancelled' })
+  })
+
   it('forwards deltas and resolves after a proposal is ready', async () => {
     vi.stubGlobal('localStorage', { getItem: () => 'super-admin-token' })
     const fetchImpl = fakeFetch(['event: message.delta\ndata: {"delta":"正在分析"}\n\n', 'event: proposal.ready\ndata: {"streamId":"s1","proposal":{"id":"p1"}}\n\n'], 'super-admin-token')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay } from '@yudream/components'
 import type { ActionMenuItem, TableColumn } from '@yudream/components'
 import type { MaterialPluginModel } from '../composables/useMaterialPlugin'
@@ -269,22 +270,22 @@ onMounted(() => {
 <template>
   <YdTablePageLayout title="物料管理">
     <template #search>
-          <YdListToolbar
-            v-model:keyword="model.adminFilters.keyword"
-            placeholder="搜索名称或标签"
-            @search="model.applyAdminFilters"
-            @clear="model.applyAdminFilters"
-          >
-            <template #filters>
-              <YdInput v-model="model.adminFilters.owner" placeholder="归属用户（昵称或 ID）" clearable @keydown.enter="model.applyAdminFilters" @clear="model.applyAdminFilters" />
-              <YdSelect v-model="model.adminFilters.type" :options="MATERIAL_TYPES" @change="model.applyAdminFilters" />
-              <CategoryPicker v-model="model.adminFilters.categoryId" :categories="model.categories" placeholder="全部分类" @update:model-value="model.applyAdminFilters" />
-              <YdSelect v-model="model.adminFilters.status" :options="statusOptions" @change="model.applyAdminFilters" />
-            </template>
-            <template #actions>
-              <YdButton variant="outline" @click="model.applyAdminFilters">查询</YdButton>
-            </template>
-          </YdListToolbar>
+      <YdListToolbar
+        v-model:keyword="model.adminFilters.keyword"
+        placeholder="搜索名称或标签"
+        @search="model.applyAdminFilters"
+        @clear="model.applyAdminFilters"
+      >
+        <template #filters>
+          <YdInput v-model="model.adminFilters.owner" placeholder="归属用户（昵称或 ID）" clearable @keydown.enter="model.applyAdminFilters" @clear="model.applyAdminFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminFilters.type" :options="MATERIAL_TYPES" @change="model.applyAdminFilters" />
+          <CategoryPicker v-model="model.adminFilters.categoryId" :categories="model.categories" placeholder="全部分类" @update:model-value="model.applyAdminFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminFilters.status" :options="statusOptions" @change="model.applyAdminFilters" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="model.applyAdminFilters">查询</YdButton>
+        </template>
+      </YdListToolbar>
     </template>
     <template #table>
         <div v-if="selectedRows.length" class="mt-2 flex flex-wrap items-center gap-2">

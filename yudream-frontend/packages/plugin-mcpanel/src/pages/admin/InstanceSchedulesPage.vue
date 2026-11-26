@@ -45,7 +45,7 @@ const form = reactive({
 })
 
 const columns: TableColumn<Record<string, unknown>>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 120 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 120 },
   { accessorKey: 'payload', header: '命令 / 目标', minWidth: 180 },
   { id: 'time', header: '触发', minWidth: 140 },
   { accessorKey: 'count', header: '次数', width: 80, align: 'center' },
@@ -213,7 +213,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
   <YdTablePageLayout :title="`计划任务 · ${instanceId}`" :show-search="false">
     <template #actions>
       <YdButton variant="outline" @click="router.push(`/platform/plugins/mcpanel/admin/instances/${instanceId}`)">
@@ -232,7 +232,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-        
+
         :columns="columns"
         :data="rows"
         row-key="id"

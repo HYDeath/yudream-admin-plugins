@@ -1,0 +1,21 @@
+/*
+ * YuDream 官网主题：外观全部由插件自带的网站工作台站点（site-preset.json → studioPackage）表达，
+ * 此样式表只满足主题声明，并提供公开站启动页皮肤；后台路由 media=not all 时不生效。
+ */
+[data-app-loading],
+[data-app-loading] .loading-container {
+  background: #050816 !important;
+  color: #eaf0ff !important;
+}
+
+[data-app-loading] .loading-container .loading {
+  width: 96px !important;
+  height: 96px !important;
+  background: url('loading.gif') center / contain no-repeat !important;
+}
+
+[data-app-loading] .loading-container .loading .square,
+[data-app-loading] .loading-container .loading .square::before {
+  display: none !important;
+  animation: none !important;
+}

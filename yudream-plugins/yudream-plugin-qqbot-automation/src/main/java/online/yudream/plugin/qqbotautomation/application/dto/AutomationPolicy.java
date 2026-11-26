@@ -11,7 +11,7 @@ public record AutomationPolicy(String connectionId, String channelId, boolean en
                                List<String> riskAlertAdminUserIds,
                                boolean riskMuteEnabled, int riskMuteLowConfidence, long riskMuteLowSeconds,
                                int riskMuteHighConfidence, long riskMuteHighSeconds,
-                               String riskAlertGroupChannelId, boolean websiteApprovalRequired) {
+                               String riskAlertGroupChannelId, boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels, CommunitySettings community, boolean websiteApprovalRequired) {
     public AutomationPolicy(String connectionId, String channelId, boolean enabled, boolean mediaEnabled,
                                String mediaProviderEndpoint, boolean joinVerificationEnabled,
                                List<String> approvedAnswers, List<String> rejectedAnswers, boolean aiFallbackEnabled,
@@ -21,8 +21,44 @@ public record AutomationPolicy(String connectionId, String channelId, boolean en
                                List<String> riskAlertAdminUserIds,
                                boolean riskMuteEnabled, int riskMuteLowConfidence, long riskMuteLowSeconds,
                                int riskMuteHighConfidence, long riskMuteHighSeconds,
-                               String riskAlertGroupChannelId) {
-        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, false);
+                               String riskAlertGroupChannelId, boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels, CommunitySettings community) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, muteCommandEnabled, muteCommandLevels, community, false);
+    }
+
+    public AutomationPolicy {
+        community = community == null ? CommunitySettings.defaults() : community;
+        muteCommandLevels = muteCommandLevels == null ? MuteLevel.defaults() : List.copyOf(muteCommandLevels);
+    }
+
+
+    /** 兼容升级前策略的构造签名。 */
+    public AutomationPolicy(String connectionId, String channelId, boolean enabled, boolean mediaEnabled,
+                               String mediaProviderEndpoint, boolean joinVerificationEnabled,
+                               List<String> approvedAnswers, List<String> rejectedAnswers, boolean aiFallbackEnabled,
+                               boolean failClosed, String providerCode, String modelCode,
+                               boolean riskMonitorEnabled, int riskBatchSize,
+                               int riskAlertConfidence, boolean riskAlertGroup, boolean riskAlertAdmin,
+                               List<String> riskAlertAdminUserIds,
+                               boolean riskMuteEnabled, int riskMuteLowConfidence, long riskMuteLowSeconds,
+                               int riskMuteHighConfidence, long riskMuteHighSeconds,
+                               String riskAlertGroupChannelId, boolean muteCommandEnabled, List<MuteLevel> muteCommandLevels) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled, approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode, riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin, riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds, riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, muteCommandEnabled, muteCommandLevels, CommunitySettings.defaults());
+    }
+    /** 旧策略缺少指令配置时保持关闭。 */
+    public AutomationPolicy(String connectionId, String channelId, boolean enabled, boolean mediaEnabled,
+                            String mediaProviderEndpoint, boolean joinVerificationEnabled,
+                            List<String> approvedAnswers, List<String> rejectedAnswers, boolean aiFallbackEnabled,
+                            boolean failClosed, String providerCode, String modelCode,
+                            boolean riskMonitorEnabled, int riskBatchSize,
+                            int riskAlertConfidence, boolean riskAlertGroup, boolean riskAlertAdmin,
+                            List<String> riskAlertAdminUserIds,
+                            boolean riskMuteEnabled, int riskMuteLowConfidence, long riskMuteLowSeconds,
+                            int riskMuteHighConfidence, long riskMuteHighSeconds, String riskAlertGroupChannelId) {
+        this(connectionId, channelId, enabled, mediaEnabled, mediaProviderEndpoint, joinVerificationEnabled,
+                approvedAnswers, rejectedAnswers, aiFallbackEnabled, failClosed, providerCode, modelCode,
+                riskMonitorEnabled, riskBatchSize, riskAlertConfidence, riskAlertGroup, riskAlertAdmin,
+                riskAlertAdminUserIds, riskMuteEnabled, riskMuteLowConfidence, riskMuteLowSeconds,
+                riskMuteHighConfidence, riskMuteHighSeconds, riskAlertGroupChannelId, false, MuteLevel.defaults());
     }
 
     public static final int DEFAULT_RISK_BATCH_SIZE = 20;

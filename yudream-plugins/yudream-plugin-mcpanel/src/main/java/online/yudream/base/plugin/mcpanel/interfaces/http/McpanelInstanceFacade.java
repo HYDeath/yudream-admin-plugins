@@ -413,9 +413,16 @@ public class McpanelInstanceFacade {
     }
 
     public PluginHttpResponse fileUnzip(PluginHttpRequest request) {
-        return HttpGuards.guarded(request, security, McpanelPlugin.MANAGE_PERMISSION, () ->
-                PluginHttpResponse.ok(instances.files(scope(request), segment(request.path(), 3), "unzip",
-                        argsOf(request))));
+        return HttpGuards.guarded(request, security, McpanelPlugin.MANAGE_PERMISSION, () -> {
+            Map<String, Object> args = argsOf(request);
+            var password = McpanelJson.readMap(request.body()).node().get("password");
+            if (password != null && !password.isNull()) {
+                if (!password.isTextual()) throw new IllegalArgumentException("解压密码必须为字符串");
+                // 密码不经 MapReader.string()，保留首尾空格；也不从 query/URL 接收。
+                args.put("password", password.asText());
+            }
+            return PluginHttpResponse.ok(instances.files(scope(request), segment(request.path(), 3), "unzip", args));
+        });
     }
 
     public PluginHttpResponse upload(PluginHttpRequest request) {

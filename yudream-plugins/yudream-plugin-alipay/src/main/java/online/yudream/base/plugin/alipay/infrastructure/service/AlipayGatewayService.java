@@ -61,16 +61,21 @@ public class AlipayGatewayService {
     }
 
     public String createPagePayForm(AlipayConfig config, AlipayRechargeOrder order) {
+        return createPagePayForm(config, order.outTradeNo(), order.amount(), order.subject(), order.body());
+    }
+
+    public String createPagePayForm(AlipayConfig config, String outTradeNo, java.math.BigDecimal amount,
+                                    String subject, String body) {
         config.ensureUsable();
         AlipayTradePagePayRequest request = new AlipayTradePagePayRequest();
         request.setNotifyUrl(config.notifyUrl());
         request.setReturnUrl(config.returnUrl());
 
         AlipayTradePagePayModel model = new AlipayTradePagePayModel();
-        model.setOutTradeNo(order.outTradeNo());
-        model.setTotalAmount(order.amount().toPlainString());
-        model.setSubject(order.subject());
-        model.setBody(order.body());
+        model.setOutTradeNo(outTradeNo);
+        model.setTotalAmount(amount.toPlainString());
+        model.setSubject(subject);
+        model.setBody(body);
         model.setProductCode("FAST_INSTANT_TRADE_PAY");
         request.setBizModel(model);
 
@@ -134,7 +139,12 @@ public class AlipayGatewayService {
     }
 
     public boolean verifyNotify(AlipayConfig config, Map<String, String> params) {
-        config.ensureUsable();
+        if (config.alipayPublicKey() == null || config.alipayPublicKey().isBlank()) {
+            throw new IllegalArgumentException("支付宝公钥不能为空");
+        }
+        if (!config.signType().equals(params.get("sign_type"))) {
+            return false;
+        }
         try {
             return AlipaySignature.rsaCheckV1(params, config.alipayPublicKey(), config.charset(), config.signType());
         } catch (AlipayApiException e) {

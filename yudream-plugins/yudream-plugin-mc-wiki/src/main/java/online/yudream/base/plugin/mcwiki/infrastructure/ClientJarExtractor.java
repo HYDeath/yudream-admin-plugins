@@ -27,13 +27,15 @@ import online.yudream.base.plugin.mcwiki.infrastructure.LangMerger.Name;
  * 无序与单原料配方顺序填充；tag 与备选数组解析为具体物品（tag 取成员表首个，与旧 mcdata 数据语义一致）。
  */
 public final class ClientJarExtractor {
-    public record Extraction(Map<String,Name> names, List<RecipeRecord> recipes, Set<String> tags, Set<String> entityIds, Map<String,String> blockstates, List<String> diagnostics) {}
+    public record Extraction(Map<String,Name> names, List<RecipeRecord> recipes, Set<String> tags, Set<String> entityIds, Map<String,String> blockstates, Set<String> itemModelIds, List<String> diagnostics) {}
     public record RecipeRecord(String id, String type, String resultId, int resultCount, List<String> ingredients, List<String> grid, String rawJson) {}
     // 1.21 起 data 目录单数化（recipe/、tags/item/、loot_table/），此前为复数（recipes/、tags/items/、loot_tables/）
     private static final String ITEM_TAG_PREFIX="data/minecraft/tags/items/";
     private static final String ITEM_TAG_PREFIX_121="data/minecraft/tags/item/";
     private static final String BLOCK_TAG_PREFIX="data/minecraft/tags/blocks/";
     private static final String BLOCK_TAG_PREFIX_121="data/minecraft/tags/block/";
+    /** 物品模型目录：条目名即真实物品 id，用作语言键的存在性白名单。 */
+    private static final String ITEM_MODEL_PREFIX="assets/minecraft/models/item/";
     private final ObjectMapper mapper; private final LangMerger langs;
     public ClientJarExtractor(ObjectMapper mapper) { this.mapper=mapper; this.langs=new LangMerger(mapper); }
     public Extraction extract(java.nio.file.Path jar) { return extract(jar, null); }
@@ -53,13 +55,13 @@ public final class ClientJarExtractor {
         Set<String> tags=new LinkedHashSet<>(client.tags()); tags.addAll(server.tags());
         Set<String> entities=new LinkedHashSet<>(client.entityIds()); entities.addAll(server.entityIds());
         List<String> diagnostics=new ArrayList<>(client.diagnostics()); diagnostics.addAll(server.diagnostics());
-        return new Extraction(client.names(),List.copyOf(recipes.values()),Set.copyOf(tags),Set.copyOf(entities),client.blockstates(),List.copyOf(diagnostics));
+        return new Extraction(client.names(),List.copyOf(recipes.values()),Set.copyOf(tags),Set.copyOf(entities),client.blockstates(),client.itemModelIds(),List.copyOf(diagnostics));
     }
     private Extraction scan(java.nio.file.Path jar, byte[] externalZh, String label) {
         try(ZipFile zip=new ZipFile(jar.toFile())) {
             byte[] en=first(zip,"assets/minecraft/lang/en_us.json","assets/minecraft/lang/en_us.lang");
             byte[] zh=externalZh==null?first(zip,"assets/minecraft/lang/zh_cn.json","assets/minecraft/lang/zh_cn.lang"):externalZh;
-            Map<String,Name> names=langs.merge(en,zh); List<RecipeRecord> recipes=new ArrayList<>(); Set<String> tags=new LinkedHashSet<>(), entities=new LinkedHashSet<>(); List<String> diagnostics=new ArrayList<>(); Map<String,String> blockstates=new LinkedHashMap<>();
+            Map<String,Name> names=langs.merge(en,zh); List<RecipeRecord> recipes=new ArrayList<>(); Set<String> tags=new LinkedHashSet<>(), entities=new LinkedHashSet<>(); List<String> diagnostics=new ArrayList<>(); Map<String,String> blockstates=new LinkedHashMap<>(); Set<String> itemModelIds=new LinkedHashSet<>();
             // 配方 grid 需要 tag 成员表，先在主扫描前单独过一遍物品 tag 文件（兼容 1.21 起的单数目录）
             Map<String,List<String>> tagValues=new LinkedHashMap<>();
             zip.stream().filter(e->!e.isDirectory()).forEach(entry->{String path=entry.getName();
@@ -72,8 +74,11 @@ public final class ClientJarExtractor {
                 else if(path.startsWith(ITEM_TAG_PREFIX)||path.startsWith(ITEM_TAG_PREFIX_121)||path.startsWith(BLOCK_TAG_PREFIX)||path.startsWith(BLOCK_TAG_PREFIX_121)) tags.add(canonicalTagId(path));
                 else if(path.endsWith(".json")&&(path.startsWith("data/minecraft/loot_tables/entities/")||path.startsWith("data/minecraft/loot_table/entities/")||path.startsWith("assets/minecraft/loot_tables/entities/"))) entities.add(path.substring(path.lastIndexOf('/')+1,path.length()-5));
                 else if(path.endsWith(".json")&&path.startsWith("assets/minecraft/blockstates/")) blockstates.put(path.substring("assets/minecraft/blockstates/".length(),path.length()-5),new String(read(zip,path),java.nio.charset.StandardCharsets.UTF_8));
+                // 物品模型的键空间就是"真实存在的物品 id"。语言文件里混着大量
+                // 变体键（banner.base.black 之类），只有与这里求交集才能定出真正的物品。
+                else if(path.endsWith(".json")&&path.startsWith(ITEM_MODEL_PREFIX)) itemModelIds.add(path.substring(ITEM_MODEL_PREFIX.length(),path.length()-5));
             } catch(Exception ex){ diagnostics.add(path+": "+ex.getMessage()); }});
-            return new Extraction(names,List.copyOf(recipes),Set.copyOf(tags),Set.copyOf(entities),Map.copyOf(blockstates),List.copyOf(diagnostics));
+            return new Extraction(names,List.copyOf(recipes),Set.copyOf(tags),Set.copyOf(entities),Map.copyOf(blockstates),Set.copyOf(itemModelIds),List.copyOf(diagnostics));
         } catch(IOException ex){throw new IllegalArgumentException(label+" 读取失败",ex);}
     }
     private RecipeRecord recipe(String path,byte[] bytes,Map<String,List<String>> tagMembers)throws IOException {

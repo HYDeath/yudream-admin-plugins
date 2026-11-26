@@ -1,997 +1,302 @@
 package online.yudream.plugin.qqbotautomation.application.service;
 
-import com.sun.net.httpserver.HttpServer;
 import online.yudream.base.plugin.spi.system.FrameworkServices;
-import online.yudream.base.plugin.spi.system.messaging.PluginEvent;
-import online.yudream.base.plugin.spi.system.messaging.PluginMessagingService;
-import online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest;
-import online.yudream.base.plugin.spi.system.messaging.PluginMessageResult;
-import online.yudream.base.plugin.spi.system.messaging.PluginMessagingConnection;
-import online.yudream.base.plugin.spi.system.messaging.PluginMessagingRawService;
-import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
-import online.yudream.plugin.qqbotautomation.application.dto.AutomationPolicy;
-import online.yudream.plugin.qqbotautomation.application.dto.MediaJobTestRequest;
+import online.yudream.base.plugin.spi.system.messaging.*;
+import online.yudream.base.plugin.spi.system.media.*;
+import online.yudream.base.plugin.spi.system.preview.PluginFilePreviewService;
+import online.yudream.base.plugin.spi.system.render.*;
+import online.yudream.base.plugin.spi.system.storage.*;
+import online.yudream.plugin.qqbotautomation.application.dto.*;
+import online.yudream.plugin.qqbotautomation.infrastructure.media.*;
 import org.junit.jupiter.api.Test;
-
-import java.io.IOException;
 import java.lang.reflect.Proxy;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.function.BooleanSupplier;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.concurrent.atomic.AtomicLong;
+import static org.junit.jupiter.api.Assertions.*;
 
 class MediaJobServiceTest {
-
-    @Test
-    void manualTestCompletesAndSendsToTheSelectedGroup() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        AtomicReference<Map<String, Object>> forwardedPayload = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> requestUri = new AtomicReference<>();
-        HttpServer server = responseServer("/api/download", requestUri, "media-content");
-        try {
-            server.start();
-            int port = server.getAddress().getPort();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + port, false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages, sentRequest, null, forwardedPayload));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "抖音分享文本 https://v.douyin.com/example 复制打开抖音"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            Map<String, Object> result = job(documents, jobId);
-            assertEquals("MANUAL_TEST", result.get("trigger"));
-            assertEquals("https://v.douyin.com/example", result.get("sourceUrl"));
-            assertEquals("http://localhost:" + port + "/api/download?url=https%3A%2F%2Fv.douyin.com%2Fexample&prefix=false&with_watermark=false", result.get("downloadUrl"));
-            assertEquals(result, service.find(jobId));
-            assertEquals(1, sentMessages.get());
-            assertEquals("group-a", forwardedPayload.get().get("group_id"));
-            List<?> message = (List<?>) forwardedPayload.get().get("message");
-            Map<?, ?> forward = (Map<?, ?>) ((Map<?, ?>) message.getFirst()).get("data");
-            Map<?, ?> media = (Map<?, ?>) ((List<?>) forward.get("messages")).getFirst();
-            assertEquals("video", ((Map<?, ?>) ((List<?>) media.get("segments")).getFirst()).get("type"));
-            assertEquals("/api/download?url=https%3A%2F%2Fv.douyin.com%2Fexample&prefix=false&with_watermark=false", requestUri.get());
-        } finally {
-            server.stop(0);
+    @Test void officialLargeFilePassesMp4NameWithoutLosingHistorySegments() throws Exception {
+        var docs = new Documents(); var raw = new CopyOnWriteArrayList<Map<String, Object>>();
+        var framework = framework(new CopyOnWriteArrayList<>(), new AtomicLong(), false, new PluginMediaService() {}, payload -> {
+            raw.add(payload); return CompletableFuture.completedFuture(Map.of("id", "sent-file"));
+        });
+        try (var service = new MediaJobService(policies(docs), docs, framework, resolver(new AtomicReference<>(), 31_000_000), () -> {})) {
+            String id = service.startTest(testRequest());
+            await(() -> "COMPLETED".equals(service.find(id).get("status")));
+            assertEquals(1, raw.size()); assertEquals(7, raw.getFirst().get("msg_type"));
+            assertEquals(Map.of("file_type", 4, "url", "https://preview.test/signed", "file_name", "测试视频-1.mp4"), raw.getFirst().get("media"));
+            assertEquals(List.of(Map.of("type", "file", "data", Map.of("uri", "https://preview.test/signed"))), raw.getFirst().get("message"));
         }
     }
-
-    @Test
-    void bilibiliOnlySendsMetadataAndCoverWithoutDownloadingVideo() throws Exception {
-        AtomicInteger sent = new AtomicInteger();
-        List<PluginMessageRequest> requests = new CopyOnWriteArrayList<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        AtomicInteger videoRequests = new AtomicInteger();
-        server.createContext("/view", exchange -> writeJson(exchange, 200,
-                """
-                {"code":0,"data":{"title":"示例视频","desc":"视频简介","pic":"https://i0.hdslb.com/cover.jpg","owner":{"name":"作者"}}}
-                """));
-        server.createContext("/", exchange -> { videoRequests.incrementAndGet(); exchange.sendResponseHeaders(500, -1); exchange.close(); });
-        String previous = System.getProperty("YUDREAM_QQBOT_BILIBILI_METADATA_ENDPOINT");
-        Path directory = Files.createTempDirectory("bilibili-metadata-");
-        try {
-            server.start();
-            System.setProperty("YUDREAM_QQBOT_BILIBILI_METADATA_ENDPOINT", "http://localhost:" + server.getAddress().getPort() + "/view");
-            MediaStorageSettings storage = new MediaStorageSettings(new InMemorySecrets());
-            storage.save(directory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sent, null, requests, null), storage);
-            String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://www.bilibili.com/video/BV1kFKG6pEvU"));
-            await(() -> "COMPLETED".equals(job(documents, id).get("status")));
-            assertEquals(2, requests.size());
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.TEXT, requests.get(0).content().type());
-            assertTrue(requests.get(0).content().content().contains("视频简介"));
-            assertTrue(requests.get(0).content().content().contains("https://www.bilibili.com/video/BV1kFKG6pEvU"));
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.IMAGE, requests.get(1).content().type());
-            assertEquals(0, videoRequests.get());
-            try (var files = Files.list(directory)) { assertEquals(0, files.count()); }
-        } finally {
-            restoreProperty("YUDREAM_QQBOT_BILIBILI_METADATA_ENDPOINT", previous);
-            server.stop(0);
-            deleteTree(directory);
+    @Test void rendersTenCommentsAndSendsOneImageAfterVideo() throws Exception {
+        var docs = new Documents(); var sent = new CopyOnWriteArrayList<PluginMessageRequest>(); var html = new AtomicReference<String>();
+        var renderer = proxy(PluginRenderService.class, (p, m, a) -> {
+            assertEquals("html", m.getName()); assertEquals("#comments-card", a[1]); assertEquals(1, sent.size());
+            html.set((String) a[0]); return CompletableFuture.completedFuture(new PluginRenderedImage("image/png", new byte[24], 900, 1800));
+        });
+        var resolver = withComments(resolver(new AtomicReference<>(), 24), post -> java.util.stream.IntStream.range(0, 15)
+                .mapToObj(i -> new MediaResolver.Comment("用户" + i, "<script>评论" + i + "</script>", i)).toList());
+        try (var service = new MediaJobService(policies(docs), docs, withRenderer(framework(sent, new AtomicLong(), false, new PluginMediaService() {}), renderer), resolver, () -> {})) {
+            String id = service.startTest(testRequest()); await(() -> "COMPLETED".equals(service.find(id).get("status")));
+            assertEquals(List.of(PluginMessageContent.Type.VIDEO, PluginMessageContent.Type.IMAGE), sent.stream().map(r -> r.content().type()).toList());
+            assertEquals(10, service.find(id).get("commentCount")); assertEquals(true, service.find(id).get("commentSent"));
+            assertEquals(1, service.find(id).get("sentCount")); assertEquals(2, docs.count("media-asset"));
+            assertTrue(html.get().contains("&lt;script&gt;")); assertFalse(html.get().contains("<script>"));
         }
     }
-
-    @Test
-    void sendsDouyinCommentsAsMergedForwardAfterVideo() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        List<PluginMessageRequest> requests = new CopyOnWriteArrayList<>();
-        AtomicReference<Map<String, Object>> forwardedPayload = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = douyinServer(200, """
-                {"data":{"comments":[{"text":"第一条评论","user":{"id":"123456","nickname":"评论用户"},
-                "sticker":{"static_url":{"url_list":["https://cdn.example.test/sticker.png"]}},
-                "image_list":[{"origin_url":{"url_list":["https://cdn.example.test/image.png"]}}]}]}}
-                """);
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages, null, requests, forwardedPayload));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> sentMessages.get() == 1 && "COMPLETED".equals(job(documents, jobId).get("status")));
-            Map<String, Object> forward = forwardedPayload.get();
-            assertEquals("group-a", forward.get("group_id"));
-            List<?> message = (List<?>) forward.get("message");
-            Map<?, ?> segment = (Map<?, ?>) message.getFirst();
-            assertEquals("forward", segment.get("type"));
-            Map<?, ?> data = (Map<?, ?>) segment.get("data");
-            assertEquals("Douyin media and comments", data.get("title"));
-            List<?> nodes = (List<?>) data.get("messages");
-            assertEquals(4, nodes.size());
-            Map<?, ?> mediaNode = (Map<?, ?>) nodes.getFirst();
-            assertEquals("video", ((Map<?, ?>) ((List<?>) mediaNode.get("segments")).getFirst()).get("type"));
-            Map<?, ?> textNode = (Map<?, ?>) nodes.get(3);
-            assertEquals("评论用户", textNode.get("sender_name"));
-            assertEquals(10001L, textNode.get("user_id"));
-            Map<?, ?> textSegment = (Map<?, ?>) ((List<?>) textNode.get("segments")).getFirst();
-            assertEquals("第一条评论", ((Map<?, ?>) textSegment.get("data")).get("text"));
-        } finally {
-            server.stop(0);
+    @Test void commentFetchAndRenderFailuresPreserveSuccessfulMediaWithoutRetry() throws Exception {
+        for (boolean fetchFails : List.of(true, false)) {
+            var docs = new Documents(); var sent = new CopyOnWriteArrayList<PluginMessageRequest>();
+            var renderer = proxy(PluginRenderService.class, (p, m, a) -> CompletableFuture.failedFuture(new IllegalStateException("渲染服务不可用")));
+            var resolver = withComments(resolver(new AtomicReference<>(), 24), post -> {
+                if (fetchFails) throw new IllegalStateException("平台评论不可用");
+                return List.of(new MediaResolver.Comment("用户", "文字评论", 1));
+            });
+            try (var service = new MediaJobService(policies(docs), docs, withRenderer(framework(sent, new AtomicLong(), false, new PluginMediaService() {}), renderer), resolver, () -> {})) {
+                String id = service.startTest(testRequest()); await(() -> "COMPLETED".equals(service.find(id).get("status")));
+                assertEquals(1, sent.size()); assertEquals(false, service.find(id).get("commentSent"));
+                assertTrue(service.find(id).get("commentError").toString().contains(fetchFails ? "平台评论不可用" : "渲染服务不可用"));
+            }
         }
     }
-
-    @Test
-    void keepsCompletedVideoWhenDouyinCommentsFail() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = douyinServer(500, "{\"message\":\"comments unavailable\"}");
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals(1, sentMessages.get());
-            assertTrue(String.valueOf(job(documents, jobId).get("commentError")).contains("Douyin comments HTTP 500"));
-        } finally {
-            server.stop(0);
+    @Test void officialCommentImageRequiresItsOwnReceiptAndKeepsReplyContext() throws Exception {
+        var docs = new Documents(); var raw = new CopyOnWriteArrayList<Map<String, Object>>();
+        var base = framework(new CopyOnWriteArrayList<>(), new AtomicLong(), false, new PluginMediaService() {}, payload -> {
+            raw.add(payload); return CompletableFuture.completedFuture(raw.size() == 1 ? Map.of("id", "sent-video") : Map.of("message_id", "incoming"));
+        });
+        var renderer = proxy(PluginRenderService.class, (p, m, a) -> CompletableFuture.completedFuture(new PluginRenderedImage("image/png", new byte[24], 900, 900)));
+        try (var service = new MediaJobService(policies(docs), docs, withRenderer(base, renderer), withComments(resolver(new AtomicReference<>(), 24), post -> List.of(new MediaResolver.Comment("用户", "评论", 0))), () -> {})) {
+            service.handle(passiveEvent()); await(() -> service.total() == 1 && "COMPLETED".equals(service.page(1, 10).getFirst().get("status")));
+            assertEquals(2, raw.size()); assertEquals("incoming", raw.getLast().get("msg_id"));
+            assertEquals(List.of(Map.of("type", "image", "data", Map.of("uri", "https://preview.test/signed"))), raw.getLast().get("message"));
+            assertEquals(false, service.page(1, 10).getFirst().get("commentSent"));
+            assertTrue(service.page(1, 10).getFirst().get("commentError").toString().contains("未返回发送回执"));
         }
     }
-
-    @Test
-    void sendsDouyinAudioAsASeparateRecordAfterTheMergedForward() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        List<PluginMessageRequest> requests = new CopyOnWriteArrayList<>();
-        AtomicReference<Map<String, Object>> forwardedPayload = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = douyinServer(200, "{\"data\":{\"comments\":[]}}");
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
+    @Test void fivePassiveImagesDoNotAttemptSixthReplyOrDropOriginalImages() throws Exception {
+        var docs = new Documents(); var calls = new AtomicLong();
+        var base = framework(new CopyOnWriteArrayList<>(), new AtomicLong(), false, new PluginMediaService() {}, payload -> {
+            calls.incrementAndGet(); return CompletableFuture.completedFuture(Map.of("id", "sent-image"));
+        });
+        var resolver = new MediaResolver() {
+            public Post resolve(String url) { return new Post("五张图片", Collections.nCopies(5, new Asset("https://p26.douyinpic.com/image", "image/jpeg", "")), ""); }
+            public Download download(Asset asset, Path target) { try { Files.write(target, new byte[24]); return new Download(target, "image/jpeg"); } catch (Exception e) { throw new IllegalStateException(e); } }
+            public List<Comment> comments(Post post) { throw new AssertionError("没有剩余额度，不应额外读取评论"); }
+        };
+        try (var service = new MediaJobService(policies(docs), docs, base, resolver, () -> {})) {
+            service.handle(passiveEvent()); await(() -> service.total() == 1 && "COMPLETED".equals(service.page(1, 10).getFirst().get("status")));
+            assertEquals(5, calls.get()); assertTrue(service.page(1, 10).getFirst().get("commentError").toString().contains("5 次"));
+        }
+    }
+    @Test void shutdownCancelsPendingCommentRender() throws Exception {
+        var docs = new Documents(); var sent = new CopyOnWriteArrayList<PluginMessageRequest>(); var began = new CountDownLatch(1);
+        var pending = new CompletableFuture<PluginRenderedImage>();
+        var renderer = proxy(PluginRenderService.class, (p, m, a) -> { began.countDown(); return pending; });
+        var service = new MediaJobService(policies(docs), docs, withRenderer(framework(sent, new AtomicLong(), false, new PluginMediaService() {}), renderer),
+                withComments(resolver(new AtomicReference<>(), 24), post -> List.of(new MediaResolver.Comment("用户", "评论", 1))), () -> {});
         try {
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/milky-media");
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages, null, requests, forwardedPayload), mediaSettings);
+            String id = service.startTest(testRequest()); assertTrue(began.await(2, TimeUnit.SECONDS)); service.close();
+            await(() -> "CANCELLED".equals(service.find(id).get("status")) && pending.isCancelled()); assertEquals(1, sent.size());
+        } finally { service.close(); }
+    }
+    private MediaJobTestRequest testRequest() { return new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"); }
+    private PluginEvent passiveEvent() { return new PluginEvent("1", "message_receive", "qq", "openid", "group-a", "https://v.douyin.com/example/", null, null, Map.of(),
+            null, Map.of("message_scene", "group", "msg_id", "incoming"), "connection-a", "bot", "incoming"); }
+    private MediaResolver withComments(MediaResolver delegate, java.util.function.Function<MediaResolver.Post, List<MediaResolver.Comment>> fetch) {
+        return new MediaResolver() {
+            public Post resolve(String url) { return delegate.resolve(url); }
+            public Download download(Asset asset, Path target) { return delegate.download(asset, target); }
+            public List<Comment> comments(Post post) { return fetch.apply(post); }
+        };
+    }
+    private FrameworkServices withRenderer(FrameworkServices base, PluginRenderService renderer) {
+        return proxy(FrameworkServices.class, (p, m, a) -> m.getName().equals("render") ? renderer : m.invoke(base, a));
+    }
 
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> sentMessages.get() == 2 && "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("forward", ((Map<?, ?>) ((List<?>) forwardedPayload.get().get("message")).getFirst()).get("type"));
+    @Test void sendsCompressedVideoThroughSystemFileStoreAndPreservesReplyContext() throws Exception {
+        var docs = new Documents(); var policies = policies(docs); var requests = new CopyOnWriteArrayList<PluginMessageRequest>();
+        var downloaded = new AtomicReference<Path>(); var uploaded = new AtomicLong();
+        var compressionRequest = new AtomicReference<PluginVideoCompressionRequest>();
+        PluginMediaService processor = new PluginMediaService() {
+            public PluginVideoCompressionResult compressVideo(PluginVideoCompressionRequest request) {
+                compressionRequest.set(request);
+                return new PluginVideoCompressionResult(request.outputObjectKey(), 31_000_000, 24, true, true, "COMPRESSED", "已压缩");
+            }
+        };
+        try (var service = new MediaJobService(policies, docs, framework(requests, uploaded, false, processor), resolver(downloaded, 31_000_000), () -> {})) {
+            var event = new PluginEvent("1", "message_receive", "milky", "openid", "group-a", "https://v.douyin.com/example/", null, null, Map.of(),
+                    null, Map.of("message_scene", "group", "msg_id", "incoming"), "connection-a", "bot", "incoming");
+            service.handle(event); service.handle(event);
+            await(() -> service.total() == 1 && "COMPLETED".equals(service.page(1, 10).getFirst().get("status")));
             assertEquals(1, requests.size());
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.AUDIO, requests.getFirst().content().type());
-            assertTrue(requests.getFirst().content().content().startsWith("file:///milky-media/douyin_audio/"));
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
+            assertEquals(PluginMessageContent.Type.VIDEO, requests.getFirst().content().type());
+            assertEquals("https://preview.test/signed", requests.getFirst().content().content());
+            assertEquals("incoming", requests.getFirst().content().referrer().get("msg_id"));
+            assertEquals("group", requests.getFirst().content().referrer().get("message_scene"));
+            assertTrue(requests.getFirst().content().attachments().isEmpty());
+            assertEquals(31_000_000, uploaded.get());
+            assertEquals(28_000_000, compressionRequest.get().targetBytes());
+            assertNotEquals(compressionRequest.get().sourceObjectKey(), compressionRequest.get().outputObjectKey());
+            assertEquals(2, docs.count("media-asset"));
+            assertEquals(24L, service.page(1, 10).getFirst().get("deliveredBytes"));
+            await(() -> !Files.exists(downloaded.get()));
         }
     }
-
-    @Test
-    void pagesNewestJobsFirstAndClearsAllJobs() {
-        InMemoryDocuments documents = new InMemoryDocuments();
-        MediaJobService service = service(new AutomationPolicyService(documents), documents, framework(new AtomicInteger()));
-        documents.save("media-job", "older", Map.of("id", "older", "createdAt", 100L));
-        documents.save("media-job", "newest", Map.of("id", "newest", "createdAt", 300L));
-        documents.save("media-job", "middle", Map.of("id", "middle", "createdAt", 200L));
-
-        assertEquals(List.of("newest", "middle"), service.page(1, 2).stream().map(job -> String.valueOf(job.get("id"))).toList());
-        assertEquals(3, service.clear());
-        assertEquals(0, service.total());
-        assertTrue(service.page(1, 10).isEmpty());
-    }
-
-    @Test
-    void sendsDouyinImagePostAsOneForwardMessage() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        List<PluginMessageRequest> requests = new CopyOnWriteArrayList<>();
-        AtomicReference<Map<String, Object>> forwardedPayload = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = douyinImageServer();
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", false, false,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages, null, requests, forwardedPayload));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/image-post"));
-
-            await(() -> sentMessages.get() == 1 && "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("forward", ((Map<?, ?>) ((List<?>) forwardedPayload.get().get("message")).getFirst()).get("type"));
-            Map<?, ?> forward = (Map<?, ?>) ((Map<?, ?>) ((List<?>) forwardedPayload.get().get("message")).getFirst()).get("data");
-            assertEquals(2, ((List<?>) forward.get("messages")).size());
-        } finally {
-            server.stop(0);
+    @Test void sendsFileWhenCompressionCannotReachLimitAndRecordsReason() throws Exception {
+        var docs = new Documents(); var requests = new CopyOnWriteArrayList<PluginMessageRequest>();
+        try (var service = new MediaJobService(policies(docs), docs, framework(requests, new AtomicLong(), false, new PluginMediaService() {}),
+                resolver(new AtomicReference<>(), 31_000_000), () -> {})) {
+            String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"));
+            await(() -> "COMPLETED".equals(service.find(id).get("status")));
+            assertEquals(PluginMessageContent.Type.FILE, requests.getFirst().content().type());
+            assertEquals("https://preview.test/signed", requests.getFirst().content().content());
+            assertTrue(requests.getFirst().content().attachments().isEmpty());
+            assertTrue(service.find(id).get("note").toString().contains("媒体处理"));
+            assertEquals("FILE", service.find(id).get("deliveryType"));
         }
     }
-
-    @Test
-    void keepsCustomProviderEndpointsCompatible() throws Exception {
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> requestUri = new AtomicReference<>();
-        HttpServer server = responseServer("/parse", requestUri,
-                "{\"data\":{\"downloadUrl\":\"https://downloads.example.test/video.mp4\"}}");
-        try {
-            server.start();
-            int port = server.getAddress().getPort();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + port + "/parse", false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("/parse?url=https%3A%2F%2Fv.douyin.com%2Fexample", requestUri.get());
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Test
-    void rejectsUnsupportedTestLinks() {
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        policies.saveDefaults(new AutomationPolicy("connection-a", "", false, true, "http://localhost:8080/parse", false,
-                List.of(), List.of(), false, true, "", ""));
-        MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-        assertThrows(IllegalArgumentException.class,
-                () -> service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://example.test/not-media")));
-        assertFalse(documents.findById("media-job", "unknown").isPresent());
-    }
-
-    @Test
-    void recordsProviderErrorDetailsWhenParsingFails() throws Exception {
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> requestUri = new AtomicReference<>();
-        HttpServer server = responseServer("/parse", requestUri, 400,
-                "{\"detail\":{\"message\":\"upstream parser rejected share URL\"}}");
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort() + "/parse", false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "FAILED".equals(job(documents, jobId).get("status")));
-            assertEquals("Media provider HTTP 400: upstream parser rejected share URL", job(documents, jobId).get("error"));
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Test
-    void recordsDockerBusinessErrorReturnedWithHttpSuccess() throws Exception {
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> requestUri = new AtomicReference<>();
-        HttpServer server = responseServer("/api/download", requestUri, 200,
-                "{\"code\":400,\"message\":\"upstream parser rejected share URL\"}");
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "FAILED".equals(job(documents, jobId).get("status")));
-            assertEquals("Media provider did not return a media file: upstream parser rejected share URL", job(documents, jobId).get("error"));
-        } finally {
-            server.stop(0);
-        }
-    }
-
-    @Test
-    void retriesTransientAwemeIdFetcherFailures() throws Exception {
-        AtomicInteger attempts = new AtomicInteger();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            if (attempts.incrementAndGet() == 1) {
-                writeJson(exchange, 200, "{\"code\":400,\"message\":\"AwemeIdFetcher temporary failure\"}");
-                return;
+    @Test void sendsImageUriOnceWithoutAppendingDuplicateAttachment() throws Exception {
+        var docs = new Documents(); var requests = new CopyOnWriteArrayList<PluginMessageRequest>();
+        var image = new MediaResolver() {
+            public Post resolve(String url) { return new Post("测试图片", List.of(new Asset("https://p26.douyinpic.com/image", "image/jpeg", "")), ""); }
+            public Download download(Asset asset, Path target) {
+                try { Files.write(target, new byte[24]); return new Download(target, "image/jpeg"); }
+                catch (Exception error) { throw new IllegalStateException(error); }
             }
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
+        };
+        try (var service = new MediaJobService(policies(docs), docs, framework(requests, new AtomicLong(), false, new PluginMediaService() {}), image, () -> {})) {
+            String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"));
+            await(() -> "COMPLETED".equals(service.find(id).get("status")));
+            assertEquals(1, requests.size());
+            assertEquals(PluginMessageContent.Type.IMAGE, requests.getFirst().content().type());
+            assertEquals("https://preview.test/signed", requests.getFirst().content().content());
+            assertTrue(requests.getFirst().content().attachments().isEmpty());
+        }
+    }
+    @Test void officialMediaKeepsNativeSegmentsReplyContextAndSendReceipt() throws Exception {
+        var docs = new Documents(); var typed = new CopyOnWriteArrayList<PluginMessageRequest>();
+        var nativeRequests = new CopyOnWriteArrayList<Map<String, Object>>();
+        var framework = framework(typed, new AtomicLong(), false, new PluginMediaService() {}, payload -> {
+            nativeRequests.add(payload);
+            return CompletableFuture.completedFuture(Map.of("id", "official-sent"));
         });
-        server.createContext("/api/douyin/web/fetch_video_comments", exchange -> writeJson(exchange, 200, "{\"data\":{\"comments\":[]}}"));
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals(2, attempts.get());
-        } finally {
-            server.stop(0);
+        try (var service = new MediaJobService(policies(docs), docs, framework, resolver(new AtomicReference<>(), 24), () -> {})) {
+            service.handle(new PluginEvent("1", "message_receive", "qq", "openid", "group-a", "https://v.douyin.com/example/", null, null, Map.of(),
+                    null, Map.of("message_scene", "group", "msg_id", "incoming"), "connection-a", "bot", "incoming"));
+            await(() -> service.total() == 1 && "COMPLETED".equals(service.page(1, 10).getFirst().get("status")));
+            assertTrue(typed.isEmpty());
+            assertEquals(1, nativeRequests.size());
+            var payload = nativeRequests.getFirst();
+            assertEquals("group-a", payload.get("group_id"));
+            assertEquals("incoming", payload.get("msg_id"));
+            assertEquals(List.of(Map.of("type", "video", "data", Map.of("uri", "https://preview.test/signed"))), payload.get("message"));
+            assertEquals(1, service.page(1, 10).getFirst().get("sentCount"));
         }
     }
-
-    @Test
-    void retriesTransientDouyinRiskControlForbidden() throws Exception {
-        AtomicInteger attempts = new AtomicInteger();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            if (attempts.incrementAndGet() == 1) {
-                writeJson(exchange, 200, "{\"code\":400,\"message\":\"HTTP状态错误: 403\"}");
-                return;
-            }
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
+    @Test void officialMediaWithoutReceiptIsNotMarkedCompletedOrRetried() throws Exception {
+        var docs = new Documents(); var typed = new CopyOnWriteArrayList<PluginMessageRequest>();
+        var calls = new AtomicLong();
+        var framework = framework(typed, new AtomicLong(), false, new PluginMediaService() {}, payload -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(Map.of("id", "", "message_seq", "incoming", "message_id", "incoming"));
         });
-        server.createContext("/api/douyin/web/fetch_video_comments", exchange -> writeJson(exchange, 200, "{\"data\":{\"comments\":[]}}"));
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(new AtomicInteger()));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals(2, attempts.get());
-        } finally {
-            server.stop(0);
+        try (var service = new MediaJobService(policies(docs), docs, framework, resolver(new AtomicReference<>(), 24), () -> {})) {
+            String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"));
+            await(() -> "SEND_FAILED".equals(service.find(id).get("status")));
+            assertTrue(service.find(id).get("error").toString().contains("未返回发送回执"));
+            assertEquals(1, calls.get());
+            assertFalse(service.find(id).containsKey("sentCount"));
         }
     }
-
-    @Test
-    void sendsParsedVideoToTheOriginatingGroup() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        AtomicReference<Map<String, Object>> forwardedPayload = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> requestUri = new AtomicReference<>();
-        HttpServer server = responseServer("/api/download", requestUri, "media-content");
-        try {
-            server.start();
-            policies.saveDefaults(new AutomationPolicy("connection-a", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents, framework(sentMessages, sentRequest, null, forwardedPayload));
-            PluginEvent event = new PluginEvent("", "message_receive", "milky", "user-a", "group-a", "https://v.douyin.com/example",
-                    "", "", Map.of(), "", null, "connection-a", "self-a", "message-a");
-
-            service.handle(event);
-
-            await(() -> sentMessages.get() == 1);
-            assertEquals("group-a", forwardedPayload.get().get("group_id"));
-            List<?> message = (List<?>) forwardedPayload.get().get("message");
-            Map<?, ?> forward = (Map<?, ?>) ((Map<?, ?>) message.getFirst()).get("data");
-            Map<?, ?> media = (Map<?, ?>) ((List<?>) forward.get("messages")).getFirst();
-            assertEquals("video", ((Map<?, ?>) ((List<?>) media.get("segments")).getFirst()).get("type"));
-        } finally {
-            server.stop(0);
+    @Test void failedOrDegradedDeliveryIsNotReportedCompleted() throws Exception {
+        var docs = new Documents(); var requests = new CopyOnWriteArrayList<PluginMessageRequest>();
+        try (var service = new MediaJobService(policies(docs), docs, framework(requests, new AtomicLong(), true, new PluginMediaService() {
+                    public PluginVideoCompressionResult compressVideo(PluginVideoCompressionRequest r) { throw new AssertionError("小视频不应压缩"); }
+                }), resolver(new AtomicReference<>(), 24), () -> {})) {
+            String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"));
+            await(() -> "SEND_FAILED".equals(service.find(id).get("status")));
+            assertEquals(1, requests.size());
+            assertThrows(IllegalArgumentException.class, () -> service.startTest(new MediaJobTestRequest("connection-a", "other-group", "https://v.douyin.com/example/")));
         }
     }
-
-    @Test
-    void officialConnectionPublishesDownloadedFileAsSignedUrl() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.writeString(video.resolve("douyin_7663032596767428986.mp4"), "official-video");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals("https://files.example.test/official.mp4", sentRequest.get().content().content());
-            assertTrue(storedKey.get().startsWith("official/"));
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.VIDEO, sentRequest.get().content().type());
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
+    @Test void shuttingDownCancelsProcessingAndDoesNotSend() throws Exception {
+        var docs = new Documents(); var requests = new CopyOnWriteArrayList<PluginMessageRequest>();
+        var began = new CountDownLatch(1);
+        var blocking = new MediaResolver() {
+            public Post resolve(String url) { began.countDown(); try { new CountDownLatch(1).await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } throw new IllegalStateException("cancelled"); }
+            public Download download(Asset asset, Path target) { throw new AssertionError(); }
+        };
+        var service = new MediaJobService(policies(docs), docs, framework(requests, new AtomicLong(), false, new PluginMediaService() {}), blocking, () -> {});
+        String id = service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/"));
+        assertTrue(began.await(2, TimeUnit.SECONDS));
+        service.close();
+        await(() -> "CANCELLED".equals(service.find(id).get("status")));
+        assertTrue(requests.isEmpty());
+        assertThrows(IllegalStateException.class, () -> service.startTest(new MediaJobTestRequest("connection-a", "group-a", "https://v.douyin.com/example/")));
     }
-
-    @Test
-    void officialConnectionSendsSignedPreviewUrlEvenWithCallbackBase() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.writeString(video.resolve("douyin_7663032596767428986.mp4"), "official-video");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey,
-                            "/api/public/preview/file/token/video.mp4", "https://admin.example.test/"), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals("/api/public/preview/file/token/video.mp4", sentRequest.get().content().content());
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.VIDEO, sentRequest.get().content().type());
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
+    private AutomationPolicyService policies(Documents docs) {
+        var service = new AutomationPolicyService(docs);
+        service.saveDefaults(new AutomationPolicy("connection-a", "", true, true, "deprecated endpoint ignored", false, List.of(), List.of(), false, true, "", ""));
+        return service;
     }
-
-    @Test
-    void officialConnectionSendsRelativeSignedUrlWithoutCallbackBase() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.writeString(video.resolve("douyin_7663032596767428986.mp4"), "official-video");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey,
-                            "/api/public/preview/file/token/video.mp4", ""), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals("/api/public/preview/file/token/video.mp4", sentRequest.get().content().content());
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
-    }
-
-    @Test
-    void officialConnectionSendsSignedUrlForLargeVideoWithoutPublicUrl() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.write(video.resolve("douyin_7663032596767428986.mp4"), new byte[256 * 1024]);
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey,
-                            "/api/public/preview/file/token/video.mp4", ""), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals("/api/public/preview/file/token/video.mp4", sentRequest.get().content().content());
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
-    }
-
-    @Test
-    void officialConnectionSendsTopTenCommentsAsMarkdown() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        List<PluginMessageRequest> requests = new CopyOnWriteArrayList<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.writeString(video.resolve("douyin_7663032596767428986.mp4"), "official-video");
-        StringBuilder comments = new StringBuilder("{\"data\":{\"comments\":[");
-        comments.append("{\"text\":\"\",\"user\":{\"nickname\":\"表情用户\"},\"sticker\":{\"static_url\":{\"url_list\":[\"https://cdn.example.test/sticker.png\"]}}},");
-        for (int index = 1; index <= 12; index++) {
-            if (index > 1) {
-                comments.append(',');
-            }
-            comments.append("{\"text\":\"评论").append(index).append("\",\"user\":{\"nickname\":\"用户").append(index).append("\"}}");
-        }
-        comments.append("]}}");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        server.createContext("/api/douyin/web/fetch_video_comments", exchange -> writeJson(exchange, 200, comments.toString()));
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/media");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, null, storedKey,
-                            "/api/public/preview/file/token/video.mp4", "", requests), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> sentMessages.get() >= 2 && "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals(2, requests.size());
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.VIDEO, requests.get(0).content().type());
-            assertEquals(online.yudream.base.plugin.spi.system.messaging.PluginMessageContent.Type.MARKDOWN, requests.get(1).content().type());
-            String markdown = requests.get(1).content().content();
-            assertTrue(markdown.startsWith("### 评论区（前 10 条）"), markdown);
-            assertTrue(markdown.contains("**用户1**：评论1"), markdown);
-            assertTrue(markdown.contains("**用户10**：评论10"), markdown);
-            assertFalse(markdown.contains("评论11"), markdown);
-            assertFalse(markdown.contains("表情用户"), markdown);
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
-    }
-
-    @Test
-    void officialCommentsMarkdownTakesFirstTenTextComments() {
-        List<Map<String, Object>> comments = new ArrayList<>();
-        comments.add(Map.of("sender_name", "表情用户", "segments", List.of(Map.of("type", "image", "data", Map.of("uri", "https://cdn.example.test/a.png")))));
-        for (int index = 1; index <= 12; index++) {
-            comments.add(Map.of("sender_name", "用户" + index,
-                    "segments", List.of(Map.of("type", "text", "data", Map.of("text", "评论" + index)))));
-        }
-        String markdown = MediaJobService.officialCommentsMarkdown(comments);
-        assertTrue(markdown.startsWith("### 评论区（前 10 条）"));
-        assertTrue(markdown.contains("**用户10**：评论10"));
-        assertFalse(markdown.contains("评论11"));
-        assertFalse(markdown.contains("表情用户"));
-    }
-
-    @Test
-    void officialConnectionWaitsAndDecodesSharedFilename() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        String filename = "douyin_测试视频.mp4";
-        String encodedFilename = java.net.URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition",
-                    "attachment; filename=\"douyin_video.mp4\"; filename*=UTF-8''" + encodedFilename);
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-            Thread.ofVirtual().start(() -> {
+    private MediaResolver resolver(AtomicReference<Path> downloaded, long size) {
+        return new MediaResolver() {
+            public Post resolve(String url) { return new Post("测试视频", List.of(new Asset("https://cdn.bilivideo.com/test", "video/mp4", "")), ""); }
+            public Download download(Asset asset, Path target) {
                 try {
-                    Thread.sleep(400);
-                    Files.writeString(video.resolve(filename), "delayed-official-video");
-                } catch (Exception ignored) {
+                    try (var file = new java.io.RandomAccessFile(target.toFile(), "rw")) { file.setLength(size); }
+                    downloaded.set(target); return new Download(target, "video/mp4");
                 }
-            });
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save(mediaDirectory.toString(), "/app/download");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey), mediaSettings);
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-
-            await(() -> "COMPLETED".equals(job(documents, jobId).get("status")));
-            assertEquals("COMPLETED", job(documents, jobId).get("status"), String.valueOf(job(documents, jobId).get("error")));
-            assertEquals("https://files.example.test/official.mp4", sentRequest.get().content().content());
-            assertTrue(storedKey.get().contains("douyin_测试视频.mp4"));
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
-    }
-
-    @Test
-    void officialConnectionFindsFileOnBackendMediaMountWhenHostSettingIsWrong() throws Exception {
-        AtomicInteger sentMessages = new AtomicInteger();
-        AtomicReference<PluginMessageRequest> sentRequest = new AtomicReference<>();
-        InMemoryDocuments documents = new InMemoryDocuments();
-        AutomationPolicyService policies = new AutomationPolicyService(documents);
-        AtomicReference<String> storedKey = new AtomicReference<>();
-        Path mediaDirectory = Files.createTempDirectory("qqbot-milky-media-");
-        Path video = mediaDirectory.resolve("douyin_video");
-        Files.createDirectories(video);
-        Files.writeString(video.resolve("douyin_7663032596767428986.mp4"), "backend-mount-video");
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
-        });
-        try {
-            server.start();
-            MediaStorageSettings mediaSettings = new MediaStorageSettings(new InMemorySecrets());
-            mediaSettings.save("/opt/yudream-douyin-api/download", "/app/download");
-            policies.saveDefaults(new AutomationPolicy("connection-official", "", true, true,
-                    "http://localhost:" + server.getAddress().getPort(), false, List.of(), List.of(), false, true, "", ""));
-            MediaJobService service = service(policies, documents,
-                    officialFramework(sentMessages, sentRequest, storedKey), mediaSettings);
-            List<Path> roots = service.mediaReadRoots("/opt/yudream-douyin-api/download", "/app/download");
-            assertTrue(roots.stream().anyMatch(path -> path.toString().replace('\\', '/').endsWith("/media") || path.toString().equals("/media")));
-            assertTrue(roots.stream().anyMatch(path -> path.toString().replace('\\', '/').contains("opt")));
-
-            String jobId = service.startTest(new MediaJobTestRequest("connection-official", "group-a", "https://v.douyin.com/example"));
-            await(() -> "FAILED".equals(job(documents, jobId).get("status")) || "COMPLETED".equals(job(documents, jobId).get("status")));
-            String error = String.valueOf(job(documents, jobId).get("error"));
-            assertTrue(error.contains("tried=") || "COMPLETED".equals(job(documents, jobId).get("status")), error);
-            assertTrue(error.contains("/media") || error.contains("\\media") || "COMPLETED".equals(job(documents, jobId).get("status")), error);
-        } finally {
-            server.stop(0);
-            deleteTree(mediaDirectory);
-        }
-    }
-
-    private HttpServer responseServer(String path, AtomicReference<String> requestUri, String responseBody) throws IOException {
-        return responseServer(path, requestUri, 200, responseBody);
-    }
-
-    private HttpServer responseServer(String path, AtomicReference<String> requestUri, int status, String responseBody) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext(path, exchange -> {
-            requestUri.set(exchange.getRequestURI().toString());
-            byte[] response = responseBody.getBytes(StandardCharsets.UTF_8);
-            if (responseBody.startsWith("{")) {
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-            } else {
-                exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-                exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
+                catch (Exception error) { throw new IllegalStateException(error); }
             }
-            exchange.sendResponseHeaders(status, response.length);
-            exchange.getResponseBody().write(response);
-            exchange.close();
+        };
+    }
+    @SuppressWarnings("unchecked") private static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler action) {
+        return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, action);
+    }
+    private FrameworkServices framework(List<PluginMessageRequest> sent, AtomicLong uploaded, boolean degraded, PluginMediaService media) {
+        return framework(sent, uploaded, degraded, media, null);
+    }
+    private FrameworkServices framework(List<PluginMessageRequest> sent, AtomicLong uploaded, boolean degraded, PluginMediaService media,
+                                        java.util.function.Function<Map<String, Object>, CompletionStage<Map<String, Object>>> raw) {
+        var messaging = proxy(PluginMessagingService.class, (proxy, method, args) -> switch (method.getName()) {
+            case "connections" -> List.of(new PluginMessagingConnection("connection-a", "QQ", "milky", "bot", raw == null ? "milky" : "official"));
+            case "groups" -> List.of(new PluginMessagingGroup("group-a", "测试群"));
+            case "send" -> { sent.add((PluginMessageRequest) args[0]); yield CompletableFuture.completedFuture(new PluginMessageResult(List.of("sent"), false, degraded)); }
+            default -> null;
         });
-        return server;
-    }
-
-    private HttpServer douyinServer(int commentsStatus, String commentsBody) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "video/mp4");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_7663032596767428986.mp4\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
+        var messagingRaw = proxy(PluginMessagingRawService.class, (proxy, method, args) -> {
+            assertNotNull(raw, "普通 Milky 媒体使用类型化消息入口");
+            assertEquals("connection-a", args[0]);
+            assertEquals("send_group_message", args[1]);
+            @SuppressWarnings("unchecked") var payload = (Map<String, Object>) args[2];
+            return raw.apply(payload);
         });
-        server.createContext("/api/hybrid/video_data", exchange -> writeJson(exchange, 200,
-                "{\"data\":{\"aweme_id\":\"aweme-123\",\"music\":{\"play_url\":{\"url_list\":[\"http://localhost:"
-                        + server.getAddress().getPort() + "/audio.mp3\"]}}}}"));
-        server.createContext("/api/douyin/web/fetch_video_comments", exchange -> writeJson(exchange, commentsStatus, commentsBody));
-        server.createContext("/audio.mp3", exchange -> {
-            byte[] audio = "audio-content".getBytes(StandardCharsets.UTF_8);
-            exchange.getResponseHeaders().set("Content-Type", "audio/mpeg");
-            exchange.sendResponseHeaders(200, audio.length);
-            exchange.getResponseBody().write(audio);
-            exchange.close();
+        var files = proxy(PluginFileStore.class, (proxy, method, args) -> {
+            if (method.getName().equals("put")) { uploaded.set(((java.io.InputStream)args[1]).transferTo(java.io.OutputStream.nullOutputStream())); return args[0]; } return null;
         });
-        return server;
-    }
-
-    private HttpServer douyinImageServer() throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
-        server.createContext("/api/download", exchange -> {
-            exchange.getResponseHeaders().set("Content-Type", "application/zip");
-            exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"douyin_aweme_images.zip\"");
-            exchange.sendResponseHeaders(200, 0);
-            exchange.close();
+        var previews = proxy(PluginFilePreviewService.class, (proxy, method, args) -> "https://preview.test/signed");
+        return proxy(FrameworkServices.class, (proxy, method, args) -> switch (method.getName()) {
+            case "media" -> media; case "messaging" -> messaging; case "messagingRaw" -> messagingRaw;
+            case "files" -> files; case "filePreview" -> previews; default -> null;
         });
-        String metadata = """
-                {"data":{"type":"image","aweme_id":"aweme-image","author":{"nickname":"图文作者"},
-                "image_data":{"no_watermark_image_list":["https://image.example.test/one.jpg","https://image.example.test/two.jpg"]},
-                "music":{"play_url":{"url_list":["https://audio.example.test/post.mp3"]}}}}
-                """;
-        server.createContext("/api/hybrid/video_data", exchange -> writeJson(exchange, 200, metadata));
-        server.createContext("/api/douyin/web/fetch_video_comments", exchange -> writeJson(exchange, 200, "{\"data\":{\"comments\":[]}}"));
-        return server;
     }
-
-    private void writeJson(com.sun.net.httpserver.HttpExchange exchange, int status, String body) throws IOException {
-        byte[] response = body.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.sendResponseHeaders(status, response.length);
-        exchange.getResponseBody().write(response);
-        exchange.close();
+    private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) Thread.sleep(10);
+        assertTrue(condition.getAsBoolean(), "等待媒体任务结束超时");
     }
-
-    private FrameworkServices framework(AtomicInteger sentMessages) {
-        return framework(sentMessages, null);
-    }
-
-    private FrameworkServices framework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest) {
-        return framework(sentMessages, sentRequest, null);
-    }
-
-    private FrameworkServices framework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest,
-                                        List<PluginMessageRequest> requests) {
-        return framework(sentMessages, sentRequest, requests, null);
-    }
-
-    private FrameworkServices framework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest,
-                                        List<PluginMessageRequest> requests, AtomicReference<Map<String, Object>> forwardedPayload) {
-        PluginMessagingService messaging = (PluginMessagingService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{PluginMessagingService.class}, (proxy, method, args) -> {
-                    if ("connections".equals(method.getName())) {
-                        return List.of(new PluginMessagingConnection("connection-a", "Connection A", "milky", "self-a"));
-                    }
-                    if (method.getName().startsWith("send")) {
-                        sentMessages.incrementAndGet();
-                        if (sentRequest != null && args != null && args.length > 0 && args[0] instanceof PluginMessageRequest request) {
-                            sentRequest.set(request);
-                        }
-                        if (requests != null && args != null && args.length > 0 && args[0] instanceof PluginMessageRequest request) {
-                            requests.add(request);
-                        }
-                        return CompletableFuture.completedFuture(new PluginMessageResult(List.of("message-a"), false, false));
-                    }
-                    return null;
-                });
-        PluginMessagingRawService rawMessaging = (PluginMessagingRawService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{PluginMessagingRawService.class}, (proxy, method, args) -> {
-                    if ("invoke".equals(method.getName())) {
-                        sentMessages.incrementAndGet();
-                        if (forwardedPayload != null && args != null && args.length > 2 && args[2] instanceof Map<?, ?> payload) {
-                            Map<String, Object> copy = new HashMap<>();
-                            payload.forEach((key, value) -> copy.put(String.valueOf(key), value));
-                            forwardedPayload.set(copy);
-                        }
-                        return CompletableFuture.completedFuture(Map.of());
-                    }
-                    return null;
-                });
-        return (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{FrameworkServices.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "messaging" -> messaging;
-                    case "messagingRaw" -> rawMessaging;
-                    default -> null;
-                });
-    }
-
-    private FrameworkServices officialFramework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest,
-                                                AtomicReference<String> storedKey) {
-        return officialFramework(sentMessages, sentRequest, storedKey, "https://files.example.test/official.mp4", "");
-    }
-
-    private FrameworkServices officialFramework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest,
-                                                AtomicReference<String> storedKey, String signedUrl, String callbackBaseUrl) {
-        return officialFramework(sentMessages, sentRequest, storedKey, signedUrl, callbackBaseUrl, null);
-    }
-
-    private FrameworkServices officialFramework(AtomicInteger sentMessages, AtomicReference<PluginMessageRequest> sentRequest,
-                                                AtomicReference<String> storedKey, String signedUrl, String callbackBaseUrl,
-                                                List<PluginMessageRequest> requests) {
-        PluginMessagingService messaging = (PluginMessagingService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{PluginMessagingService.class}, (proxy, method, args) -> {
-                    if ("connections".equals(method.getName())) {
-                        return List.of(new PluginMessagingConnection("connection-official", "Official", "official", "self-a", "official"));
-                    }
-                    if (method.getName().startsWith("send")) {
-                        sentMessages.incrementAndGet();
-                        if (args != null && args.length > 0 && args[0] instanceof PluginMessageRequest request) {
-                            if (sentRequest != null) {
-                                sentRequest.set(request);
-                            }
-                            if (requests != null) {
-                                requests.add(request);
-                            }
-                        }
-                        return CompletableFuture.completedFuture(new PluginMessageResult(List.of("message-a"), false, false));
-                    }
-                    return null;
-                });
-        PluginMessagingRawService rawMessaging = (PluginMessagingRawService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                new Class<?>[]{PluginMessagingRawService.class}, (proxy, method, args) -> CompletableFuture.completedFuture(Map.of()));
-        online.yudream.base.plugin.spi.system.storage.PluginFileStore files = (online.yudream.base.plugin.spi.system.storage.PluginFileStore)
-                Proxy.newProxyInstance(getClass().getClassLoader(),
-                        new Class<?>[]{online.yudream.base.plugin.spi.system.storage.PluginFileStore.class}, (proxy, method, args) -> {
-                            if ("put".equals(method.getName())) {
-                                storedKey.set(String.valueOf(args[0]));
-                                return args[0];
-                            }
-                            return null;
-                        });
-        online.yudream.base.plugin.spi.system.preview.PluginFilePreviewService preview =
-                (online.yudream.base.plugin.spi.system.preview.PluginFilePreviewService) Proxy.newProxyInstance(getClass().getClassLoader(),
-                        new Class<?>[]{online.yudream.base.plugin.spi.system.preview.PluginFilePreviewService.class}, (proxy, method, args) -> {
-                            if ("signedFileUrl".equals(method.getName())) return signedUrl;
-                            if ("callbackBaseUrl".equals(method.getName())) return callbackBaseUrl;
-                            return null;
-                        });
-        return (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{FrameworkServices.class},
-                (proxy, method, args) -> switch (method.getName()) {
-                    case "messaging" -> messaging;
-                    case "messagingRaw" -> rawMessaging;
-                    case "files" -> files;
-                    case "filePreview" -> preview;
-                    default -> null;
-                });
-    }
-
-    private MediaJobService service(AutomationPolicyService policies, InMemoryDocuments documents, FrameworkServices framework) {
-        return service(policies, documents, framework, new MediaStorageSettings(new InMemorySecrets()));
-    }
-
-    private MediaJobService service(AutomationPolicyService policies, InMemoryDocuments documents, FrameworkServices framework,
-                                    MediaStorageSettings mediaSettings) {
-        return new MediaJobService(policies, documents, framework, mediaSettings);
-    }
-
-    private Map<String, Object> job(InMemoryDocuments documents, String id) {
-        return documents.findById("media-job", id).orElseThrow();
-    }
-
-    private void await(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.nanoTime() + 12_000_000_000L;
-        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
-            Thread.sleep(25);
-        }
-        assertTrue(condition.getAsBoolean(), "Timed out waiting for media job completion");
-    }
-
-    private void restoreProperty(String name, String previous) {
-        if (previous == null) System.clearProperty(name);
-        else System.setProperty(name, previous);
-    }
-
-    private void deleteTree(Path root) throws IOException {
-        try (var paths = Files.walk(root)) {
-            for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-        }
-    }
-
-    private static final class InMemorySecrets implements online.yudream.base.plugin.spi.system.secret.PluginSecretStore {
-        private final Map<String, byte[]> values = new HashMap<>();
-
-        @Override public void put(String key, byte[] secret) { values.put(key, secret); }
-        @Override public Optional<byte[]> get(String key) { return Optional.ofNullable(values.get(key)); }
-        @Override public boolean delete(String key) { return values.remove(key) != null; }
-    }
-
-    private static final class InMemoryDocuments implements PluginDocumentStore {
-        private final Map<String, Map<String, Object>> values = new HashMap<>();
-
-        @Override
-        public synchronized Map<String, Object> save(String collection, String id, Map<String, Object> document) {
-            Map<String, Object> copy = new HashMap<>(document);
-            values.put(key(collection, id), copy);
-            return copy;
-        }
-
-        @Override
-        public synchronized Optional<Map<String, Object>> findById(String collection, String id) {
-            return Optional.ofNullable(values.get(key(collection, id))).map(HashMap::new);
-        }
-
-        @Override
-        public synchronized List<Map<String, Object>> findAll(String collection, int page, int size) {
-            List<Map<String, Object>> records = new ArrayList<>();
-            values.forEach((key, value) -> {
-                if (key.startsWith(collection + ":")) records.add(new HashMap<>(value));
-            });
-            int from = Math.min(Math.max(page - 1, 0) * size, records.size());
-            int to = Math.min(from + size, records.size());
-            return List.copyOf(records.subList(from, to));
-        }
-        @Override public List<Map<String, Object>> findByField(String collection, String field, Object value, int page, int size) { return List.of(); }
-        @Override public synchronized long count(String collection) { return values.keySet().stream().filter(key -> key.startsWith(collection + ":")).count(); }
-        @Override public synchronized void delete(String collection, String id) { values.remove(key(collection, id)); }
-
-        private String key(String collection, String id) {
-            return collection + ":" + id;
-        }
+    private static class Documents implements PluginDocumentStore {
+        final Map<String, Map<String, Object>> records = new LinkedHashMap<>();
+        public synchronized Map<String,Object> save(String c, String id, Map<String,Object> doc) { var value = new LinkedHashMap<>(doc); records.put(c + ":" + id, value); return value; }
+        public synchronized Optional<Map<String,Object>> findById(String c, String id) { return Optional.ofNullable(records.get(c + ":" + id)).map(LinkedHashMap::new); }
+        public synchronized List<Map<String,Object>> findAll(String c, int p, int s) { return records.entrySet().stream().filter(e -> e.getKey().startsWith(c + ":")).map(Map.Entry::getValue).skip((long)(p-1)*s).limit(s).map(v -> (Map<String,Object>)new LinkedHashMap<>(v)).toList(); }
+        public synchronized List<Map<String,Object>> findByField(String c, String f, Object v, int p, int s) { return findAll(c, 1, Integer.MAX_VALUE).stream().filter(d -> Objects.equals(d.get(f),v)).skip((long)(p-1)*s).limit(s).toList(); }
+        public synchronized long count(String c) { return records.keySet().stream().filter(k -> k.startsWith(c + ":")).count(); }
+        public synchronized void delete(String c, String id) { records.remove(c + ":" + id); }
     }
 }

@@ -1,0 +1,8 @@
+name: game-assistant
+displayName: 游戏助手
+description: Steam 当前价、史低与游戏资料、小黑盒详情预览，以及 Epic 免费游戏查询和群更新推送。
+icon: i-ri:gamepad-line
+main: online.yudream.plugin.gameassistant.bootstrap.GameAssistantPlugin
+version: 1.0.3
+menu:
+  category: content

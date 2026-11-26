@@ -8,7 +8,7 @@ interface AgentMessageStreamHandlers {
   onWarning?: (message: string) => void
 }
 
-type AgentMessageStreamResult = { kind: 'proposal' | 'warning' }
+type AgentMessageStreamResult = { kind: 'proposal' | 'warning' | 'cancelled' | 'closed' }
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
 function parseEvent(chunk: string): { name: string; data: string } | null {
@@ -40,7 +40,13 @@ export function openAgentMessageStream(
     rejectDone = reject
   })
 
-  const close = () => controller.abort()
+  const close = () => {
+    controller.abort()
+    if (!settled) {
+      settled = true
+      resolveDone({ kind: 'closed' })
+    }
+  }
   const finish = (result: AgentMessageStreamResult) => {
     if (settled) return
     settled = true
@@ -70,6 +76,7 @@ export function openAgentMessageStream(
         finish({ kind: 'warning' })
       }
       else if (event.name === 'message.error') fail(data.message ?? 'Agent 流式响应失败')
+      else if (event.name === 'message.cancelled') finish({ kind: 'cancelled' })
     }
     catch (error) {
       fail(error instanceof Error ? error.message : 'Agent 流式事件格式无效')

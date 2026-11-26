@@ -357,9 +357,9 @@ plugin_store_write_catalog() {
     # releaseVersion and Maven coordinates always use this plugin.yml version.
 
     icon_path=
-    if [ -n "$plugin_icon" ] && [[ "$plugin_icon" == i-* || "$plugin_icon" == *:* ]]; then
-      icon_path=$plugin_icon
-    fi
+    case "$plugin_icon" in
+      i-*|*:*) icon_path=$plugin_icon ;;
+    esac
     license_json=
     source_json=
     release_notes_json=
@@ -396,11 +396,10 @@ $(plugin_store_store_json_metadata "$store_file" | tr -d '\r')
 EOF
     fi
     if [ -z "$icon_path" ] && [ -n "$plugin_icon" ]; then
-      if [[ "$plugin_icon" == i-* || "$plugin_icon" == *:* ]]; then
-        icon_path=$plugin_icon
-      else
-        icon_path=$(plugin_store_copy_resource "$module_dir" "$output_dir" "$plugin_code" "$plugin_icon" icon "$resource_records") || return 1
-      fi
+      case "$plugin_icon" in
+        i-*|*:*) icon_path=$plugin_icon ;;
+        *) icon_path=$(plugin_store_copy_resource "$module_dir" "$output_dir" "$plugin_code" "$plugin_icon" icon "$resource_records") || return 1 ;;
+      esac
     fi
 
     artifact_id=$(basename "$module_dir")

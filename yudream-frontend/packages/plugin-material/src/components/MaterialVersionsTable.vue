@@ -27,7 +27,7 @@ const emit = defineEmits<{
 }>()
 
 const columns: TableColumn<VersionView>[] = [
-  { id: 'version', header: '版本', width: 96 },
+  { fixed: 'left', id: 'version', header: '版本', width: 96 },
   { accessorKey: 'originalName', header: '文件名', minWidth: 180 },
   { id: 'size', header: '大小', width: 100 },
   { accessorKey: 'note', header: '备注', minWidth: 140 },

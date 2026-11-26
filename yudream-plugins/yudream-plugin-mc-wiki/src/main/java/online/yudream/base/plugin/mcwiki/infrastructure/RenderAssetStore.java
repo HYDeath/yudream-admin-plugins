@@ -2,10 +2,6 @@ package online.yudream.base.plugin.mcwiki.infrastructure;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,11 +12,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import online.yudream.base.plugin.mcwiki.api.McWikiApi.McItemEntry;
 import online.yudream.base.plugin.mcwiki.application.JobService;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.base.plugin.spi.system.storage.PluginFileStore;
@@ -34,11 +32,15 @@ public final class RenderAssetStore {
     /** 伪版本号：JobService 以该值派发“一键更新渲染资产”任务，区别于真实 MC 版本导入。 */
     public static final String JOB_VERSION = "__renders__";
     public static final String SOURCE_URL = "https://codeload.github.com/Owen1212055/mc-assets/zip/refs/heads/main";
-    /** 资产包约 17.9MB，30 秒的量级只够小 JSON，这里给足 10 分钟。 */
-    public static final Duration ARCHIVE_TIMEOUT = Duration.ofMinutes(10);
-    /** 首次尝试 + 2 次重试；只对网络/IO 失败重试，重试间隔指数退避。 */
-    private static final int DOWNLOAD_ATTEMPTS = 3;
-    private static final long RETRY_BACKOFF_MILLIS = 2_000L;
+    /**
+     * 资产包约 17.9MB，MojangClient 收据默认的 30 秒超时在慢链路必然失败（表现为 renders_meta 为空、
+     * 公开页全部回退文字首字），因此资产包单独放宽到 10 分钟量级；小文件下载仍沿用 30 秒默认值。
+     */
+    public static final Duration ASSET_TIMEOUT = Duration.ofMinutes(10);
+    /** 下载阶段重试次数（不含首次）；解包/写文件失败不重试，重试也无法修复本地存储问题。 */
+    public static final int DOWNLOAD_RETRIES = 2;
+    /** 指数退避基准：第 1 次重试等 1s，第 2 次等 2s。 */
+    static final long RETRY_BASE_DELAY_MS = 1_000L;
     private static final String COLLECTION = "renders_meta";
     private static final String META_ID = "current";
     private static final Pattern GAME_VERSION = Pattern.compile("Last updated:\\s*Minecraft\\s*<!--MC TOKEN-->(.*?)<!--MC TOKEN-->");
@@ -76,61 +78,68 @@ public final class RenderAssetStore {
             Map.entry("chain","IRON_CHAIN"));
 
     /**
-     * 渲染资产元信息。除来源 commit / 对应 MC 版本 / 三类渲染计数外，
-     * 还记录本次更新的写入与跳过条数，以及相对当前已发布版本图鉴的覆盖情况。
+     * 形态回退规则版本。规则改动后必须 +1，否则 renders_meta 里的覆盖统计会
+     * 沿用旧口径，看起来"缺图"却找不到原因。
      */
-    public record Meta(String commit,String gameVersion,int items,int entitiesFlat,int entitiesIsometric,long updatedAt,
-                       int downloaded,int skipped,int catalogTotal,int uncovered){
-        /** 图鉴里能拿到渲染图的比例（0~1）；未统计覆盖情况时返回 0。 */
-        public double coverage(){return catalogTotal<=0?0d:(double)(catalogTotal-uncovered)/catalogTotal;}
-    }
-
-    /** 资产包获取方式：落到本地临时文件，便于流式解包而不把整包读进内存。 */
-    @FunctionalInterface public interface ArchiveSource { Path fetch(String url); }
-
-    private final PluginFileStore files; private final PluginDocumentStore documents;
-    /** 旧的内存内下载函数；仅用于测试与向后兼容构造。 */
-    private final Function<String,byte[]> downloader;
-    /** 流式下载（生产路径），优先于 downloader。 */
-    private final ArchiveSource archiveSource;
-    /** 图鉴 id 快照：用于统计渲染覆盖情况，未发布任何版本时返回空表。 */
-    private final Supplier<List<String>> catalogIds;
-    private volatile Meta cachedMeta;
-
-    public RenderAssetStore(PluginFileStore files,PluginDocumentStore documents,Function<String,byte[]> downloader){
-        this(files,documents,downloader,null,List::of);
-    }
+    static final int FALLBACK_RULES_VERSION = 2;
 
     /**
-     * 生产构造：资产包流式落盘后解包（{@code source} 通常为 {@code mojang::downloadToFile}），
-     * {@code catalogIds} 提供当前已发布版本的物品 id，用于更新后统计覆盖情况。
+     * 后缀别名：这些 id 在注册表里有独立条目，但渲染资产库只有本体形态的图
+     * （墙上的告示牌和立着的告示牌是同一张贴图）。原先只剥离 WALL_ / POTTED_
+     * 前缀，对 *_wall_sign 一类后缀式命名一条都不命中，这是缺图的主要结构性来源。
+     * 前缀规则与后缀规则必须共用这一张表，否则 render 与覆盖统计会分叉。
      */
-    public static RenderAssetStore streaming(PluginFileStore files,PluginDocumentStore documents,ArchiveSource source,Supplier<List<String>> catalogIds){
-        return new RenderAssetStore(files,documents,null,source,catalogIds);
-    }
+    private static final Map<String,String> SUFFIX_ALIASES = Map.ofEntries(
+            Map.entry("_WALL_HANGING_SIGN","_HANGING_SIGN"),
+            Map.entry("_WALL_SIGN","_SIGN"),
+            Map.entry("_WALL_BANNER","_BANNER"),
+            Map.entry("_CANDLE_CAKE","_CANDLE"),
+            Map.entry("_FLOWER_POT",""));
+    /** 只在本体无图时尝试的整名映射（形态差异太大，不能走通用后缀规则）。 */
+    private static final Map<String,String> FORM_ALIASES = Map.ofEntries(
+            Map.entry("COCOA","COCOA_BEANS"),
+            Map.entry("BEETROOTS","BEETROOT"),
+            Map.entry("FARMLAND","DIRT"),
+            Map.entry("FROSTED_ICE","ICE"),
+            Map.entry("SPAWNER","SPAWNER"),
+            Map.entry("TRIPWIRE","STRING"),
+            Map.entry("REDSTONE_WIRE","REDSTONE"),
+            Map.entry("WATER","WATER_BUCKET"),
+            Map.entry("LAVA","LAVA_BUCKET"),
+            Map.entry("FIRE","FIRE_CHARGE"),
+            Map.entry("NETHER_PORTAL","OBSIDIAN"),
+            Map.entry("END_PORTAL","END_PORTAL_FRAME"));
 
-    private RenderAssetStore(PluginFileStore files,PluginDocumentStore documents,Function<String,byte[]> downloader,ArchiveSource archiveSource,Supplier<List<String>> catalogIds){
-        this.files=files;this.documents=documents;this.downloader=downloader;this.archiveSource=archiveSource;
-        this.catalogIds=catalogIds==null?List::of:catalogIds;
+    /** 可指定超时的下载器：资产包（十几 MB）必须比小文件的 30 秒宽得多。 */
+    @FunctionalInterface public interface Downloader { byte[] download(String url,Duration timeout) throws Exception; }
+
+    /**
+     * @param written 本次写入的渲染图文件数
+     * @param skipped 资产包里未识别为渲染图的条目数（README、脚本等）
+     * @param publishedItems 当前已发布图鉴的去重条目数（未发布时为 0）
+     * @param uncovered 已发布图鉴中仍找不到渲染图的条目数
+     */
+    public record Meta(String commit,String gameVersion,int items,int entitiesFlat,int entitiesIsometric,long updatedAt,
+                       int written,int skipped,long publishedItems,long uncovered){}
+
+    private final PluginFileStore files; private final PluginDocumentStore documents; private final Downloader downloader;
+    private final Supplier<List<McItemEntry>> publishedItems; private final LongConsumer sleeper;
+    public RenderAssetStore(PluginFileStore files,PluginDocumentStore documents,Function<String,byte[]> downloader){this(files,documents,(url,timeout)->downloader.apply(url),List::of,RenderAssetStore::sleep);}
+    public RenderAssetStore(PluginFileStore files,PluginDocumentStore documents,Downloader downloader){this(files,documents,downloader,List::of,RenderAssetStore::sleep);}
+    public RenderAssetStore(PluginFileStore files,PluginDocumentStore documents,Downloader downloader,Supplier<List<McItemEntry>> publishedItems,LongConsumer sleeper){
+        this.files=files;this.documents=documents;this.downloader=downloader;
+        this.publishedItems=publishedItems==null?List::of:publishedItems;
+        this.sleeper=sleeper==null?RenderAssetStore::sleep:sleeper;
     }
 
     /** 当前渲染资产元信息；未更新过时为空。 */
-    public Optional<Meta> meta(){
-        Meta cached=cachedMeta;
-        if(cached!=null)return Optional.of(cached);
-        Optional<Meta> loaded=documents.findById(COLLECTION,META_ID).map(RenderAssetStore::toMeta);
-        loaded.ifPresent(value->cachedMeta=value);
-        return loaded;
-    }
-
-    private static Meta toMeta(Map<String,Object> m){
-        return new Meta(String.valueOf(m.getOrDefault("commit","")),String.valueOf(m.getOrDefault("gameVersion","")),
-                number(m.get("items")),number(m.get("entitiesFlat")),number(m.get("entitiesIsometric")),longNumber(m.get("updatedAt")),
-                number(m.get("downloaded")),number(m.get("skipped")),number(m.get("catalogTotal")),number(m.get("uncovered")));
-    }
+    public Optional<Meta> meta(){return documents.findById(COLLECTION,META_ID).map(m->new Meta(String.valueOf(m.getOrDefault("commit","")),String.valueOf(m.getOrDefault("gameVersion","")),number(m.get("items")),number(m.get("entitiesFlat")),number(m.get("entitiesIsometric")),longNumber(m.get("updatedAt")),number(m.get("written")),number(m.get("skipped")),longNumber(m.get("publishedItems")),longNumber(m.get("uncovered"))));}
 
     /** namespacedId → 渲染文件名（不含 .png）；旧 id 经别名映射到现代名。 */
-    public String renderName(String namespacedId){
+    public String renderName(String namespacedId){return renderNameOf(namespacedId);}
+
+    /** 别名映射与命名转换本身无状态，覆盖统计需要在未落盘的名称集合上复用同一套规则。 */
+    private static String renderNameOf(String namespacedId){
         String path=namespacedId==null?"":namespacedId.substring(namespacedId.indexOf(':')+1);
         String alias=LEGACY_ALIASES.get(path);
         return alias!=null?alias:path.toUpperCase(Locale.ROOT);
@@ -140,25 +149,47 @@ public final class RenderAssetStore {
     public Optional<byte[]> render(String namespacedId,String kind){
         String name=renderName(namespacedId);
         if("entity".equals(kind)){Optional<byte[]> isometric=read("renders/entity/isometric/"+name+".png");if(isometric.isPresent())return isometric;return read("renders/entity/flat/"+name+".png");}
-        Optional<byte[]> item=read("renders/item/"+name+".png");
-        if(item.isPresent())return item;
-        // 墙上/盆栽变种不是独立物品，渲染资产库没有对应图，回退到本体物品（WALL_HANGING_SIGN→HANGING_SIGN、POTTED_SAPLING→SAPLING）
-        if(name.startsWith("WALL_"))return read("renders/item/"+name.substring(5)+".png");
-        if(name.startsWith("POTTED_"))return read("renders/item/"+name.substring(7)+".png");
+        for(String candidate:candidates(name)){
+            Optional<byte[]> image=read("renders/item/"+candidate+".png");
+            if(image.isPresent())return image;
+        }
         return Optional.empty();
+    }
+
+    /**
+     * 一个 id 的渲染图查找顺序：本体 → 形态别名 → 后缀别名 → 前缀剥离。
+     * render 与覆盖统计都只认这一份顺序，避免"统计说缺图、实际能出图"。
+     */
+    private static List<String> candidates(String name){
+        List<String> chain=new ArrayList<>(5);
+        chain.add(name);
+        String form=FORM_ALIASES.get(name);
+        if(form!=null&&!form.equals(name))chain.add(form);
+        for(Map.Entry<String,String> alias:SUFFIX_ALIASES.entrySet()){
+            if(name.endsWith(alias.getKey())){
+                String base=name.substring(0,name.length()-alias.getKey().length())+alias.getValue();
+                if(!base.isEmpty())chain.add(base);
+                break;
+            }
+        }
+        if(name.startsWith("WALL_HANGING_SIGN"))chain.add("HANGING_SIGN");
+        if(name.startsWith("WALL_"))chain.add(name.substring("WALL_".length()));
+        if(name.startsWith("POTTED_"))chain.add(name.substring("POTTED_".length()));
+        if(name.startsWith("ATTACHED_")&&name.endsWith("_STEM"))chain.add(name.substring("ATTACHED_".length()));
+        return chain;
     }
 
     /**
      * 渲染覆盖判断，走元信息里名称清单的内存索引（适合批量构建目录，不产生文件 IO）；
      * 渲染资产尚未一键更新过时恒为 false。回退规则与 render 保持一致。
      */
-    public boolean hasRender(String namespacedId,String kind){
-        String name=renderName(namespacedId);
-        NameIndex index=names();
+    public boolean hasRender(String namespacedId,String kind){return covers(names(),namespacedId,kind);}
+
+    /** 覆盖判断的唯一实现：与 render 共用同一份查找顺序，两者结论必须一致。 */
+    private static boolean covers(NameIndex index,String namespacedId,String kind){
+        String name=renderNameOf(namespacedId);
         if("entity".equals(kind))return index.iso().contains(name)||index.flat().contains(name);
-        if(index.items().contains(name))return true;
-        if(name.startsWith("WALL_"))return index.items().contains(name.substring(5));
-        if(name.startsWith("POTTED_"))return index.items().contains(name.substring(7));
+        for(String candidate:candidates(name)) if(index.items().contains(candidate)) return true;
         return false;
     }
 
@@ -177,125 +208,125 @@ public final class RenderAssetStore {
         return index;
     }
 
-    /** 一键更新：下载 zipball → 写入文件库 → 清理下架渲染 → 统计覆盖 → 更新元信息。 */
+    /**
+     * 一键更新：下载 zipball → 写入文件库 → 清理下架渲染 → 统计覆盖 → 更新元信息。
+     * 只有下载阶段做有限重试（{@link #DOWNLOAD_RETRIES} 次、指数退避）；解包与写文件失败直接抛出，
+     * 所有失败信息都包含来源 URL、HTTP 状态与原始异常，避免任务日志只剩一句泛化错误无法诊断。
+     */
     public void update(JobService.Control control){
         control.progress("DOWNLOAD",0,5,"正在下载 mc-assets 渲染资产包");
-        Path archive=null;
-        try{
-            archive=fetchArchive(control);
-            control.progress("WRITE",1,5,"正在写入渲染图");
-            String commit=""; String gameVersion="";
-            int items=0, flat=0, iso=0, written=0, skipped=0;
-            Set<String> itemNames=new LinkedHashSet<>(), flatNames=new LinkedHashSet<>(), isoNames=new LinkedHashSet<>();
-            try(InputStream raw=openArchive(archive); ZipInputStream in=new ZipInputStream(raw)){
-                ZipEntry entry;
-                while((entry=in.getNextEntry())!=null){
-                    if(entry.isDirectory())continue;
-                    String name=entry.getName(); int slash=name.indexOf('/');
-                    if(slash<0)continue;
-                    String path=name.substring(slash+1);
-                    if(commit.isEmpty())commit=name.substring(0,slash).replace("Owen1212055-mc-assets-","").replace("mc-assets-","");
-                    if("README.md".equals(path)){Matcher m=GAME_VERSION.matcher(new String(in.readAllBytes(),StandardCharsets.UTF_8));if(m.find())gameVersion=m.group(1).trim();continue;}
-                    String key=null;
-                    if(path.startsWith("item-assets/")&&path.endsWith(".png"))key="renders/item/"+path.substring("item-assets/".length());
-                    else if(path.startsWith("entity-assets/flat/")&&path.endsWith(".png"))key="renders/entity/flat/"+path.substring("entity-assets/flat/".length());
-                    else if(path.startsWith("entity-assets/isometric/")&&path.endsWith(".png"))key="renders/entity/isometric/"+path.substring("entity-assets/isometric/".length());
-                    // 资产包里还有模型、许可等非渲染条目，不算失败，单独计数便于核对总量
-                    if(key==null){skipped++;continue;}
-                    byte[] bytes=in.readAllBytes();
-                    if(bytes.length==0){skipped++;continue;}
-                    files.put(key,new ByteArrayInputStream(bytes),bytes.length,"image/png");
-                    String base=path.substring(path.lastIndexOf('/')+1,path.length()-4);
-                    if(key.startsWith("renders/item/")){itemNames.add(base);items++;}else if(key.contains("/flat/")){flatNames.add(base);flat++;}else{isoNames.add(base);iso++;}
-                    if(++written%100==0){control.checkpoint();control.progress("WRITE",1,5,"已写入 "+written+" 个渲染图");}
-                }
-            }catch(IOException ex){
-                throw new IllegalStateException("mc-assets 资产包解包失败（"+describe(ex)+"）",ex);
+        byte[] zip=downloadAssets(control); control.checkpoint();
+        control.progress("WRITE",1,5,"正在写入渲染图");
+        String commit=""; String gameVersion="";
+        int items=0, flat=0, iso=0, written=0, skipped=0;
+        Set<String> itemNames=new LinkedHashSet<>(), flatNames=new LinkedHashSet<>(), isoNames=new LinkedHashSet<>();
+        try(ZipInputStream in=new ZipInputStream(new ByteArrayInputStream(zip))){
+            ZipEntry entry;
+            while((entry=in.getNextEntry())!=null){
+                if(entry.isDirectory())continue;
+                String name=entry.getName(); int slash=name.indexOf('/');
+                if(slash<0)continue;
+                String path=name.substring(slash+1);
+                if(commit.isEmpty())commit=name.substring(0,slash).replace("Owen1212055-mc-assets-","").replace("mc-assets-","");
+                if("README.md".equals(path)){Matcher m=GAME_VERSION.matcher(new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8));if(m.find())gameVersion=m.group(1).trim();skipped++;continue;}
+                String key=null;
+                if(path.startsWith("item-assets/")&&path.endsWith(".png"))key="renders/item/"+path.substring("item-assets/".length());
+                else if(path.startsWith("entity-assets/flat/")&&path.endsWith(".png"))key="renders/entity/flat/"+path.substring("entity-assets/flat/".length());
+                else if(path.startsWith("entity-assets/isometric/")&&path.endsWith(".png"))key="renders/entity/isometric/"+path.substring("entity-assets/isometric/".length());
+                if(key==null){skipped++;continue;}
+                byte[] bytes=in.readAllBytes();
+                try{files.put(key,new ByteArrayInputStream(bytes),bytes.length,"image/png");}
+                catch(RuntimeException ex){throw new IllegalStateException("渲染图写入失败（"+key+"，已写入 "+written+" 个）："+ex.getClass().getSimpleName()+(ex.getMessage()==null?"":"："+ex.getMessage()),ex);}
+                String base=path.substring(path.lastIndexOf('/')+1,path.length()-4);
+                if(key.startsWith("renders/item/")){itemNames.add(base);items++;}else if(key.contains("/flat/")){flatNames.add(base);flat++;}else{isoNames.add(base);iso++;}
+                if(++written%100==0){control.checkpoint();control.progress("WRITE",1,5,"已写入 "+written+" 个渲染图");}
             }
-            control.checkpoint(); control.progress("CLEANUP",2,5,"正在清理已下架的渲染图");
-            cleanup(itemNames,flatNames,isoNames,control);
-            nameIndex=new NameIndex(Set.copyOf(itemNames),Set.copyOf(flatNames),Set.copyOf(isoNames));
-            control.checkpoint(); control.progress("STAT",3,5,"正在统计渲染覆盖情况");
-            int catalogTotal=0, uncovered=0;
-            for(String id:catalogIds.get()){
-                catalogTotal++;
-                if(!hasRender(id,"item"))uncovered++;
-            }
-            control.checkpoint(); control.progress("META",4,5,"正在更新渲染资产信息");
-            Map<String,Object> meta=new LinkedHashMap<>();
-            meta.put("id",META_ID); meta.put("commit",commit); meta.put("gameVersion",gameVersion);
-            meta.put("items",items); meta.put("entitiesFlat",flat); meta.put("entitiesIsometric",iso); meta.put("updatedAt",System.currentTimeMillis());
-            meta.put("downloaded",written); meta.put("skipped",skipped); meta.put("catalogTotal",catalogTotal); meta.put("uncovered",uncovered);
-            meta.put("itemNames",List.copyOf(itemNames)); meta.put("flatNames",List.copyOf(flatNames)); meta.put("isoNames",List.copyOf(isoNames));
-            documents.save(COLLECTION,META_ID,meta);
-            cachedMeta=toMeta(meta);
-            control.log("INFO","渲染资产更新完成：物品 "+items+"、生物平面 "+flat+"、生物等轴 "+iso+"、跳过 "+skipped+"（源 "+commit+"，Minecraft "+gameVersion+"）");
-            if(catalogTotal>0)control.log("INFO","渲染覆盖：当前图鉴 "+catalogTotal+" 条，其中 "+(catalogTotal-uncovered)+" 条有渲染图、"+uncovered+" 条仅有文字占位（mc-assets 源未收录这些 id）");
-            else control.log("INFO","尚未发布任何版本，暂未统计图鉴渲染覆盖情况");
-        }finally{
-            if(archive!=null)deleteQuietly(archive);
+        }catch(IOException ex){throw new IllegalStateException("mc-assets 资产包解包失败（来源 "+SOURCE_URL+"，已写入 "+written+" 个渲染图）："+ex.getClass().getSimpleName()+(ex.getMessage()==null?"":"："+ex.getMessage()),ex);}
+        control.checkpoint(); control.progress("CLEANUP",2,5,"正在清理已下架的渲染图");
+        cleanup(itemNames,flatNames,isoNames,control);
+        control.checkpoint(); control.progress("COVERAGE",3,5,"正在统计渲染覆盖");
+        Coverage coverage=coverage(new NameIndex(Set.copyOf(itemNames),Set.copyOf(flatNames),Set.copyOf(isoNames)),written,skipped,control);
+        control.checkpoint(); control.progress("META",4,5,"正在更新渲染资产信息");
+        Map<String,Object> meta=new LinkedHashMap<>();
+        meta.put("id",META_ID); meta.put("commit",commit); meta.put("gameVersion",gameVersion);
+        meta.put("items",items); meta.put("entitiesFlat",flat); meta.put("entitiesIsometric",iso); meta.put("updatedAt",System.currentTimeMillis());
+        meta.put("written",written); meta.put("skipped",skipped);
+        meta.put("publishedItems",coverage.publishedItems()); meta.put("uncovered",coverage.uncovered());
+        // 记录口径版本：别名规则改过之后，旧的 uncovered 数字不再可比，
+        // 排查缺图时要先看这一项是否落后于 FALLBACK_RULES_VERSION。
+        meta.put("fallbackRules",FALLBACK_RULES_VERSION);
+        meta.put("itemNames",List.copyOf(itemNames)); meta.put("flatNames",List.copyOf(flatNames)); meta.put("isoNames",List.copyOf(isoNames));
+        documents.save(COLLECTION,META_ID,meta);
+        nameIndex=new NameIndex(Set.copyOf(itemNames),Set.copyOf(flatNames),Set.copyOf(isoNames));
+        control.log("INFO","渲染资产更新完成：写入 "+written+" 个渲染图，跳过 "+skipped+" 个非渲染条目；物品 "+items+"、生物平面 "+flat+"、生物等轴 "+iso+"（源 "+commit+"，Minecraft "+gameVersion+"）");
+        control.log("INFO","渲染覆盖："+coverage.describe());
+    }
+
+    /** 覆盖统计结果：相对当前已发布图鉴的去重条目数与缺图数。 */
+    record Coverage(int written,int skipped,long publishedItems,long uncovered){
+        String describe(){
+            if(publishedItems==0)return "写入 "+written+" 个渲染图，跳过 "+skipped+" 个非渲染条目；当前没有已发布图鉴，暂无法统计覆盖";
+            return "写入 "+written+" 个渲染图，跳过 "+skipped+" 个非渲染条目；已发布图鉴 "+publishedItems+" 条，其中 "+uncovered+" 条暂无对应渲染图（前端回退文字首字）";
         }
     }
 
-    /** 取资产包：优先流式落盘，其次退回内存下载；网络/IO 失败最多重试 2 次（指数退避）。 */
-    private Path fetchArchive(JobService.Control control){
-        RuntimeException last=null;
-        for(int attempt=1;attempt<=DOWNLOAD_ATTEMPTS;attempt++){
+    /** 统计渲染覆盖：去重后按 kind+id 判断，多个已发布版本重复的条目只算一次。 */
+    private Coverage coverage(NameIndex index,int written,int skipped,JobService.Control control){
+        List<McItemEntry> published;
+        try{published=publishedItems.get();}
+        catch(RuntimeException ex){
+            control.log("WARN","统计渲染覆盖失败（读取已发布图鉴异常）："+ex.getClass().getSimpleName()+(ex.getMessage()==null?"":"："+ex.getMessage()));
+            return new Coverage(written,skipped,0,0);
+        }
+        if(published==null||published.isEmpty())return new Coverage(written,skipped,0,0);
+        Set<String> seen=new LinkedHashSet<>(); long uncovered=0;
+        for(McItemEntry item:published){
+            if(item==null||item.namespacedId()==null||item.namespacedId().isBlank())continue;
+            String kind=item.kind()==null?"item":item.kind();
+            if(!seen.add(kind+"|"+item.namespacedId()))continue;
+            if(!covers(index,item.namespacedId(),kind))uncovered++;
+        }
+        return new Coverage(written,skipped,seen.size(),uncovered);
+    }
+
+    /** 下载资产包：失败重试 {@link #DOWNLOAD_RETRIES} 次、指数退避，每次失败都打印 URL 与 HTTP 状态。 */
+    private byte[] downloadAssets(JobService.Control control){
+        Exception last=null;
+        int attempts=DOWNLOAD_RETRIES+1;
+        for(int attempt=1;attempt<=attempts;attempt++){
             try{
-                if(archiveSource!=null)return archiveSource.fetch(SOURCE_URL);
-                byte[] bytes=downloader==null?null:downloader.apply(SOURCE_URL);
-                if(bytes==null)throw new IllegalStateException("未配置资产包下载方式");
-                if(attempt>1)control.log("INFO","重试成功（第 "+attempt+" 次尝试）");
-                return writeTemp(bytes);
-            }catch(RuntimeException ex){
+                byte[] body=downloader.download(SOURCE_URL,ASSET_TIMEOUT);
+                if(body==null||body.length==0)throw new IOException("响应为空");
+                return body;
+            }catch(Exception ex){
                 last=ex;
-                control.log("WARN","下载渲染资产包失败（第 "+attempt+"/"+DOWNLOAD_ATTEMPTS+" 次，"+SOURCE_URL+"）："+describe(ex));
-                if(attempt>=DOWNLOAD_ATTEMPTS)break;
-                try{Thread.sleep(RETRY_BACKOFF_MILLIS<<(attempt-1));}
-                catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new IllegalStateException("渲染资产下载被中断",interrupted);}
-                control.checkpoint();
+                String reason=describe(ex);
+                if(attempt<attempts){
+                    long delay=RETRY_BASE_DELAY_MS<<(attempt-1);
+                    control.log("WARN","渲染资产包下载失败（第 "+attempt+"/"+attempts+" 次，超时上限 "+ASSET_TIMEOUT.toSeconds()+" 秒）："+reason+"；"+delay+"ms 后重试");
+                    sleepQuietly(delay,control);
+                }else{
+                    control.log("ERROR","渲染资产包下载失败（已尝试 "+attempts+" 次）："+reason);
+                }
             }
         }
-        String reason=last==null?"未知原因":describe(last);
-        throw new IllegalStateException("无法下载 mc-assets 渲染资产包（"+SOURCE_URL+"），已尝试 "+DOWNLOAD_ATTEMPTS+" 次："+reason,last);
+        throw new IllegalStateException("渲染资产包下载失败（已尝试 "+attempts+" 次，来源 "+SOURCE_URL+"）："+describe(last),last);
     }
 
-    private Path writeTemp(byte[] bytes){
-        try{
-            Path temp=Files.createTempFile("mc-assets-",".zip");
-            Files.write(temp,bytes);
-            return temp;
-        }catch(IOException ex){
-            throw new IllegalStateException("写入渲染资产临时文件失败（"+describe(ex)+"）",ex);
-        }
+    /** 失败描述统一带 URL、HTTP 状态（若有）与异常类型，保证任务日志可诊断。 */
+    private static String describe(Throwable ex){
+        if(ex instanceof MojangClient.DownloadException download)return download.describe();
+        String message=ex.getMessage()==null?"":ex.getMessage();
+        return "来源 "+SOURCE_URL+" · "+ex.getClass().getSimpleName()+(message.isBlank()?"":"："+message);
     }
 
-    private static InputStream openArchive(Path archive){
-        try{return Files.newInputStream(archive);}
-        catch(IOException ex){throw new IllegalStateException("读取渲染资产临时文件失败："+archive,ex);}
+    private void sleepQuietly(long delay,JobService.Control control){
+        try{sleeper.accept(delay);}
+        catch(RuntimeException ex){throw new IllegalStateException("渲染资产包重试等待被中断（来源 "+SOURCE_URL+"）",ex);}
+        control.checkpoint();
     }
 
-    private static void deleteQuietly(Path path){
-        try{Files.deleteIfExists(path);}catch(IOException ignored){}
-    }
-
-    /** 异常摘要：带上异常类型、消息与 HTTP 状态码，让任务日志能看出真实原因。 */
-    private static String describe(Throwable error){
-        StringBuilder out=new StringBuilder();
-        Throwable current=error;
-        for(int depth=0;current!=null&&depth<4;depth++){
-            if(depth>0)out.append(" ← ");
-            out.append(current.getClass().getSimpleName());
-            if(current instanceof MojangClient.HttpStatusException httpStatus)out.append("(HTTP ").append(httpStatus.status()).append(')');
-            String message=current.getMessage();
-            if(message!=null&&!message.isBlank()){
-                String trimmed=message.length()>200?message.substring(0,200)+"…":message;
-                out.append(": ").append(trimmed.replace('\n',' '));
-            }
-            current=current.getCause()==current?null:current.getCause();
-        }
-        return out.toString();
-    }
+    private static void sleep(long millis){try{Thread.sleep(millis);}catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IllegalStateException("渲染资产包重试等待被中断",ex);}}
 
     /** 删除上一次更新存在、本次已下架的渲染文件。 */
     private void cleanup(Set<String> itemNames,Set<String> flatNames,Set<String> isoNames,JobService.Control control){
@@ -311,6 +342,6 @@ public final class RenderAssetStore {
     private Optional<byte[]> read(String key){try{return Optional.ofNullable(files.get(key)).map(file->{try{return file.inputStream().readAllBytes();}catch(IOException ex){return null;}});}catch(RuntimeException ex){return Optional.empty();}}
     private void delete(String key){try{files.delete(key);}catch(RuntimeException ignored){}}
     private List<String> strings(Object value){if(!(value instanceof List<?> list))return List.of();List<String> out=new ArrayList<>();for(Object v:list)out.add(String.valueOf(v));return out;}
-    private static int number(Object value){return value instanceof Number n?n.intValue():0;}
-    private static long longNumber(Object value){return value instanceof Number n?n.longValue():0L;}
+    private int number(Object value){return value instanceof Number n?n.intValue():0;}
+    private long longNumber(Object value){return value instanceof Number n?n.longValue():0L;}
 }

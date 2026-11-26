@@ -25,6 +25,9 @@ public final class WebsiteAdmissionService implements java.util.function.Functio
                     .filter(candidate -> context.framework().users().listMessagingIdentities(candidate.id()).stream()
                             .anyMatch(stored -> matches(stored, identity)));
             if (user.isEmpty() || user.get().id() == null) return JoinVerificationService.Decision.UNDECIDED;
+            String status = user.get().status();
+            if ("DISABLED".equals(status)) return JoinVerificationService.Decision.REJECT;
+            if (!"ACTIVE".equals(status)) return JoinVerificationService.Decision.UNDECIDED;
             String type = "online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi";
             Object provider = service("registration-review", type);
             if (provider == null) return JoinVerificationService.Decision.UNDECIDED;

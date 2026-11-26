@@ -15,7 +15,8 @@ public record MinecraftServerRes(
         MapRes map,
         TopologyRes topology,
         long createdAt,
-        long updatedAt
+        long updatedAt,
+        boolean testServer
 ) {
 
     public record TopologyRes(

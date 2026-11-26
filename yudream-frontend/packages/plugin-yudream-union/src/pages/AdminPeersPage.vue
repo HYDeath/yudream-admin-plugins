@@ -12,7 +12,7 @@ const toast = useYdToast()
 const confirm = useYdModal()
 
 const columns: TableColumn<UnionPeer>[] = [
-  { id: 'site', header: '站点', minWidth: 180 },
+  { fixed: 'left', id: 'site', header: '站点', minWidth: 180 },
   { id: 'origin', header: 'origin', minWidth: 220 },
   { id: 'fingerprint', header: '公钥指纹', minWidth: 160 },
   { id: 'cursor', header: '账本游标', width: 110, defaultHidden: true },

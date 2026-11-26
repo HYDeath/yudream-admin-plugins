@@ -39,7 +39,7 @@ const minecraftSubServerOptions = computed(() => [
 ])
 const pagedRows = computed(() => props.model.projects.slice((pagination.page - 1) * pagination.size, pagination.page * pagination.size))
 const columns: TableColumn<ProjectProgressProject>[] = [
-  { id: 'project', header: '项目', width: 300 }, { id: 'managers', header: '负责人', width: 220 }, { id: 'members', header: '成员', width: 90 }, { id: 'checkInTypes', header: '打卡方式', width: 240 }, { id: 'server', header: 'MC 服务器', width: 170 }, { accessorKey: 'updatedAt', header: '更新时间', width: 180 },
+  { fixed: 'left', id: 'project', header: '项目', width: 300 }, { id: 'managers', header: '负责人', width: 220 }, { id: 'members', header: '成员', width: 90 }, { id: 'checkInTypes', header: '打卡方式', width: 240 }, { id: 'server', header: 'MC 服务器', width: 170 }, { accessorKey: 'updatedAt', header: '更新时间', width: 180 },
 ]
 
 /** 项目状态：语义色胶囊 */

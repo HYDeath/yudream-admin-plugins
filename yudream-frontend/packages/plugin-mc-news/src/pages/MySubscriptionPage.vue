@@ -27,7 +27,7 @@ const webhookForm = reactive({
 })
 
 const columns: TableColumn<PushTargetView>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 140 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 140 },
   { id: 'url', header: 'Webhook 地址', minWidth: 240 },
   { id: 'enabled', header: '启用', width: 80 },
 ]

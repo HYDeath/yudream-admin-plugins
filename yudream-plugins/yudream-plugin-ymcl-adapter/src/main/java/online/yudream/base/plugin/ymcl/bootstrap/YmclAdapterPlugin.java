@@ -135,6 +135,24 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
                         sort = 36
                 ),
                 @PluginRoute(
+                        path = "/platform/plugins/ymcl-adapter/admin/pds",
+                        name = "platform-plugin-ymcl-adapter-admin-pds",
+                        title = "PDS 配置",
+                        icon = "i-ri:cloud-line",
+                        component = "ymcl-adapter/PdsSettings",
+                        permission = YmclAdapterPlugin.PUBLISH_PERMISSION,
+                        sort = 38
+                ),
+                @PluginRoute(
+                        path = "/platform/plugins/ymcl-adapter/admin/pds-cache",
+                        name = "platform-plugin-ymcl-adapter-admin-pds-cache",
+                        title = "PDS 缓存",
+                        icon = "i-ri:database-2-line",
+                        component = "ymcl-adapter/PdsCache",
+                        permission = YmclAdapterPlugin.PUBLISH_PERMISSION,
+                        sort = 39
+                ),
+                @PluginRoute(
                         path = "/platform/plugins/ymcl-adapter/admin/download-stats",
                         name = "platform-plugin-ymcl-adapter-admin-download-stats",
                         title = "下载统计",
@@ -146,7 +164,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
                 @PluginRoute(
                         path = "/platform/plugins/ymcl-adapter/admin/chrome-home",
                         name = "platform-plugin-ymcl-adapter-admin-chrome-home",
-                        title = "首页布局",
+                        title = "域首页",
                         icon = "i-ri:layout-masonry-line",
                         component = "ymcl-adapter/ChromeHome",
                         permission = YmclAdapterPlugin.DESIGN_PERMISSION,
@@ -160,6 +178,15 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
                         component = "ymcl-adapter/ChromeTheme",
                         permission = YmclAdapterPlugin.DESIGN_PERMISSION,
                         sort = 42
+                ),
+                @PluginRoute(
+                        path = "/platform/plugins/ymcl-adapter/admin/announcements",
+                        name = "platform-plugin-ymcl-adapter-admin-announcements",
+                        title = "域公告",
+                        icon = "i-ri:notification-3-line",
+                        component = "ymcl-adapter/Announcements",
+                        permission = YmclAdapterPlugin.DESIGN_PERMISSION,
+                        sort = 43
                 ),
                 @PluginRoute(
                         path = "/platform/plugins/ymcl-adapter/admin/navigation",
@@ -184,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-    public static final String VERSION = "0.12.0";
+	public static final String VERSION = "0.22.1";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -197,12 +224,21 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
     public void onEnable(PluginContext context) {
         YmclContributionAggregator aggregator = new YmclContributionAggregator(context);
         YmclEventBus eventBus = new YmclEventBus();
+        var distributionAccess = new online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess(
+                context.documents(), aggregator::serverBindings);
         // YAP §6.10：启动器按 45s 读超时维持 SSE，必须周期性心跳，否则连接被掐断
         // 并在宿主侧表现为 AsyncRequestTimeoutException。
         eventBus.startHeartbeat();
         context.onDispose(eventBus::stopHeartbeat);
         PluginDocumentStore documents = context.documents();
+        var announcements = new online.yudream.base.plugin.ymcl.application.service.YmclAnnouncementService(documents, eventBus);
+        context.registerExtension(online.yudream.base.plugin.ymcl.api.YmclContributionProvider.class,
+                new online.yudream.base.plugin.ymcl.infrastructure.launcher.YmclAnnouncementProvider(announcements));
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclAnnouncementController(announcements));
         PluginFileStore files = context.files();
+        var pdsSettings = new online.yudream.base.plugin.ymcl.application.service.YmclPdsSettingsService(
+                context.secrets(), documents, files);
+        context.onDispose(pdsSettings::close);
         // 站点间目录服务：mc-interop 等插件以 provided + dependencyAvailable 软消费
         context.exposeService(online.yudream.base.plugin.ymcl.api.YmclPackCatalogService.class,
                 new online.yudream.base.plugin.ymcl.application.service.YmclPackCatalogServiceImpl(
@@ -255,10 +291,23 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         context.registerHttpController(new YmclDataController(aggregator));
         context.registerHttpController(new YmclActionController(aggregator));
         context.registerHttpController(new YmclChromeHomeController(documents, eventBus, aggregator));
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclHomeMediaController(
+                new online.yudream.base.plugin.ymcl.application.service.YmclHomeMediaService(files)));
         context.registerHttpController(new YmclCustomPagesController(documents, eventBus, aggregator));
-        context.registerHttpController(new YmclEventsController(eventBus));
-        context.registerHttpController(new YmclMipController(aggregator, documents, eventBus, p2pLink));
-        context.registerHttpController(new YmclMipPacksController(files, documents, eventBus));
+        context.registerHttpController(new YmclEventsController(eventBus, distributionAccess));
+        var serversController = new YmclMipController(aggregator, documents, eventBus, p2pLink, distributionAccess);
+        context.registerHttpController(serversController);
+        var packsController = new YmclMipPacksController(files, documents, eventBus,
+                () -> pdsSettings.current().mirrors(), distributionAccess);
+        context.registerHttpController(packsController);
+        var releaseUploads = new online.yudream.base.plugin.ymcl.application.service.YmclReleaseUploads(documents, files);
+        new online.yudream.base.plugin.ymcl.interfaces.mcp.YmclReleaseMcpTools(packsController, serversController,
+                releaseUploads, () -> context.framework().setting("APP_WEB_URL").orElse("http://localhost"))
+                .tools().forEach(context::registerAiTool);
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclPdsAdminController(pdsSettings));
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclResourceProxyController(
+                pdsSettings, downloadTokens));
+        pdsSettings.start();
         context.registerHttpController(new YmclStatsController(new YmclStatsService(
                 documents, context.framework().users(), aggregator)));
         context.registerHttpController(new YmclBundlesController(files, documents, aggregator));

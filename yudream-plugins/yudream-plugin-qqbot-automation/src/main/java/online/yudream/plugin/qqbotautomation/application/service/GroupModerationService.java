@@ -5,6 +5,9 @@ import online.yudream.base.plugin.spi.system.messaging.PluginMessagingConnection
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 /**
@@ -29,6 +32,45 @@ public class GroupModerationService {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /** 查不到身份时拒绝自动处置；不以正文中的管理员自称作为授权。 */
+    public CompletionStage<Void> requireManageable(String connectionId, String groupId, String target, String selfId) {
+        if (target.equals(selfId)) throw new IllegalArgumentException("不能处置机器人自己");
+        boolean official = framework.messaging().connections().stream()
+                .filter(c -> c.id().equals(connectionId)).findFirst()
+                .map(c -> "official".equals(c.protocol())).orElseThrow(() -> new IllegalArgumentException("消息连接不存在"));
+        var targetInfo = memberInfo(connectionId, groupId, target, official);
+        var botInfo = official ? framework.messagingRaw().invoke(connectionId, "get_group_bot_state", Map.of("group_id", groupId))
+                : memberInfo(connectionId, groupId, selfId, false);
+        return targetInfo.thenCombine(botInfo, (member, bot) -> {
+            Map<?, ?> targetMember = member.get("member") instanceof Map<?, ?> m ? m : member;
+            if (Boolean.TRUE.equals(targetMember.get("bot"))) throw new IllegalArgumentException("目标为机器人，未自动处置");
+            if (!"member".equals(role(member))) throw new IllegalArgumentException("目标为群主、管理员，或成员身份无法确认，未自动处置");
+            if (!Set.of("admin", "owner").contains(role(bot))) throw new IllegalArgumentException("无法确认机器人具有群管理权限，未自动处置");
+            return (Void) null;
+        });
+    }
+
+    public CompletionStage<?> kick(String connectionId, String groupId, String userId) {
+        if (isOfficial(connectionId)) {
+            // 官方群管理按批次移除，单个成员也必须提供成员列表。
+            return framework.messagingRaw().invoke(connectionId, "set_group_kick",
+                    Map.of("group_id", groupId, "member_openids", List.of(userId), "add_to_member_blacklist", false));
+        }
+        return framework.messagingRaw().invoke(connectionId, "kick_group_member",
+                Map.of("group_id", parseLong(groupId, "群号"), "user_id", parseLong(userId, "成员 QQ"), "reject_add_request", false));
+    }
+
+    private CompletionStage<Map<String, Object>> memberInfo(String connection, String group, String user, boolean official) {
+        return framework.messagingRaw().invoke(connection, "get_group_member_info", official
+                ? Map.of("group_id", group, "user_id", user)
+                : Map.of("group_id", parseLong(group, "群号"), "user_id", parseLong(user, "成员 QQ"), "no_cache", true));
+    }
+    private String role(Map<String, Object> result) {
+        Map<?, ?> member = result.get("member") instanceof Map<?, ?> m ? m : result;
+        Object role = member.get("member_role"); if (role == null) role = member.get("role");
+        return role == null ? "" : role.toString();
     }
 
     /** 禁言群成员；seconds<=0 表示解除禁言。 */

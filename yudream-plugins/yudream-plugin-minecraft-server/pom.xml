@@ -10,7 +10,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
 <artifactId>yudream-plugin-minecraft-server</artifactId>
-    <version>1.14.2</version>
+    <version>1.15.0</version>
 
     <build>
         <resources>

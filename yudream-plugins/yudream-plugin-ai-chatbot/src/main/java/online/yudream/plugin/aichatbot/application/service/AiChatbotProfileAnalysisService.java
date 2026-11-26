@@ -18,12 +18,10 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.TimeUnit;
 
 /** Administrator-triggered AI profile analysis built only from bounded user-word observations. */
 public class AiChatbotProfileAnalysisService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final long TIMEOUT_SECONDS = 90;
     private static final int MAX_TEXT_LENGTH = 1000, MAX_TAGS = 8, MAX_TAG_LENGTH = 50, MAX_FACTS = 8, MAX_FACT_VALUE_LENGTH = 500;
     private static final Set<String> FACT_KEYS = Set.of("preference", "interest", "identity", "note", "habit", "topic", "emotion");
     private static final String SYSTEM_PROMPT = "你是群聊用户画像分析师。根据用户的发言片段分析其人格、兴趣与互动风格。"
@@ -35,38 +33,60 @@ public class AiChatbotProfileAnalysisService {
     private final AiChatbotMemoryProfileService profiles;
     private final AiChatbotPolicyService policies;
     private final PluginAiService ai;
+    private final AiChatbotModelFallback models;
     private final AiChatbotMessageLogService messageLogs;
+    private final Set<String> analyzing = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.Random random = new java.util.Random();
     public AiChatbotProfileAnalysisService(AiChatbotMemoryProfileService profiles, AiChatbotPolicyService policies, PluginAiService ai) { this(profiles, policies, ai, null); }
-    public AiChatbotProfileAnalysisService(AiChatbotMemoryProfileService profiles, AiChatbotPolicyService policies, PluginAiService ai, AiChatbotMessageLogService messageLogs) { this.profiles = Objects.requireNonNull(profiles, "profiles"); this.policies = Objects.requireNonNull(policies, "policies"); this.ai = Objects.requireNonNull(ai, "ai"); this.messageLogs = messageLogs; }
+    public AiChatbotProfileAnalysisService(AiChatbotMemoryProfileService profiles, AiChatbotPolicyService policies, PluginAiService ai, AiChatbotMessageLogService messageLogs) { this(profiles, policies, ai, messageLogs, new AiChatbotModelFallback()); }
+    public AiChatbotProfileAnalysisService(AiChatbotMemoryProfileService profiles, AiChatbotPolicyService policies, PluginAiService ai, AiChatbotMessageLogService messageLogs, AiChatbotModelFallback models) { this.profiles = Objects.requireNonNull(profiles, "profiles"); this.policies = Objects.requireNonNull(policies, "policies"); this.ai = Objects.requireNonNull(ai, "ai"); this.messageLogs = messageLogs; this.models = Objects.requireNonNull(models, "models"); }
     public AiChatbotMemoryProfile analyze(String profileId) {
+        if (!analyzing.add(profileId)) throw new IllegalStateException("该画像正在分析中");
+        try { return analyzeInternal(profileId); } finally { analyzing.remove(profileId); }
+    }
+    private AiChatbotMemoryProfile analyzeInternal(String profileId) {
+        long startedAt = System.currentTimeMillis();
         AiChatbotMemoryProfile profile = profiles.get(profileId);
         AiChatbotGroupPolicy policy = policies.get(profile.connectionId(), profile.channelId());
         int sampleSize = policy.profileAnalysisMessageCount();
-        // 证据源一：机器人互动观察（随机回复、@ 消息），超限随机抽取
-        List<AiChatbotProfileObservation> observations = randomCap(profiles.observations(profile.id()), sampleSize);
-        if (observations.isEmpty()) {
-            // 兼容新版之前建立的画像：回退使用用户本人发言的 recent_message 事实作为证据
-            observations = profile.facts().stream()
-                    .filter(fact -> "recent_message".equals(fact.key()) && fact.value() != null && !fact.value().isBlank())
-                    .map(fact -> new AiChatbotProfileObservation(fact.value(), fact.updatedAt()))
-                    .toList();
-        }
-        // 证据源二：近一天群消息库随机抽取，超限同样随机抽样
-        List<AiChatbotMessageLogService.LoggedMessage> recentMessages = messageLogs == null
-                ? List.of()
-                : messageLogs.sample(profile.connectionId(), profile.channelId(), profile.userId(), sampleSize);
-        if (observations.isEmpty() && recentMessages.isEmpty()) throw new IllegalArgumentException("该用户暂无可分析的发言证据，请先让该用户在群里发言或与机器人互动");
-        PluginAiChatRequest request = new PluginAiChatRequest(SYSTEM_PROMPT, userPrompt(profile, observations, recentMessages), blankToNull(policy.effectiveProfileProviderCode()), blankToNull(policy.effectiveProfileModelCode()), List.of(), null, false);
-        PluginAiChatResponse response = await(ai.chat(request));
-        if (response == null || response.content() == null || response.content().isBlank()) throw new IllegalStateException("画像分析失败：AI 未返回内容，请检查宿主的默认 AI 模型配置");
-        return profiles.applyAnalysis(profile.id(), parse(response.content()));
+        List<AiChatbotProfileObservation> observations = randomCap(evidence(profile), sampleSize);
+        if (observations.isEmpty()) observations = profile.facts().stream()
+                .filter(fact -> "recent_message".equals(fact.key()) && fact.value() != null && !fact.value().isBlank())
+                .map(fact -> new AiChatbotProfileObservation(fact.value(), fact.updatedAt())).toList();
+        if (observations.isEmpty()) throw new IllegalArgumentException("该用户暂无可分析的发言证据");
+        Long userId;
+        try { userId = Long.valueOf(profile.userId()); } catch (NumberFormatException error) { throw new IllegalArgumentException("画像未关联有效的已绑定用户", error); }
+        var execution = new online.yudream.base.plugin.spi.system.ai.PluginAiExecutionContext(userId, profile.platformUserId(), profile.connectionId(), profile.channelId(), null,
+                "PROFILE_ANALYSIS", java.util.UUID.randomUUID().toString(), List.of(), List.of());
+        PluginAiChatRequest request = new PluginAiChatRequest(SYSTEM_PROMPT, userPrompt(profile, observations, List.of()), blankToNull(policy.effectiveProfileProviderCode()), blankToNull(policy.effectiveProfileModelCode()), List.of(), execution, false);
+        AiChatbotProfileAnalysis result = await(models.run("memory:" + policy.connectionId() + ":" + policy.channelId(),
+                policy.memoryModels(), request, ai::chat, response -> parse(response.content())));
+        if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException("画像分析已取消");
+        return profiles.applyAnalysis(profile.id(), result, startedAt);
     }
-    /** 批量分析的证据条数：互动观察 + 近一天消息库合计，用于“条数小于配置数则不分析”判定。 */
+    /** 自动和批量分析仅计算上次分析之后的新证据，同一入站消息只计一次。 */
     public long evidenceCount(AiChatbotMemoryProfile profile) {
-        long observations = profiles.observations(profile.id()).size();
-        long messages = messageLogs == null ? 0 : messageLogs.countRecent(profile.connectionId(), profile.channelId(), profile.userId());
-        return observations + messages;
+        return evidence(profile).stream().filter(row -> row.occurredAt() > profile.lastAnalyzedAt()).count();
+    }
+    private List<AiChatbotProfileObservation> evidence(AiChatbotMemoryProfile profile) {
+        var unique = new ArrayList<AiChatbotProfileObservation>();
+        if (messageLogs != null && !profile.platformUserId().isBlank()) {
+            for (var row : messageLogs.sample(profile.connectionId(), profile.channelId(), profile.platformUserId(), Integer.MAX_VALUE))
+                addEvidence(unique, new AiChatbotProfileObservation(row.content(), row.occurredAt(), row.messageId()));
+        }
+        for (var row : profiles.observations(profile.id())) addEvidence(unique, row);
+        return unique;
+    }
+    private void addEvidence(List<AiChatbotProfileObservation> rows, AiChatbotProfileObservation candidate) {
+        String text = normalized(candidate.content());
+        boolean duplicate = rows.stream().anyMatch(row -> !candidate.messageId().isBlank() && !row.messageId().isBlank()
+                ? candidate.messageId().equals(row.messageId())
+                : Math.abs(candidate.occurredAt() - row.occurredAt()) <= 2000 && text.equals(normalized(row.content())));
+        if (!duplicate) rows.add(candidate);
+    }
+    private String normalized(String content) {
+        String value = content == null ? "" : content.replaceAll("\\s+", " ").strip();
+        return value.substring(0, Math.min(120, value.length()));
     }
     private <T> List<T> randomCap(List<T> source, int limit) {
         if (source == null || source.isEmpty()) return List.of();
@@ -100,12 +120,20 @@ public class AiChatbotProfileAnalysisService {
             existingFacts.forEach(fact -> builder.append("\n  * ").append(fact.key()).append("：").append(fact.value())
                     .append(fact.approved() ? "（管理员已确认，除非有明确反证否则不要改动）" : ""));
         }
-        if (!observations.isEmpty()) { builder.append("\n发言片段（来自与该用户的互动记录，随机抽取）："); observations.forEach(observation -> builder.append("\n- ").append(observation.content())); }
+        if (!observations.isEmpty()) { builder.append("\n发言片段（合并群消息与互动记录，去重后随机抽取）："); observations.forEach(observation -> builder.append("\n- ").append(observation.content())); }
         if (!recentMessages.isEmpty()) { builder.append("\n近期群聊发言（近 24 小时随机抽取）："); recentMessages.forEach(message -> builder.append("\n- ").append(message.content())); }
         return builder.toString();
     }
     private String extractJson(String content) { String value = content == null ? "" : content.trim(); int start = value.indexOf('{'), end = value.lastIndexOf('}'); if (start < 0 || end <= start) throw new IllegalStateException("画像分析结果缺少 JSON 内容"); return value.substring(start, end + 1); }
-    private PluginAiChatResponse await(CompletionStage<PluginAiChatResponse> stage) { try { return stage.toCompletableFuture().get(TIMEOUT_SECONDS, TimeUnit.SECONDS); } catch (Exception error) { Throwable cause = error instanceof java.util.concurrent.ExecutionException && error.getCause() != null ? error.getCause() : error; throw new IllegalStateException("画像分析调用失败：" + (cause.getMessage() == null || cause.getMessage().isBlank() ? cause.getClass().getSimpleName() : cause.getMessage()), cause); } }
+    private <T> T await(CompletionStage<T> stage) {
+        var future = stage.toCompletableFuture();
+        try { return future.get(); }
+        catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new java.util.concurrent.CancellationException("画像分析已取消"); }
+        catch (Exception error) {
+            Throwable cause = error instanceof java.util.concurrent.ExecutionException && error.getCause() != null ? error.getCause() : error;
+            throw new IllegalStateException("画像分析调用失败：" + (cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage()), cause);
+        } finally { if (!future.isDone()) future.cancel(true); }
+    }
     private static String text(JsonNode node, int max) { String value = node != null && node.isTextual() ? node.asText().trim() : ""; return value.substring(0, Math.min(value.length(), max)); }
     private static String blankToNull(String value) { return value == null || value.isBlank() ? null : value; }
 }

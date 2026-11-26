@@ -68,9 +68,12 @@ export function createWebCardApi(sdk: YuDreamPluginSdk) {
     retry: (id:string)=>sdk.http.request<DeliveryRecord>(`/admin/deliveries/${encodeURIComponent(id)}/retry`,{method:'POST'}),
     sessions: (page=1,size=10)=>sdk.http.get<PageResult<AgentSession>>(`/admin/agent-sessions${q(page,size)}`),
     createSession: (value:AgentSession)=>sdk.http.request<AgentSession>('/admin/agent-sessions',{method:'POST',data:value}),
+    session: (id:string)=>sdk.http.get<{session:AgentSession;proposal:AgentProposal|null;streamId?:string}>(`/admin/agent-sessions/${encodeURIComponent(id)}`),
+    updateSession: (id:string,value:{title?:string;pinned?:boolean})=>sdk.http.request<AgentSession>(`/admin/agent-sessions/${encodeURIComponent(id)}`,{method:'PUT',data:value}),
     deleteSession: (id:string)=>sdk.http.request(`/admin/agent-sessions/${encodeURIComponent(id)}`,{method:'DELETE'}),
     startAgentMessage: (id:string,message:string)=>sdk.http.post<{streamId:string}>(`/admin/agent-sessions/${encodeURIComponent(id)}/messages/stream`,{message}),
     agentMessageEventsUrl: (streamId:string)=>sdk.http.url(`/admin/agent-message-streams/${encodeURIComponent(streamId)}/events`),
+    cancelAgentMessage: (streamId:string)=>sdk.http.post(`/admin/agent-message-streams/${encodeURIComponent(streamId)}/cancel`,{}),
     /** @deprecated The Studio page uses startAgentMessage; retained for the legacy management route. */
     agentMessage: (id:string,message:string)=>sdk.http.request<AgentProposal>(`/admin/agent-sessions/${encodeURIComponent(id)}/messages`,{method:'POST',data:{message}}),
     proposals: (page=1,size=10)=>sdk.http.get<PageResult<AgentProposal>>(`/admin/agent-proposals${q(page,size)}`),

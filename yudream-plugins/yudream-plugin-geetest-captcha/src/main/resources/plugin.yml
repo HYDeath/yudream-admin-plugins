@@ -1,0 +1,9 @@
+name: geetest-captcha
+displayName: 人机验证
+description: 注册流程的极验 4.0（GeeTest v4）人机校验：服务端二次校验、离线降级兜底与失败审计。
+icon: i-ri:shield-keyhole-line
+main: online.yudream.base.plugin.geetest.bootstrap.GeetestCaptchaPlugin
+version: 0.1.0
+menu:
+  # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
+  category: tools

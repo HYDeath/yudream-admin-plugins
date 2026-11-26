@@ -48,7 +48,7 @@ const MATCH_LABEL: Record<string, { text: string, variant: 'default' | 'secondar
 }
 
 const columns: TableColumn<Record<string, unknown>>[] = [
-  { accessorKey: 'name', header: '子服名', minWidth: 120 },
+  { fixed: 'left', accessorKey: 'name', header: '子服名', minWidth: 120 },
   { accessorKey: 'address', header: '地址', minWidth: 170 },
   { id: 'binding', header: '绑定面板实例', minWidth: 220 },
   { id: 'match', header: '来源', width: 110, align: 'center' },
@@ -280,8 +280,8 @@ const rowActions: ActionMenuItem<unknown>[] = [
     <YdLoadingOverlay :loading="loading" v-if="group && !draftRows.length"><YdResponsiveEnhancedTable
       :actions="rowActions"
 
-      
-      
+
+
       :columns="columns"
       :data="group.servers as unknown as Record<string, unknown>[]"
       row-key="name"

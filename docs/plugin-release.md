@@ -54,7 +54,7 @@ packages:
 
 ## 默认发布地址
 
-插件制品发布到自托管市场源（`POST /api/platform/plugin-market-source/publications`），不再写入 Nexus `maven-releases` 或 `plugin-store-releases`。Nexus 仍只用于**读取**核心 SPI / SDK 契约。
+插件制品默认发布到 `https://www.yudream.online` 的自托管市场源（`POST /api/platform/plugin-market-source/publications`），不再写入 Nexus `maven-releases` 或 `plugin-store-releases`。Nexus 仍只用于**读取**核心 SPI / SDK 契约。
 
 ## 需要的变量
 
@@ -67,19 +67,22 @@ GitLab 构建/校验默认只依赖只读 Nexus 地址（已写进 yaml）：
 
 ## 自托管市场源变量
 
-`publish:market` 把同一份 `PLUGIN_RELEASE_ONLY=1` 选择结果上传到自托管市场源。认证走 `X-API-Key`，**禁止**使用 `NEXUS_USERNAME` / `NEXUS_PASSWORD`。未配置 `YUDREAM_MARKET_URL` 时该 job 不调度。
+`publish:market` 把同一份 `PLUGIN_RELEASE_ONLY=1` 选择结果上传到自托管市场源。认证走 `X-API-Key`，**禁止**使用 `NEXUS_USERNAME` / `NEXUS_PASSWORD`。CI 默认设置 `YUDREAM_MARKET_URL=https://www.yudream.online`，受保护的 `v*` tag 会调度发布任务，必须提前配置密钥。
 
 在 GitLab 项目（或群组）CI/CD Variables 中配置：
 
 | 变量 | 必填 | GitLab 选项 | 用途 |
 | --- | --- | --- | --- |
-| `YUDREAM_MARKET_URL` | 是（启用市场发布时） | Protected | 宿主根地址，如 `https://yudream.example.com`，不要带 `/api/...` |
+| `YUDREAM_MARKET_URL` | 否（CI 已有默认值） | 覆盖时使用 Protected | 默认 `https://www.yudream.online`，不要带 `/api/...` |
 | `YUDREAM_MARKET_API_KEY` | 是（启用市场发布时） | Protected + Masked | 具备 `platform:plugin-market-source:upload` 的 API Key；建议同时勾选 `publish` 以跳过审核 |
 | `YUDREAM_MARKET_RELEASE_NOTES` | 否 | 可选 Masked | 覆盖 JAR 内 `store.json` 的单行发布说明 |
+| `YUDREAM_MARKET_RESOLVE` | 否 | Protected | 内网 Runner 无法经公网地址回连本站时，配置 curl 的 `host:port:address` 映射；URL、Host 和 TLS 校验仍使用正式域名 |
 
 分类、标签与许可证等社区元数据写在各插件自己的 `store.json`，不要配仓库级 CI 变量。`store.json` 允许的字段包括 `license`、`category`、`tags`、`releaseNotes`、`compatibility`、`dependencies`、`icon`、`screenshots`、`source`。
 
 调度条件：受保护 `v*` tag，且 `YUDREAM_MARKET_URL` 非空。`resource_group: yudream-plugin-market` 串行。`{code}@{pluginVersion}` 不可覆盖，重复版本会 400。
+
+旧 `world-map` 与 `launcher-adapter` 已退役，前后端源码与构建入口已移除；地图和启动器分别使用 `voxelith-map` 与 `ymcl-adapter`。全量发布清单包含其余 40 个业务插件，各自保持独立版本。
 
 ## 本地 dry-run
 

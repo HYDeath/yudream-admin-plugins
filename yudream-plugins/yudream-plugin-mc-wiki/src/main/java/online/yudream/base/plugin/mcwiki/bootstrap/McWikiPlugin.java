@@ -1,9 +1,6 @@
 package online.yudream.base.plugin.mcwiki.bootstrap;
 
 import java.net.http.HttpClient;
-import java.nio.file.Files;
-import java.util.List;
-import java.util.function.Supplier;
 import java.time.Duration;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -33,7 +30,7 @@ import online.yudream.base.plugin.spi.annotation.PluginSpec;
 import online.yudream.base.plugin.spi.core.PluginContext;
 import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 
-@PluginSpec(code = McWikiPlugin.CODE, name = "MC 百科", version = "2.1.11", description = "Minecraft 版本资源、物品、生物与配方百科")
+@PluginSpec(code = McWikiPlugin.CODE, name = "MC 百科", version = "2.0.2", description = "Minecraft 版本资源、物品、生物与配方百科")
 @PluginPermissions({
         @PluginPermission(code = McWikiPlugin.VIEW_PERMISSION, name = "查看 MC 百科", module = "平台插件", description = "查看公开 Minecraft 资源"),
         @PluginPermission(code = McWikiPlugin.MANAGE_PERMISSION, name = "管理 MC 百科", module = "平台插件", description = "管理版本、导入任务和发布资源")
@@ -61,11 +58,9 @@ public final class McWikiPlugin implements YuDreamPlugin {
         WikiCatalogIndex catalogs = new WikiCatalogIndex(resources);
         WikiAssetService assetService = new WikiAssetService(context.files());
         WikiPublicationRepository publication = new WikiPublicationRepository(context.documents());
-        // 图鉴 id 取自当前已发布版本的内存目录索引；未发布任何版本时为空，统计阶段会跳过
-        Supplier<List<String>> catalogIds = () -> publication.current()
-                .map(version -> catalogs.get(version).items().stream().map(item -> item.namespacedId()).toList())
-                .orElse(List.of());
-        RenderAssetStore renders = RenderAssetStore.streaming(context.files(), context.documents(), url -> mojang.downloadToFile(url, tempArchive(), RenderAssetStore.ARCHIVE_TIMEOUT), catalogIds);
+        // 覆盖统计读取“当前已发布图鉴”：每次更新时才现取，发布状态变化后无需重建渲染资产实例
+        RenderAssetStore renders = new RenderAssetStore(context.files(), context.documents(), mojang::download,
+                () -> publication.published().stream().flatMap(version -> resources.allItems(version).stream()).toList(), null);
         WikiImportPipeline pipeline = new WikiImportPipeline(mojang, versionService, new ClientJarExtractor(mapper), resources, new AssetIndexImporter(mapper, mojang), catalogs);
         PublishedWikiQueryService query = new PublishedWikiQueryService(resources, publication, renders, catalogs);
         JobService jobService = new JobService(context.documents(), jobs, (version, control) -> { if (RenderAssetStore.JOB_VERSION.equals(version)) renders.update(control); else pipeline.run(version, control); });
@@ -73,11 +68,5 @@ public final class McWikiPlugin implements YuDreamPlugin {
         context.exposeService(online.yudream.base.plugin.mcwiki.api.McWikiApi.class, new online.yudream.base.plugin.mcwiki.application.DefaultMcWikiApi(versionService, resources, publication, assetService, catalogs, renders));
         context.registerHttpController(new McWikiAdminController(facade));
         context.registerHttpController(new McWikiPublicController(query, assetService, new online.yudream.base.plugin.mcwiki.infrastructure.WikiIconRenderer(assetService), renders));
-    }
-
-    /** 渲染资产包的临时落盘位置；文件在 RenderAssetStore.update 结束时删除。 */
-    private static java.nio.file.Path tempArchive() {
-        try { return Files.createTempFile("mc-assets-", ".zip"); }
-        catch (java.io.IOException ex) { throw new IllegalStateException("无法创建渲染资产临时文件", ex); }
     }
 }

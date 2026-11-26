@@ -5,6 +5,7 @@ import online.yudream.base.plugin.spi.system.messaging.PluginMessageContent;
 import online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest;
 import online.yudream.base.plugin.spi.system.messaging.PluginMessagingService;
 import online.yudream.plugin.webcard.domain.WebCardModels;
+import online.yudream.plugin.webcard.domain.DetailUrlPattern;
 import online.yudream.plugin.webcard.domain.WebCardModels.*;
 import online.yudream.plugin.webcard.domain.WebCardRepository;
 import online.yudream.plugin.webcard.infrastructure.CardRenderer;
@@ -110,11 +111,11 @@ public final class WebCardApplicationService implements AutoCloseable {
         repository.delete(SITES, id);
     }
 
-    public ParseRules saveRules(ParseRules rules) { requireSite(rules.siteId()); return repository.save(RULES, rules.siteId(), rules); }
+    public ParseRules saveRules(ParseRules rules) { requireSite(rules.siteId()); DetailUrlPattern.compile(rules.detailUrlPattern()); return repository.save(RULES, rules.siteId(), rules); }
     public Optional<ParseRules> rules(String siteId) { return repository.find(RULES, siteId, ParseRules.class); }
     public List<SiteRouteRule> routeRules(String siteId) {
         requireSite(siteId);
-        return repository.findBy(ROUTE_RULES, "siteId", siteId, 1, 200, SiteRouteRule.class).stream()
+        return allBy(ROUTE_RULES, "siteId", siteId, SiteRouteRule.class).stream()
                 .sorted(Comparator.comparingLong(SiteRouteRule::createdAt).thenComparing(SiteRouteRule::id)).toList();
     }
     public SiteRouteRule saveRouteRule(SiteRouteRule input) {
@@ -127,6 +128,11 @@ public final class WebCardApplicationService implements AutoCloseable {
                 input.rules().listExpression(), input.rules().listLinkAttribute(), input.rules().jsonItemsPath(),
                 input.rules().canonicalField(), input.rules().contentKeyField(), input.rules().detailUrlPattern());
         if (normalized.detailUrlPattern().isBlank()) throw new IllegalArgumentException("子链接格式不能为空");
+        DetailUrlPattern.compile(normalized.detailUrlPattern());
+        if (routeRules(site.id()).stream().anyMatch(rule -> !rule.id().equals(input.id())
+                && rule.rules().detailUrlPattern().equals(normalized.detailUrlPattern()))) {
+            throw new IllegalArgumentException("该站点已存在相同的子路径规则");
+        }
         long now = System.currentTimeMillis();
         SiteRouteRule existing = repository.find(ROUTE_RULES, input.id(), SiteRouteRule.class).orElse(null);
         SiteRouteRule value = new SiteRouteRule(input.id(), site.id(), input.name(), input.enabled(), input.templateId(),
@@ -179,12 +185,14 @@ public final class WebCardApplicationService implements AutoCloseable {
     public synchronized TemplateVersion saveVersion(TemplateVersion input) {
         Template template = requireTemplate(input.templateId()); long now = System.currentTimeMillis();
         if (input.parseRules() != null && !template.siteId().equals(input.parseRules().siteId())) throw new IllegalArgumentException("模板版本解析规则不属于模板站点");
+        if (input.parseRules() != null) DetailUrlPattern.compile(input.parseRules().detailUrlPattern());
         int version = maxVersion(template.id()) + 1;
         String id = UUID.randomUUID().toString();
         TemplateVersion value = new TemplateVersion(id, template.id(), version, input.parseRules(), input.mode(), input.structuredLayout(), input.html(), input.css(), input.fixture(), input.origin(), input.summary(), false, now);
         repository.save(VERSIONS, id, value);
         repository.save(TEMPLATES, template.id(), new Template(template.id(), template.siteId(), template.name(), value.mode(), id, template.publishedVersionId(), template.createdAt(), now));
-        if (value.parseRules() != null) saveRules(value.parseRules());
+        if (value.parseRules() != null && rules(template.siteId()).map(existing ->
+                existing.detailUrlPattern().equals(value.parseRules().detailUrlPattern())).orElse(true)) saveRules(value.parseRules());
         return value;
     }
     public Optional<TemplateVersion> version(String id) { return repository.find(VERSIONS, id, TemplateVersion.class); }
@@ -240,7 +248,12 @@ public final class WebCardApplicationService implements AutoCloseable {
     public Page<ContentRecord> contents(int page, int size) { return new Page<>(repository.page(CONTENTS, page, size, ContentRecord.class), repository.count(CONTENTS)); }
 
     public Map<String, Object> testFetch(String siteId, String url) { Site site = requireSite(siteId); var fetched = fetcher.fetch(site, url, headerValues(site)); return Map.of("status", fetched.status(), "finalUrl", fetched.finalUri().toString(), "contentType", fetched.contentType(), "size", fetched.body().length, "preview", fetched.text().substring(0, Math.min(2000, fetched.text().length()))); }
-    public Map<String, Object> testParse(String siteId, String url) { Site site = requireSite(siteId); ParseRules rules = requireRules(siteId); return parser.detail(rules, fetcher.fetch(site, url, headerValues(site))); }
+    public Map<String, Object> testParse(String siteId, String url) {
+        Site site = requireSite(siteId);
+        ParseRules rules = findRouteForSite(site, url).map(RouteMatch::rules)
+                .orElseThrow(() -> new IllegalArgumentException("没有匹配的站点子路径规则"));
+        return parser.detail(rules, fetcher.fetch(site, url, headerValues(site)));
+    }
     public Map<String, Object> testRouteRule(String siteId, String url, SiteRouteRule input) {
         Site site = requireSite(siteId);
         if (input == null || input.rules() == null) throw new IllegalArgumentException("请选择需要测试的子链接规则");
@@ -291,7 +304,14 @@ public final class WebCardApplicationService implements AutoCloseable {
         catch (IllegalArgumentException error) { throw new IllegalArgumentException("网页链接格式无效", error); }
         if (target.getHost() == null || !site.matches(target.getHost())) throw new IllegalArgumentException("网页链接不属于所选站点");
 
-        ParseRules persistedRules = requireRules(site.id());
+        List<SiteRouteRule> templateRoutes = routeRules(site.id()).stream()
+                .filter(rule -> template.id().equals(rule.templateId())).toList();
+        ParseRules persistedRules = templateRoutes.isEmpty()
+                ? Optional.ofNullable(template.draftVersionId()).flatMap(this::version).map(TemplateVersion::parseRules)
+                    .orElseGet(() -> requireRules(site.id()))
+                : templateRoutes.stream().filter(rule -> matchesDetailPath(rule.rules().detailUrlPattern(), target.getPath()))
+                    .max(Comparator.comparing(rule -> rule.rules().detailUrlPattern(), DetailUrlPattern.specificity()))
+                    .map(SiteRouteRule::rules).orElseThrow(() -> new IllegalArgumentException("网页链接不符合模板子路径规则"));
         if (!matchesDetailPath(persistedRules.detailUrlPattern(), target.getPath())) throw new IllegalArgumentException("网页链接不符合站点子链接规则");
 
         SecureWebFetcher.Fetched fetched = fetcher.fetch(site, url, headerValues(site));
@@ -311,7 +331,11 @@ public final class WebCardApplicationService implements AutoCloseable {
         Site persisted = siteId == null || siteId.isBlank() ? null : site(siteId).orElse(null);
         boolean sameHosts = persisted != null && persisted.hosts().stream().anyMatch(draftSite.hosts()::contains);
         String transientId = draftSite.id() == null || draftSite.id().isBlank() ? "agent-preview" : draftSite.id();
-        Site effectiveSite = sameHosts ? persisted : new Site(transientId, draftSite.name(), true, draftSite.hosts(),
+        Site effectiveSite = sameHosts ? new Site(persisted.id(), draftSite.name(), persisted.enabled(), persisted.hosts(),
+                persisted.accessMode(), persisted.headerNames(), persisted.secretRef(), draftSite.responseType(),
+                java.util.stream.Stream.concat(persisted.redirectHosts().stream(), draftSite.redirectHosts().stream()).distinct().toList(),
+                persisted.defaultTemplateId(), persisted.createdAt(), persisted.updatedAt())
+                : new Site(transientId, draftSite.name(), true, draftSite.hosts(),
                 AccessMode.PUBLIC_HTTP, List.of(), null, draftSite.responseType(), draftSite.redirectHosts(), null, 0, 0);
         ParseRules rules = new ParseRules(effectiveSite.id(), draftRules.detailType(), draftRules.fields(), draftRules.listExpression(),
                 draftRules.listLinkAttribute(), draftRules.jsonItemsPath(), draftRules.canonicalField(), draftRules.contentKeyField(), draftRules.detailUrlPattern());
@@ -372,7 +396,8 @@ public final class WebCardApplicationService implements AutoCloseable {
     }
     private void runJob(CrawlJob job, String nodeId, long now) {
         try {
-            Site site = requireSite(job.siteId()); ParseRules rules = requireRules(site.id());
+            Site site = requireSite(job.siteId());
+            ParseRules rules = findRouteForSite(site, job.sourceUrl()).map(RouteMatch::rules).orElseGet(() -> requireRules(site.id()));
             List<String> discovered = parser.discover(job.sourceType(), rules, fetcher.fetch(site, job.sourceUrl(), headerValues(site)));
             if (!job.initialized()) discovered = discovered.stream().limit(job.initialItemCount()).toList();
             for (String url : discovered) {
@@ -380,7 +405,9 @@ public final class WebCardApplicationService implements AutoCloseable {
                 if (repository.find(CONTENTS, contentId, ContentRecord.class).isPresent()) continue;
                 try {
                     ParsedRuntime parsed = fetchAndParse(site, url);
-                    for (GroupBinding binding : repository.findBy(BINDINGS, "siteId", site.id(), 1, 200, GroupBinding.class)) if (binding.enabled()) deliver(parsed, binding, hash(contentId + ":" + binding.id() + ":" + parsed.version().id()), null);
+                    for (GroupBinding binding : repository.findBy(BINDINGS, "siteId", site.id(), 1, 200, GroupBinding.class)) {
+                        if (binding.enabled() && acceptsRoute(binding, parsed.version())) deliver(parsed, binding, hash(contentId + ":" + binding.id() + ":" + parsed.version().id()), null);
+                    }
                 } catch (Exception error) { saveFailed(contentId, null, null, error); }
             }
             repository.save(JOBS, job.id(), new CrawlJob(job.id(), job.siteId(), job.sourceUrl(), job.sourceType(), job.enabled(), job.intervalMinutes(), job.initialItemCount(), now + job.intervalMinutes() * 60_000L, null, 0, true, job.createdAt(), System.currentTimeMillis()));
@@ -399,8 +426,16 @@ public final class WebCardApplicationService implements AutoCloseable {
         TemplateVersion version = content.templateVersionId() == null || content.templateVersionId().isBlank() ? null : requireVersion(content.templateVersionId());
         return new ParsedRuntime(content, version);
     }
+    private boolean acceptsRoute(GroupBinding binding, TemplateVersion version) {
+        if (version == null) return false;
+        if (binding.templateVersionId() == null || binding.templateVersionId().isBlank()) return true;
+        TemplateVersion target = requireVersion(binding.templateVersionId());
+        return target.parseRules() == null || version.parseRules() == null
+                || target.parseRules().detailUrlPattern().equals(version.parseRules().detailUrlPattern());
+    }
     private ContentRecord fetchContent(Site site, String url) {
-        return fetchContent(site, url, requireRules(site.id()), "");
+        RouteMatch match = findRouteForSite(site, url).orElseThrow(() -> new IllegalArgumentException("没有匹配的站点子路径规则"));
+        return fetchContent(site, url, match.rules(), match.templateId());
     }
     private ContentRecord fetchContent(Site site, String url, ParseRules rules, String templateId) {
         SecureWebFetcher.Fetched fetched = fetcher.fetch(site, url, headerValues(site)); Map<String, Object> fields = new LinkedHashMap<>(parser.detail(rules, fetched));
@@ -488,39 +523,47 @@ public final class WebCardApplicationService implements AutoCloseable {
             fields.put("image", "data:" + image.contentType().split(";")[0] + ";base64," + Base64.getEncoder().encodeToString(image.body()));
         } catch (Exception ignored) { fields.remove("image"); }
     }
-    private Optional<Site> findSite(String host) { return repository.page(SITES, 1, 200, Site.class).stream().filter(Site::enabled).filter(site -> site.matches(host)).findFirst(); }
+    public Optional<Site> siteByHost(String host) {
+        for (int page = 1; ; page++) {
+            List<Site> values = repository.page(SITES, page, 200, Site.class);
+            Optional<Site> found = values.stream().filter(site -> site.matches(host)).findFirst();
+            if (found.isPresent() || values.size() < 200) return found;
+        }
+    }
+    private Optional<Site> findSite(String host) { return siteByHost(host).filter(Site::enabled); }
     private Optional<RouteMatch> findRouteForUrl(String url) {
         URI uri = URI.create(url);
-        for (Site site : repository.page(SITES, 1, 200, Site.class).stream().filter(Site::enabled).filter(value -> value.matches(uri.getHost())).toList()) {
-            Optional<SiteRouteRule> matched = routeRules(site.id()).stream().filter(SiteRouteRule::enabled)
-                    .filter(rule -> matchesDetailPath(rule.rules().detailUrlPattern(), uri.getPath()))
-                    .max(Comparator.comparingInt(rule -> rule.rules().detailUrlPattern().length()));
-            if (matched.isPresent()) return Optional.of(new RouteMatch(site, matched.orElseThrow().rules(), matched.orElseThrow().templateId()));
-            Optional<ParseRules> legacy = rules(site.id()).filter(value -> matchesDetailPath(value.detailUrlPattern(), uri.getPath()));
-            if (legacy.isPresent()) return Optional.of(new RouteMatch(site, legacy.orElseThrow(), ""));
-        }
-        return Optional.empty();
-    }
-    private boolean matchesDetailPath(String pattern, String path) {
-        if (pattern == null || pattern.isBlank()) return true;
-        StringBuilder regex = new StringBuilder("^");
-        for (int index = 0; index < pattern.length();) {
-            char current = pattern.charAt(index);
-            if (current == '{') {
-                int end = pattern.indexOf('}', index + 1);
-                if (end < 0) throw new IllegalArgumentException("子链接规则缺少右花括号");
-                regex.append("[^/]+");
-                index = end + 1;
-            } else if (current == '*') {
-                regex.append(".*");
-                index++;
-            } else {
-                regex.append(Pattern.quote(String.valueOf(current)));
-                index++;
+        for (int page = 1; ; page++) {
+            List<Site> sites = repository.page(SITES, page, 200, Site.class);
+            for (Site site : sites) {
+                if (!site.enabled() || !site.matches(uri.getHost())) continue;
+                Optional<RouteMatch> match = findRouteForSite(site, url);
+                if (match.isPresent()) return match;
             }
+            if (sites.size() < 200) return Optional.empty();
         }
-        return (path == null ? "/" : path).matches(regex.append('$').toString());
     }
+    private Optional<RouteMatch> findRouteForSite(Site site, String url) {
+        URI uri = URI.create(url);
+        if (!site.matches(uri.getHost())) return Optional.empty();
+        List<SiteRouteRule> routes = routeRules(site.id());
+        Optional<SiteRouteRule> matched = routes.stream().filter(SiteRouteRule::enabled)
+                .filter(rule -> matchesDetailPath(rule.rules().detailUrlPattern(), uri.getPath()))
+                .max(Comparator.comparing(rule -> rule.rules().detailUrlPattern(), DetailUrlPattern.specificity()));
+        if (matched.isPresent()) return matched.map(rule -> new RouteMatch(site, rule.rules(), rule.templateId()));
+        return rules(site.id()).filter(value -> matchesDetailPath(value.detailUrlPattern(), uri.getPath()))
+                .filter(value -> routes.stream().noneMatch(rule -> rule.rules().detailUrlPattern().equals(value.detailUrlPattern())))
+                .map(value -> new RouteMatch(site, value, ""));
+    }
+    private <T> List<T> allBy(String collection, String field, Object value, Class<T> type) {
+        List<T> result = new ArrayList<>();
+        for (int page = 1; ; page++) {
+            List<T> values = repository.findBy(collection, field, value, page, 200, type);
+            result.addAll(values);
+            if (values.size() < 200) return result;
+        }
+    }
+    private boolean matchesDetailPath(String pattern, String path) { return DetailUrlPattern.matches(pattern, path); }
     private Site requireSite(String id) { return repository.find(SITES, id, Site.class).orElseThrow(() -> new IllegalArgumentException("站点不存在")); }
     private ParseRules requireRules(String siteId) { return rules(siteId).orElseThrow(() -> new IllegalArgumentException("站点解析规则未配置")); }
     private Template requireTemplate(String id) { if (id == null || id.isBlank()) throw new IllegalArgumentException("模板未配置"); return repository.find(TEMPLATES, id, Template.class).orElseThrow(() -> new IllegalArgumentException("模板不存在")); }

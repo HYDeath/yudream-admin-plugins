@@ -2,6 +2,7 @@ package online.yudream.base.plugin.alipay.application.cmd;
 
 public record AlipayConfigSaveCmd(
         String appId,
+        String sellerId,
         String privateKey,
         String alipayPublicKey,
         String gatewayUrl,

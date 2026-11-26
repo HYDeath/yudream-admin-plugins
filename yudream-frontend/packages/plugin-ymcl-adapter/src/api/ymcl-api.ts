@@ -4,6 +4,7 @@ import type {
   CasFilePreview,
   CustomPageDoc,
   DomainConfig,
+  DomainAnnouncement,
   DownloadDistributionConfig,
   DownloadEventView,
   DownloadGatewayInfo,
@@ -16,8 +17,12 @@ import type {
   NavigationConfigItem,
   PackDoc,
   PackMetaForm,
-  PackVersionDoc,
+  PackManifest,
   PackVersionSummary,
+  PdsSettings,
+  PdsSettingsUpdate,
+  PdsCacheSummary,
+  PdsCachePage,
   ServerBinding,
   ServerView,
   StatsSummary,
@@ -84,9 +89,21 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
     domainConfig: () => sdk.http.get<DomainConfig>('/v1/chrome/domain'),
     saveDomainConfig: (data: DomainConfig) =>
       sdk.http.request<{ saved: boolean }>('/v1/chrome/domain', { method: 'PUT', data }),
-    homeConfig: () => sdk.http.get<HomeConfig>('/v1/chrome/home'),
+    homeConfig: () => sdk.http.get<HomeConfig>('/v1/admin/home'),
     saveHomeConfig: (data: HomeConfig) =>
-      sdk.http.request<{ saved: boolean }>('/v1/chrome/home', { method: 'PUT', data }),
+      sdk.http.request<{ saved: boolean }>('/v1/admin/home', { method: 'PUT', data }),
+    announcements: (query: string) => sdk.http.get<{ records: DomainAnnouncement[], total: number }>(`/v1/admin/announcements?${query}`),
+    saveAnnouncement: (data: Partial<DomainAnnouncement>) => sdk.http.request<DomainAnnouncement>(data.id ? `/v1/admin/announcements/${encodeURIComponent(data.id)}` : '/v1/admin/announcements', { method: data.id ? 'PUT' : 'POST', data }),
+    deleteAnnouncement: (id: string) => sdk.http.request<{ deleted: boolean }>(`/v1/admin/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    uploadHomeMedia: (kind: 'image' | 'audio' | 'video', file: File) => {
+      // FormData 直接传递文件，避免 Base64 与整包加密产生多份超大字符串。
+      const form = new FormData()
+      form.append('kind', kind)
+      form.append('file', file)
+      return sdk.http.post<{ url: string, name: string, size: number, contentType: string }>(
+        '/v1/admin/home/media', form,
+      )
+    },
     navigationConfig: () => sdk.http.get<NavigationConfig>('/v1/chrome/navigation'),
     saveNavigationConfig: (items: NavigationConfigItem[]) =>
       sdk.http.request<{ saved: boolean }>('/v1/chrome/navigation', { method: 'PUT', data: { items } }),
@@ -101,6 +118,14 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
     saveThemeConfig: (theme: ThemeProfile | { reset: boolean }) =>
       sdk.http.request<{ saved: boolean, reset?: boolean }>('/v1/chrome/theme', { method: 'PUT', data: theme }),
     packs: () => sdk.http.get<{ packs: PackDoc[] }>('/v1/admin/packs'),
+    pdsSettings: () => sdk.http.get<PdsSettings>('/v1/admin/pds/config'),
+    pdsCacheSummary: () => sdk.http.get<PdsCacheSummary>('/v1/admin/pds/summary'),
+    pdsCachePage: (view: 'resources' | 'objects', query: string) =>
+      sdk.http.get<PdsCachePage>(`/v1/admin/pds/${view}?${query}`),
+    retryPdsCache: (view: 'resources' | 'objects', id: string) =>
+      sdk.http.request<{ queued: boolean }>(`/v1/admin/pds/${view}/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+    savePdsSettings: (data: PdsSettingsUpdate) =>
+      sdk.http.request<PdsSettings>('/v1/admin/pds/config', { method: 'PUT', data }),
     updatePack: (packId: string, data: PackMetaForm) =>
       sdk.http.request<{ pack: PackDoc }>(`/v1/admin/packs/${encodeURIComponent(packId)}`, {
         method: 'PUT',
@@ -121,10 +146,10 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
         `/v1/admin/cas/${encodeURIComponent(sha512)}/preview${path ? `?path=${encodeURIComponent(path)}` : ''}`,
       ),
     packVersions: (packId: string) =>
-      rawGet<{ versions: PackVersionSummary[] }>(`/mip/api/packs/${encodeURIComponent(packId)}/versions`),
+      sdk.http.get<{ versions: PackVersionSummary[] }>(`/v1/admin/packs/${encodeURIComponent(packId)}/versions`),
     packVersion: (packId: string, version: string) =>
-      rawGet<PackVersionDoc>(`/mip/api/packs/${encodeURIComponent(packId)}/manifest/${encodeURIComponent(version)}`),
-    servers: () => rawGet<{ servers: ServerView[] }>('/mip/api/servers'),
+      sdk.http.get<PackManifest>(`/v1/admin/packs/${encodeURIComponent(packId)}/manifest/${encodeURIComponent(version)}`),
+    servers: (page = 1, size = 20) => sdk.http.get<{ servers: ServerView[], total: number }>(`/v1/admin/servers?page=${page}&size=${size}`),
     saveBinding: (serverId: string, binding: { packId: string, channel: string, pinnedVersion: string | null, updatePolicy: string }) =>
       rawPut<ServerBinding>(`/mip/api/servers/${encodeURIComponent(serverId)}/binding`, binding),
     bundles: () => sdk.http.get<{ bundles: BundleDoc[] }>('/v1/admin/bundles'),
@@ -152,9 +177,9 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
       sdk.http.get<{ events: DownloadEventView[], total: number }>(`/v1/admin/download/stats/events?limit=${limit}`),
     downloadStatsPlayers: (limit = 20) =>
       sdk.http.get<{ players: DownloadPlayerView[] }>(`/v1/admin/download/stats/players?limit=${limit}`),
-    publishFile: async (packId: string, baseVersion: string, version: string, path: string, file: File) => {
+    publishFile: async (packId: string, baseVersion: string, version: string, path: string, file: File, channel: string, previous?: { policy?: string, feature?: string }) => {
       const body = new FormData()
-      body.set('delta', new Blob([JSON.stringify({ version, baseVersion, changed: [{ path }] })], { type: 'application/json' }), 'delta.json')
+      body.set('delta', new Blob([JSON.stringify({ version, baseVersion, channel, changed: [{ path, policy: previous?.policy, feature: previous?.feature }] })], { type: 'application/json' }), 'delta.json')
       body.set('file0', file)
       return unwrap(await fetch(`${base}/mip/api/packs/${encodeURIComponent(packId)}/ingest/delta`, {
         method: 'POST', headers: authHeaders(), body,

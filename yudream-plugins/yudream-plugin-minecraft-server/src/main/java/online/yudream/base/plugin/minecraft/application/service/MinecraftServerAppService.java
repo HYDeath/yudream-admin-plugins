@@ -102,6 +102,7 @@ public class MinecraftServerAppService implements PluginMinecraftService {
     }
 
     public MinecraftPageDTO<MinecraftServerDTO> pageServers(boolean includeDisabled, boolean refreshStatus, int page, int size) {
+        if (!includeDisabled) return visibleServers(false, refreshStatus, page, size, null);
         int safePage = safePage(page);
         int safeSize = safeSize(size);
         List<MinecraftServerDTO> records = repository.list(safePage, safeSize, includeDisabled).stream()
@@ -113,8 +114,44 @@ public class MinecraftServerAppService implements PluginMinecraftService {
 
     public List<MinecraftServerDTO> listServers(boolean includeDisabled, boolean refreshStatus) {
         return allServers(includeDisabled).stream()
+                .filter(server -> !server.testServer())
                 .map(server -> toDto(server, refreshStatus ? refreshStatus(server.id()) : repository.findStatus(server.id()).orElse(null)))
                 .toList();
+    }
+
+    /** 用户数据范围：先按测试服权限过滤，再分页、计数和取状态。 */
+    public MinecraftPageDTO<MinecraftServerDTO> visibleServers(boolean archived, boolean refreshStatus, int page, int size,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        var visible = allServers(true).stream().filter(server -> archived != server.enabled())
+                .filter(server -> canView(server, principal)).toList();
+        var records = visible.stream().skip((long) (safePage(page) - 1) * safeSize(size)).limit(safeSize(size))
+                .map(server -> assembler.toUserDTO(toDto(server, refreshStatus ? refreshStatus(server.id())
+                        : repository.findStatus(server.id()).orElse(null)))).toList();
+        return new MinecraftPageDTO<>(records, visible.size());
+    }
+
+    /** 仅供分发贡献聚合：带访问元数据，必须由适配器按请求主体过滤。 */
+    public List<MinecraftServerDTO> distributionServers() {
+        return allServers(true).stream().map(server -> assembler.toUserDTO(toDto(server,
+                repository.findStatus(server.id()).orElse(null)))).toList();
+    }
+
+    private static boolean canView(MinecraftServer server,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        return !server.testServer() || principal != null && principal.userId() != null
+                && principal.hasPermission(online.yudream.base.plugin.minecraft.bootstrap.MinecraftServerPlugin.TEST_VIEW_PERMISSION);
+    }
+
+    public boolean canViewServer(String serverId,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        return repository.findById(serverId).map(server -> canView(server, principal)).orElse(false);
+    }
+
+    public boolean canDownloadServer(String serverId,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        return repository.findById(serverId).map(server -> canView(server, principal) && (!server.testServer()
+                || principal.hasPermission(online.yudream.base.plugin.minecraft.bootstrap.MinecraftServerPlugin.TEST_DOWNLOAD_PERMISSION)))
+                .orElse(false);
     }
 
     public MinecraftServerDTO detail(String serverId, boolean refreshStatus) {
@@ -258,7 +295,7 @@ public class MinecraftServerAppService implements PluginMinecraftService {
                 ? MinecraftServer.create(cmd.name(), cmd.descriptionMarkdown(), cmd.enabled() == null || cmd.enabled(),
                 cmd.sort() == null ? 0 : cmd.sort(), endpoints, seasons)
                 : existing.update(cmd.name(), cmd.descriptionMarkdown(), cmd.enabled(), cmd.sort(), endpoints, seasons);
-        MinecraftServer saved = repository.save(server);
+        MinecraftServer saved = repository.save(cmd.testServer() == null ? server : server.withTestServer(cmd.testServer()));
         return assembler.toDTO(saved, repository.findStatus(saved.id()).orElse(null));
     }
 
@@ -339,6 +376,12 @@ public class MinecraftServerAppService implements PluginMinecraftService {
     }
 
     public MinecraftServerDTO userDetail(String serverId, boolean refreshStatus) {
+        return userDetail(serverId, refreshStatus, null);
+    }
+
+    public MinecraftServerDTO userDetail(String serverId, boolean refreshStatus,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        if (!canViewServer(serverId, principal)) throw new IllegalArgumentException("服务器不存在");
         MinecraftServerDTO detail = assembler.toUserDTO(detail(serverId, refreshStatus));
         if (!detail.enabled()) {
             throw new IllegalArgumentException("服务器不存在");
@@ -348,14 +391,16 @@ public class MinecraftServerAppService implements PluginMinecraftService {
 
     /** Closed servers remain available only through the explicit archive surface. */
     public MinecraftPageDTO<MinecraftServerDTO> archivedServers(int page, int size) {
-        List<MinecraftServerDTO> records = allServers(true).stream().filter(server -> !server.enabled())
-                .skip((long) (safePage(page) - 1) * safeSize(size)).limit(safeSize(size))
-                .map(server -> assembler.toUserDTO(toDto(server, repository.findStatus(server.id()).orElse(null)))).toList();
-        long total = allServers(true).stream().filter(server -> !server.enabled()).count();
-        return new MinecraftPageDTO<>(records, total);
+        return visibleServers(true, false, page, size, null);
     }
 
     public MinecraftServerDTO archivedDetail(String serverId) {
+        return archivedDetail(serverId, null);
+    }
+
+    public MinecraftServerDTO archivedDetail(String serverId,
+            online.yudream.base.plugin.spi.system.security.PluginPrincipal principal) {
+        if (!canViewServer(serverId, principal)) throw new IllegalArgumentException("关闭服务器不存在");
         MinecraftServerDTO detail = assembler.toUserDTO(detail(serverId, false));
         if (detail.enabled()) throw new IllegalArgumentException("关闭服务器不存在");
         return detail;
@@ -703,6 +748,7 @@ public class MinecraftServerAppService implements PluginMinecraftService {
         if (serverId == null || serverId.isBlank()) {
             return Optional.empty();
         }
+        if (!canViewServer(serverId, null)) return Optional.empty();
         return Optional.of(toPluginServer(detail(serverId, false)));
     }
 

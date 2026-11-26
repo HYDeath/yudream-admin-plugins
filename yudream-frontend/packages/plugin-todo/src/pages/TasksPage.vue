@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { TableColumn } from '@yudream/components'
+import type { ActionMenuItem, TableColumn, YdListToolbarStatusItem } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TodoSubTask, TodoTableRow, TodoTask } from '../types'
-import { YdLoadingOverlay, YdAction, YdButton, YdIcon, YdInput, YdModal, YdPageHeader, YdPageMain, YdPagination, YdProgress, YdSelect, YdTable, YdTag, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
+import { YdLoadingOverlay, YdCheckbox, YdButton, YdIcon, YdInput, YdModal, YdListToolbar, YdTablePageLayout, YdPagination, YdProgress, YdFilterSelect, YdResponsiveEnhancedTable, YdTag, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import DueLabel from '../components/DueLabel.vue'
@@ -44,13 +44,12 @@ const templateId = ref('')
 const templateSubmitting = ref(false)
 
 const columns: TableColumn<TodoTableRow>[] = [
-  { id: 'title', header: '待办', minWidth: 280 },
+  { fixed: 'left', id: 'title', header: '待办', minWidth: 280 },
   { id: 'priority', header: '优先级', width: 100 },
   { id: 'due', header: '截止时间', width: 170 },
   { id: 'source', header: '来源', width: 110 },
   { id: 'assignees', header: '负责人', width: 180 },
   { accessorKey: 'updatedAtLabel', header: '更新时间', width: 150 },
-  { id: 'operation', header: '操作', width: 200, fixed: 'right' },
 ]
 
 /** 当前快捷筛选范围：与统计卡的激活态一一对应。 */
@@ -430,297 +429,133 @@ function confirmDelete(task: TodoTask) {
     },
   })
 }
+const statusItems = computed<YdListToolbarStatusItem[]>(() => [
+  { value: 'all', label: '全部待办', count: overview.total },
+  { value: 'pending', label: '进行中', count: overview.pending },
+  { value: 'overdue', label: '已逾期', count: overview.overdue, tone: 'bad' },
+  { value: 'done', label: '已完成', count: overview.done, tone: 'ok' },
+  { value: 'archived', label: '已归档', count: overview.archived },
+])
+const statusFilter = computed({
+  get: () => quickRange.value,
+  set: (value: string) => applyQuickFilter(value as Parameters<typeof applyQuickFilter>[0]),
+})
+const rowActions: ActionMenuItem<TodoTableRow>[] = [
+  { label: '编辑', icon: 'morph:pencil', visible: row => !row.subTaskParentId && row.owned && !row.archived, onClick: openEdit },
+  { label: row => row.archived ? '取消归档' : '归档', icon: 'morph:archive', visible: row => !row.subTaskParentId && row.owned && row.status === 'done', onClick: toggleArchive },
+  { label: '删除', icon: 'morph:trash-2', danger: true, visible: row => !row.subTaskParentId && row.owned && !row.archived, onClick: confirmDelete },
+  { label: '加入', icon: 'morph:user-plus', visible: row => Boolean(row.subTaskParentId) && !row.archived && !isSubTaskAssignee(row), disabled: () => joiningSubTaskId.value !== '', onClick: joinSubTask },
+  { label: '退出', icon: 'morph:log-out', visible: row => Boolean(row.subTaskParentId) && !row.archived && isSubTaskAssignee(row), disabled: row => joiningSubTaskId.value === row.id, onClick: confirmSubTaskLeave },
+  { label: '退出', icon: 'morph:log-out', visible: row => !row.subTaskParentId && !row.owned && !row.archived, onClick: confirmLeave },
+]
 </script>
 
 <template>
-  <div class="todo-plugin">
-    <YdPageHeader
-      title="我的清单"
-      description="维护自己的计划任务：拆分二级小任务、设置截止时间与优先级，完成后勾选即可归档"
-    >
-      <div class="todo-plugin__header-actions">
-        <YdButton variant="outline" @click="openTemplateDialog">
-          <YdIcon name="i-ri:file-copy-line" />
-          从已有任务添加
-        </YdButton>
-        <YdButton @click="openCreate">
-          <YdIcon name="i-ri:add-line" />
-          新建待办
-        </YdButton>
-      </div>
-    </YdPageHeader>
-
-    <YdPageMain>
-      <!-- 统计卡即快捷筛选：与状态选择框共用同一筛选范围，点卡片即切换、再点恢复全部。 -->
-      <div class="todo-plugin__stat-strip" role="group" aria-label="待办统计与快捷筛选">
-        <YdAction
-          type="button"
-          class="todo-stat"
-          :class="{ 'is-active': quickRange === 'all' }"
-          :aria-pressed="quickRange === 'all'"
-          @click="applyQuickFilter('all')"
-        >
-          <span class="todo-stat__head">
-            <i class="todo-stat__dot" aria-hidden="true" />
-            <YdIcon name="i-ri:file-list-3-line" class="todo-stat__icon" />
-            全部待办
-          </span>
-          <strong>{{ overview.total }}</strong>
-        </YdAction>
-        <YdAction
-          type="button"
-          class="todo-stat is-pending"
-          :class="{ 'is-active': quickRange === 'pending' }"
-          :aria-pressed="quickRange === 'pending'"
-          @click="applyQuickFilter('pending')"
-        >
-          <span class="todo-stat__head">
-            <i class="todo-stat__dot is-warning" aria-hidden="true" />
-            <YdIcon name="i-ri:timer-line" class="todo-stat__icon" />
-            进行中
-          </span>
-          <strong>{{ overview.pending }}</strong>
-        </YdAction>
-        <YdAction
-          type="button"
-          class="todo-stat is-overdue"
-          :class="{ 'is-active': quickRange === 'overdue' }"
-          :aria-pressed="quickRange === 'overdue'"
-          @click="applyQuickFilter('overdue')"
-        >
-          <span class="todo-stat__head">
-            <i class="todo-stat__dot is-danger" aria-hidden="true" />
-            <YdIcon name="i-ri:alarm-warning-line" class="todo-stat__icon" />
-            已逾期
-          </span>
-          <strong>{{ overview.overdue }}</strong>
-        </YdAction>
-        <YdAction
-          type="button"
-          class="todo-stat is-done"
-          :class="{ 'is-active': quickRange === 'done' }"
-          :aria-pressed="quickRange === 'done'"
-          :title="`已完成 ${overview.done} 条，完成率 ${overview.completionRate}%`"
-          @click="applyQuickFilter('done')"
-        >
-          <span class="todo-stat__head">
-            <i class="todo-stat__dot is-success" aria-hidden="true" />
-            <YdIcon name="i-ri:checkbox-circle-line" class="todo-stat__icon" />
-            已完成
-          </span>
-          <strong>{{ overview.done }}</strong>
-          <YdProgress
-            class="todo-stat__progress"
-            :model-value="overview.completionRate"
-            aria-label="完成率进度"
-          />
-        </YdAction>
-        <YdAction
-          type="button"
-          class="todo-stat"
-          :class="{ 'is-active': quickRange === 'archived' }"
-          :aria-pressed="quickRange === 'archived'"
-          :title="`已归档 ${overview.archived} 条，归档任务仅在「已归档」筛选下可见`"
-          @click="applyQuickFilter('archived')"
-        >
-          <span class="todo-stat__head">
-            <i class="todo-stat__dot is-archived" aria-hidden="true" />
-            <YdIcon name="i-ri:archive-line" class="todo-stat__icon" />
-            已归档
-          </span>
-          <strong>{{ overview.archived }}</strong>
-        </YdAction>
-      </div>
-
-      <YdLoadingOverlay :loading="loading">
-        <div class="todo-plugin__table-scroll">
-        <YdTable
-          :columns="columns"
-          :data="tableRows"
-          :row-class="rowClass"
-          row-key="id"
-          table-root-class="todo-plugin__table-scroll"
-          table-class="min-w-[960px]"
-          border
-          stripe
-          tree
-          column-visibility
-          empty-text="还没有待办，点击右上角新建第一条计划任务"
-        >
-          <!-- 筛选行放进表格工具栏：列设置（列筛选）按钮由 YdTable 渲染在同一行末尾，
-               这样「查询」与「列设置」并排，不再各占一行。 -->
-          <template #toolbar>
-            <div class="todo-plugin__filters">
-              <YdInput
-                v-model="filters.keyword"
-                class="todo-plugin__filters-keyword"
-                placeholder="搜索标题或备注，输入后自动搜索"
-                clearable
-                @keydown.enter="searchNow"
-              />
-              <YdSelect
-                v-model="statusModel"
-                class="w-full todo-plugin__filters-select"
-                :options="STATUS_OPTIONS"
-                @change="applyFilters"
-              />
-              <YdSelect
-                v-model="filters.priority"
-                class="w-full todo-plugin__filters-select"
-                :options="PRIORITY_FILTER_OPTIONS"
-                @change="applyFilters"
-              />
-              <div class="todo-plugin__filter-actions">
-                <YdButton
-                  variant="outline"
-                  :disabled="quickRange === 'all' && !filters.keyword && !filters.priority"
-                  @click="filters.keyword = ''; filters.status = ''; filters.priority = ''; filters.overdue = false; filters.archived = false; applyFilters()"
-                >
-                  重置
-                </YdButton>
-                <YdButton @click="applyFilters">
-                  <YdIcon name="i-ri:search-line" />
-                  查询
-                </YdButton>
-              </div>
-            </div>
+  <div class="h-full min-h-0">
+    <YdTablePageLayout title="我的清单">
+      <template #actions>
+        <YdButton variant="outline" @click="openTemplateDialog"><YdIcon name="i-ri:file-copy-line" />从已有任务添加</YdButton>
+        <YdButton @click="openCreate"><YdIcon name="i-ri:add-line" />新建待办</YdButton>
+      </template>
+      <template #search>
+        <YdListToolbar v-model:status="statusFilter" :status-items="statusItems" :status-ratio="false">
+          <template #search><YdInput v-model="filters.keyword" placeholder="搜索标题或备注，输入后自动搜索" clearable @keydown.enter="searchNow" /></template>
+          <template #filters>
+            <YdFilterSelect v-model="statusModel" width="100%" :min-width="0" :options="STATUS_OPTIONS" aria-label="待办状态" @change="applyFilters" />
+            <YdFilterSelect v-model="filters.priority" width="100%" :min-width="0" :options="PRIORITY_FILTER_OPTIONS" aria-label="优先级" @change="applyFilters" />
           </template>
-
-          <template #cell-title="{ row }">
-            <div class="todo-title-cell">
-              <YdAction
-                type="button"
-                class="todo-check"
-                :class="{ 'is-done': row.original.status === 'done' }"
-                :aria-label="row.original.subTaskParentId
-                  ? (row.original.status === 'done' ? '把小任务标记为未完成' : '把小任务标记为已完成')
-                  : (row.original.status === 'done' ? '标记为未完成' : '标记为已完成')"
-                :disabled="togglingId !== '' || togglingId === row.original.id || row.original.archived"
-                @click="toggleDone(row.original)"
-              >
-                <YdIcon v-if="row.original.status === 'done'" name="i-ri:check-line" />
-              </YdAction>
-              <div class="todo-title-cell__body">
-                <div class="todo-title-cell__text">
-                  <span class="todo-title-cell__row">
-                    <span class="todo-title-cell__title" :title="row.original.title">{{ row.original.title }}</span>
-                    <YdTooltip v-if="!row.original.subTaskParentId && row.original.subTaskTotal > 0" text="点行首箭头展开小任务，子行可单独勾选完成">
-                      <span class="todo-title-cell__subcount">
-                        小任务 {{ row.original.subTaskDone }}/{{ row.original.subTaskTotal }}
-                      </span>
-                    </YdTooltip>
-                  </span>
-                  <span
-                    v-if="!row.original.subTaskParentId && row.original.remark"
-                    class="todo-title-cell__remark"
-                    :title="row.original.remark"
-                  >
-                    {{ row.original.remark }}
-                  </span>
+          <template #actions>
+            <YdButton variant="outline" :disabled="quickRange === 'all' && !filters.keyword && !filters.priority" @click="filters.keyword = ''; filters.status = ''; filters.priority = ''; filters.overdue = false; filters.archived = false; applyFilters()">重置</YdButton>
+            <YdButton @click="applyFilters">筛选</YdButton>
+          </template>
+        </YdListToolbar>
+      </template>
+      <template #stats>
+        <div class="flex flex-wrap items-center gap-3 text-sm">
+          <span>已完成 {{ overview.done }} 条，完成率 {{ overview.completionRate }}%</span>
+          <YdProgress :model-value="overview.completionRate" aria-label="完成率" class="max-w-xs" />
+        </div>
+      </template>
+      <template #table>
+        <YdLoadingOverlay :loading="loading">
+          <YdResponsiveEnhancedTable :columns="columns" :data="tableRows" :actions="rowActions" :row-class="rowClass" row-key="id" table-root-class="rounded-lg overflow-hidden" table-class="min-w-[960px]" border stripe tree column-visibility empty-text="暂无待办，可新建待办或调整筛选条件">
+            <template #cell-title="{ row }">
+              <div class="todo-title-cell">
+                <YdCheckbox
+                  :model-value="row.original.status === 'done'"
+                  :aria-label="row.original.subTaskParentId ? '切换小任务完成状态' : '切换待办完成状态'"
+                  :disabled="togglingId !== '' || row.original.archived"
+                  @update:model-value="toggleDone(row.original)"
+                />
+                <div class="todo-title-cell__body">
+                  <div class="todo-title-cell__text">
+                    <span class="todo-title-cell__row">
+                      <span class="todo-title-cell__title" :title="row.original.title">{{ row.original.title }}</span>
+                      <YdTooltip v-if="!row.original.subTaskParentId && row.original.subTaskTotal > 0" text="点行首箭头展开小任务，子行可单独勾选完成">
+                        <span class="todo-title-cell__subcount">
+                          小任务 {{ row.original.subTaskDone }}/{{ row.original.subTaskTotal }}
+                        </span>
+                      </YdTooltip>
+                    </span>
+                    <span
+                      v-if="!row.original.subTaskParentId && row.original.remark"
+                      class="todo-title-cell__remark"
+                      :title="row.original.remark"
+                    >
+                      {{ row.original.remark }}
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          </template>
+            </template>
 
-          <template #cell-priority="{ row }">
-            <span v-if="row.original.subTaskParentId && row.original.subFollowPriority" class="todo-subtask-follow">跟随任务</span>
-            <PriorityTag v-else :priority="row.original.priority" />
-          </template>
+            <template #cell-priority="{ row }">
+              <span v-if="row.original.subTaskParentId && row.original.subFollowPriority" class="todo-subtask-follow">跟随任务</span>
+              <PriorityTag v-else :priority="row.original.priority" />
+            </template>
 
-          <template #cell-due="{ row }">
-            <span v-if="row.original.subTaskParentId && row.original.subFollowDue" class="todo-subtask-follow">跟随任务</span>
-            <DueLabel v-else :task="row.original" />
-          </template>
+            <template #cell-due="{ row }">
+              <span v-if="row.original.subTaskParentId && row.original.subFollowDue" class="todo-subtask-follow">跟随任务</span>
+              <DueLabel v-else :task="row.original" />
+            </template>
 
-          <template #cell-source="{ row }">
-            <YdTag
-              v-if="!row.original.subTaskParentId"
-              :variant="row.original.source === 'admin' ? 'default' : 'secondary'"
-              :icon="row.original.source === 'admin' ? 'i-ri:send-plane-line' : 'i-ri:user-3-line'"
-            >
-              {{ sourceLabel(row.original) }}
-            </YdTag>
-            <span v-else class="todo-subtask-follow">跟随任务</span>
-          </template>
-
-          <template #cell-updatedAtLabel="{ row }">
-            <template v-if="!row.original.subTaskParentId">{{ row.original.updatedAtLabel }}</template>
-            <template v-else>{{ row.original.updatedAtLabel }}</template>
-          </template>
-
-          <template #cell-assignees="{ row }">
-            <div class="todo-assignees">
-              <span
-                v-for="pid in (row.original.participantIds ?? []).slice(0, 3)"
-                :key="pid"
-                class="todo-assignee-chip"
-              >{{ directory.labels([pid])[0] }}</span>
-              <YdTooltip v-if="(row.original.participantIds ?? []).length > 3" :text="allAssignees(row.original)">
-                <span class="todo-assignee-chip is-more">+{{ (row.original.participantIds ?? []).length - 3 }}</span>
-              </YdTooltip>
-              <span v-if="!(row.original.participantIds ?? []).length" class="todo-assignees__empty">
-                {{ row.original.subTaskParentId ? '未指定' : '仅自己' }}
-              </span>
-            </div>
-          </template>
-
-          <template #cell-operation="{ row }">
-            <div v-if="row.original.subTaskParentId && !row.original.archived" class="todo-plugin__row-actions">
-              <YdButton
-                v-if="isSubTaskAssignee(row.original)"
-                size="sm"
-                variant="outline"
-                :disabled="joiningSubTaskId === row.original.id"
-                @click="confirmSubTaskLeave(row.original)"
+            <template #cell-source="{ row }">
+              <YdTag
+                v-if="!row.original.subTaskParentId"
+                :variant="row.original.source === 'admin' ? 'default' : 'secondary'"
+                :icon="row.original.source === 'admin' ? 'i-ri:send-plane-line' : 'i-ri:user-3-line'"
               >
-                退出
-              </YdButton>
-              <YdButton
-                v-else
-                size="sm"
-                variant="outline"
-                :disabled="joiningSubTaskId !== ''"
-                :loading="joiningSubTaskId === row.original.id"
-                @click="joinSubTask(row.original)"
-              >
-                加入
-              </YdButton>
-            </div>
-            <div v-else-if="!row.original.subTaskParentId && row.original.owned" class="todo-plugin__row-actions">
-              <YdButton v-if="!row.original.archived" size="sm" variant="outline" @click="openEdit(row.original)">
-                编辑
-              </YdButton>
-              <YdButton
-                v-if="row.original.status === 'done'"
-                size="sm"
-                variant="outline"
-                @click="toggleArchive(row.original)"
-              >
-                {{ row.original.archived ? '取消归档' : '归档' }}
-              </YdButton>
-              <YdButton v-if="!row.original.archived" size="sm" variant="destructive" @click="confirmDelete(row.original)">
-                删除
-              </YdButton>
-            </div>
-            <div v-else-if="!row.original.archived" class="todo-plugin__row-actions">
-              <YdButton size="sm" variant="outline" @click="confirmLeave(row.original)">
-                退出
-              </YdButton>
-            </div>
-          </template>
-        </YdTable>
-        </div>
-      </YdLoadingOverlay>
+                {{ sourceLabel(row.original) }}
+              </YdTag>
+              <span v-else class="todo-subtask-follow">跟随任务</span>
+            </template>
 
-      <YdPagination
-        v-model:page="pager.page"
-        v-model:size="pager.size"
-        :total="pager.total"
-        class="mt-3"
-        @page-change="onPageChange"
-        @size-change="onSizeChange"
-      />
-    </YdPageMain>
+            <template #cell-updatedAtLabel="{ row }">
+              <template v-if="!row.original.subTaskParentId">{{ row.original.updatedAtLabel }}</template>
+              <template v-else>{{ row.original.updatedAtLabel }}</template>
+            </template>
+
+            <template #cell-assignees="{ row }">
+              <div class="todo-assignees">
+                <span
+                  v-for="pid in (row.original.participantIds ?? []).slice(0, 3)"
+                  :key="pid"
+                  class="todo-assignee-chip"
+                >{{ directory.labels([pid])[0] }}</span>
+                <YdTooltip v-if="(row.original.participantIds ?? []).length > 3" :text="allAssignees(row.original)">
+                  <span class="todo-assignee-chip is-more">+{{ (row.original.participantIds ?? []).length - 3 }}</span>
+                </YdTooltip>
+                <span v-if="!(row.original.participantIds ?? []).length" class="todo-assignees__empty">
+                  {{ row.original.subTaskParentId ? '未指定' : '仅自己' }}
+                </span>
+              </div>
+            </template>
+
+          </YdResponsiveEnhancedTable>
+        </YdLoadingOverlay>
+      </template>
+      <template #footer><YdPagination v-model:page="pager.page" v-model:size="pager.size" :total="pager.total" @page-change="onPageChange" @size-change="onSizeChange" /></template>
+    </YdTablePageLayout>
 
     <TaskFormModal v-model:open="editorOpen" :sdk="sdk" :task="editingTask" surface="user" @saved="onSaved" />
 
@@ -745,12 +580,6 @@ function confirmDelete(task: TodoTask) {
 </template>
 
 <style scoped>
-.todo-plugin__header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .todo-title-cell {
   display: flex;
   align-items: flex-start;
@@ -762,38 +591,6 @@ function confirmDelete(task: TodoTask) {
   display: grid;
   gap: 4px;
   min-width: 0;
-}
-
-.todo-check {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 20px;
-  height: 20px;
-  margin-top: 1px;
-  padding: 0;
-  border: 1.5px solid var(--color-border-3, #c9cdd4);
-  border-radius: 6px;
-  background: transparent;
-  color: #fff;
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, transform 0.16s ease;
-}
-
-.todo-check:hover:not(:disabled) {
-  border-color: rgb(var(--success-6));
-  transform: scale(1.1);
-}
-
-.todo-check.is-done {
-  border-color: rgb(var(--success-6));
-  background: rgb(var(--success-6));
-}
-
-.todo-check:disabled {
-  opacity: 0.6;
-  cursor: progress;
 }
 
 .todo-title-cell__text {

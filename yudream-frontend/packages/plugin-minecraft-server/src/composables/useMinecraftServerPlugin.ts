@@ -53,6 +53,7 @@ export function useMinecraftServerPlugin(sdk: YuDreamPluginSdk) {
   const serverForm = reactive<ServerForm>({
     id: '',
     name: '',
+    testServer: false,
     descriptionMarkdown: '# 服务器介绍\n\n在这里写服务器规则、玩法和入服说明。',
     enabled: true,
     sort: 0,
@@ -200,6 +201,7 @@ export function useMinecraftServerPlugin(sdk: YuDreamPluginSdk) {
     Object.assign(serverForm, {
       id: '',
       name: '',
+      testServer: false,
       descriptionMarkdown: '# 服务器介绍\n\n在这里写服务器规则、玩法和入服说明。',
       enabled: true,
       sort: servers.value.length * 10,
@@ -213,6 +215,7 @@ export function useMinecraftServerPlugin(sdk: YuDreamPluginSdk) {
     serverForm.name = server.name
     serverForm.descriptionMarkdown = server.descriptionMarkdown || ''
     serverForm.enabled = server.enabled
+    serverForm.testServer = server.testServer === true
     serverForm.sort = server.sort
     serverForm.endpoints = server.endpoints.map(endpoint => ({
       ...endpoint,

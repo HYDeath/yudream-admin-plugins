@@ -115,7 +115,7 @@ public class VoxelithMapPlugin implements YuDreamPlugin {
      * 插件版本。必须与 plugin.yml 的 version 保持一致（WorldArchiveExtractorTest 同级的
      * PluginVersionConsistencyTest 在构建期守护这一点）；/health 与 @PluginSpec 都读它。
      */
-    public static final String VERSION = "2.1.71";
+    public static final String VERSION = "2.1.76";
     public static final String MANAGE_PERMISSION = "plugin:voxelith-map:manage";
 
     /** 运行期句柄：卸载时按相反顺序释放。 */

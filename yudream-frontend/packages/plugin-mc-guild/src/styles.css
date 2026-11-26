@@ -1,0 +1,169 @@
+/* Minecraft 公会插件样式：只做布局与语义表达，消费宿主主题变量。 */
+
+.mcg-page {
+  display: grid;
+  gap: 16px;
+}
+
+.mcg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+.mcg-guild-card {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  padding: 14px;
+  border: 1px solid var(--color-border-2);
+  border-radius: 12px;
+  background: var(--color-bg-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.mcg-guild-card:hover {
+  border-color: var(--color-border-3);
+  transform: translateY(-1px);
+}
+
+.mcg-guild-card:focus-visible {
+  outline: 2px solid rgb(var(--primary-6));
+  outline-offset: 2px;
+}
+
+.mcg-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--color-fill-2);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text-2);
+  overflow: hidden;
+}
+
+.mcg-avatar > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mcg-avatar--lg {
+  width: 88px;
+  height: 88px;
+  border-radius: 16px;
+  font-size: 28px;
+}
+
+.mcg-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-1);
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcg-meta {
+  font-size: 12px;
+  color: var(--color-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcg-slogan {
+  color: var(--color-text-2);
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+  word-break: break-word;
+}
+
+.mcg-toolbar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 10px;
+}
+
+.mcg-toolbar__actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.mcg-section {
+  display: grid;
+  gap: 12px;
+}
+
+.mcg-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text-1);
+}
+
+.mcg-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-text-3);
+}
+
+.mcg-profile {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.mcg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mcg-rank {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--color-fill-3);
+  color: var(--color-text-2);
+}
+
+.mcg-rank[data-rank='1'] {
+  background: rgb(var(--gold-6, 255 196 0) / 0.16);
+  color: rgb(var(--gold-6, 200 140 0));
+}
+
+.mcg-logo-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .mcg-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mcg-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

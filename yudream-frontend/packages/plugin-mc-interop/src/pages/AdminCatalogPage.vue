@@ -33,7 +33,7 @@ function applySearch() {
 }
 
 const columns: TableColumn<McInteropEntry>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'id', header: 'ID', minWidth: 130 },
   { id: 'version', header: '版本', width: 190, enableSorting: false },
   { id: 'artifact', header: '整合包', width: 120, enableSorting: false },

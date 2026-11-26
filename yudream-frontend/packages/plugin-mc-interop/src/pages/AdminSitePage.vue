@@ -22,8 +22,8 @@ const sectionList = [
 ]
 
 const peerColumns: TableColumn<McInteropPeer>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'siteId', header: 'siteId', minWidth: 120 },
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'domain', header: '域名', minWidth: 180 },
   { accessorKey: 'manifestUrl', header: '清单地址', minWidth: 280 },
   { id: 'enabled', header: '状态', width: 90 },

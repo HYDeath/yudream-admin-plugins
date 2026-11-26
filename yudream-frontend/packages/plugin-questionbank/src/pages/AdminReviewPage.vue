@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { QuestionBankPluginModel } from '../composables/useQuestionBankPlugin'
@@ -68,18 +69,18 @@ const rowActions: ActionMenuItem<unknown>[] = [
   <div class="h-full min-h-0">
     <YdTablePageLayout title="简答审核">
       <template #search>
-        <div class="yd-filter-grid" style="--yd-filter-columns: 1">
-          <YdInput v-model="model.reviewKeyword" class="w-full" placeholder="搜索用户昵称、ID 或题单名称" clearable @keydown.enter="model.applyReviewFilters" @clear="model.applyReviewFilters" />
-          <div class="flex items-center justify-end gap-2">
+        <YdListToolbar>
+          <template #search><YdInput v-model="model.reviewKeyword" placeholder="搜索用户昵称、ID 或题单名称" clearable @keydown.enter="model.applyReviewFilters" @clear="model.applyReviewFilters" /></template>
+          <template #actions>
             <YdButton variant="outline" @click="model.applyReviewFilters"><YdIcon name="i-ri:search-line" />查询</YdButton>
-          </div>
-        </div>
+          </template>
+        </YdListToolbar>
       </template>
     <template #table>
 <YdLoadingOverlay :loading="model.loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-      
+
       :columns="columns"
       :data="model.reviewList"
       row-key="id"

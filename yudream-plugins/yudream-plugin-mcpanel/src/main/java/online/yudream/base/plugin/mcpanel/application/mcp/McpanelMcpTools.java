@@ -3,6 +3,7 @@ package online.yudream.base.plugin.mcpanel.application.mcp;
 import online.yudream.base.plugin.mcpanel.application.service.McpanelInstanceAppService;
 import online.yudream.base.plugin.mcpanel.application.service.ServerConfigService;
 import online.yudream.base.plugin.mcpanel.domain.aggregate.McpanelInstance;
+import online.yudream.base.plugin.mcpanel.domain.McpanelBusinessException;
 import online.yudream.base.plugin.mcpanel.infrastructure.support.McpanelJson;
 import online.yudream.base.plugin.spi.system.ai.PluginAiExecutionContext;
 import online.yudream.base.plugin.spi.system.ai.PluginAiTool;
@@ -23,14 +24,16 @@ import java.util.function.BiFunction;
  * mcpanel 的 MCP/AI 工具集：把实例管理、文件、配置、备份能力注册为宿主 AI 工具，
  * 经平台 MCP 服务器能力（mcp-server）按调用者权限暴露为 MCP 工具。
  * 约定：工具名带 mcpanel_ 前缀防跨模块撞名；allowedTriggers 声明 MCP 通道；
- * 权限码复用插件既有 view/manage；actor/scope 一律从执行上下文的 userId 推导。
+ * 权限码复用网页端的 view/use/manage；actor/scope 一律从执行上下文的 userId 推导。
  */
 public final class McpanelMcpTools {
 
     private static final String VIEW = "plugin:mcpanel:view";
     private static final String MANAGE = "plugin:mcpanel:manage";
+    private static final String USE = "plugin:mcpanel:use";
     private static final Set<String> TRIGGERS = Set.of("MENTION", "MCP");
     private static final int MAX_WRITE_BYTES = 8 * 1024 * 1024;
+    private static final int NODE_FRAME_BYTES = 96 * 1024;
     private static final List<String> LIST_KEYS = List.of(
             "id", "nodeId", "name", "kind", "mcVersion", "state", "lastExitCode",
             "memoryMb", "cpuMillis", "diskMb", "ports", "remark", "autoRestart", "autoStart");
@@ -46,11 +49,28 @@ public final class McpanelMcpTools {
 
         @Override
         public PluginAiToolDescriptor descriptor() {
-            return new PluginAiToolDescriptor(name, title, description, permission, risk, false, TRIGGERS, inputSchema);
+            Map<String, Object> schema = new LinkedHashMap<>(inputSchema);
+            schema.put("required", switch (name) {
+                case "mcpanel_instance_list" -> List.of();
+                case "mcpanel_instance_command" -> List.of("instanceId", "command");
+                case "mcpanel_file_read", "mcpanel_file_delete", "mcpanel_file_mkdir" -> List.of("instanceId", "path");
+                case "mcpanel_file_write" -> List.of("instanceId", "path", "content");
+                case "mcpanel_file_move" -> List.of("instanceId", "from", "to");
+                case "mcpanel_backup_restore" -> List.of("instanceId", "file");
+                default -> List.of("instanceId");
+            });
+            schema.put("additionalProperties", false);
+            return new PluginAiToolDescriptor(name, title, description, permission, risk, false, TRIGGERS, schema);
         }
 
         @Override
         public PluginAiToolResult execute(PluginAiExecutionContext context, PluginAiToolCall call) {
+            if (context == null || context.userId() == null) {
+                throw new McpanelBusinessException("unauthenticated", 401, "MCP 调用缺少已认证用户");
+            }
+            if (!context.hasPermission(permission) || !context.allowsTool(name)) {
+                throw new McpanelBusinessException("forbidden", 403, "缺少操作权限或工具未获授权：" + name);
+            }
             return executor.apply(context, call.arguments());
         }
     }
@@ -79,7 +99,7 @@ public final class McpanelMcpTools {
         for (String action : List.of("start", "stop", "restart", "kill")) {
             tools.add(new Tool("mcpanel_instance_" + action, "实例" + action,
                     "对实例执行 " + action + "（启停类操作，节点侧执行）",
-                    MANAGE, PluginAiToolRisk.WRITE,
+                    USE, PluginAiToolRisk.WRITE,
                     schema(Map.of("instanceId", "string", "timeoutSec", "integer")),
                     (ctx, args) -> {
                         String id = require(args, "instanceId");
@@ -91,11 +111,14 @@ public final class McpanelMcpTools {
         }
         tools.add(new Tool("mcpanel_instance_command", "发送控制台命令",
                 "向运行中的实例控制台发送命令（如 list、say、op 玩家名）",
-                MANAGE, PluginAiToolRisk.WRITE,
+                USE, PluginAiToolRisk.WRITE,
                 schema(Map.of("instanceId", "string", "command", "string")),
                 (ctx, args) -> {
                     String id = require(args, "instanceId");
                     String command = require(args, "command");
+                    if (command.length() > 4096 || command.contains("\n") || command.contains("\r")) {
+                        throw new IllegalArgumentException("命令必须为单行且不超过 4096 字符");
+                    }
                     instances.command(actor(ctx), scope(ctx), id, command);
                     return done("已发送命令：" + command, Map.of("instanceId", id, "command", command));
                 }));
@@ -129,42 +152,58 @@ public final class McpanelMcpTools {
                     return done("文件列表", instances.files(scope(ctx), require(args, "instanceId"), "list", payload));
                 }));
         tools.add(new Tool("mcpanel_file_read", "读取实例文件",
-                "读取实例文件内容（文本；默认最多 64KB，可调 maxBytes）",
+                "读取实例文件内容（UTF-8 文本，默认最多 64KiB；maxBytes 上限 96KiB，offset 续读；二进制使用 file_download）",
                 VIEW, PluginAiToolRisk.READ,
-                schema(Map.of("instanceId", "string", "path", "string", "maxBytes", "integer")),
+                schema(Map.of("instanceId", "string", "path", "string", "maxBytes", "integer", "offset", "integer")),
                 (ctx, args) -> {
                     String id = require(args, "instanceId");
                     String path = require(args, "path");
                     long maxBytes = longOf(args, "maxBytes", 64 * 1024);
-                    Map<String, Object> result = instances.files(scope(ctx), id, "read",
-                            Map.of("path", path, "offset", 0, "length", maxBytes));
+                    long offset = longOf(args, "offset", 0);
+                    if (maxBytes < 1 || maxBytes > NODE_FRAME_BYTES || offset < 0) {
+                        throw new IllegalArgumentException("maxBytes 必须在 1 到 98304 之间，offset 不得为负；大文件可续读或用 mcpanel_file_download");
+                    }
+                    Map<String, Object> result = instances.files(scope(ctx), id, "download",
+                            Map.of("path", path, "offset", offset, "length", maxBytes));
                     String content = decode(result.get("content"));
                     Map<String, Object> payload = new LinkedHashMap<>();
                     payload.put("path", path);
                     payload.put("content", content);
                     payload.put("bytes", content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+                    payload.put("offset", offset);
+                    payload.put("nextOffset", offset + Base64.getDecoder().decode(String.valueOf(result.getOrDefault("content", ""))).length);
+                    payload.put("eof", result.get("eof"));
                     return done("文件内容如下", payload);
                 }));
         tools.add(new Tool("mcpanel_file_write", "写入实例文件",
-                "写入/创建实例文件（encoding=text 传明文，base64 传二进制；上限 8MB，更大请用面板上传）",
+                "写入/创建实例文件（encoding=text 传明文，base64 传二进制，允许空文件；上限 8MB，更大使用 upload_begin/chunk/commit）",
                 MANAGE, PluginAiToolRisk.WRITE,
                 schema(Map.of("instanceId", "string", "path", "string", "content", "string",
                         "encoding", "string", "charset", "string")),
                 (ctx, args) -> {
                     String id = require(args, "instanceId");
                     String path = require(args, "path");
-                    String content = require(args, "content");
+                    String content = str(args, "content");
+                    if (content == null) throw new IllegalArgumentException("缺少必填参数：content");
                     String encoding = str(args, "encoding") == null ? "text" : str(args, "encoding");
+                    if (!"text".equalsIgnoreCase(encoding) && !"base64".equalsIgnoreCase(encoding)) {
+                        throw new IllegalArgumentException("encoding 必须为 text 或 base64");
+                    }
                     String charset = str(args, "charset") == null ? "UTF-8" : str(args, "charset");
                     byte[] bytes = "base64".equalsIgnoreCase(encoding)
                             ? Base64.getDecoder().decode(content)
                             : content.getBytes(java.nio.charset.Charset.forName(charset));
                     if (bytes.length > MAX_WRITE_BYTES) {
-                        throw new IllegalArgumentException("内容超过 8MB 上限（" + bytes.length + " 字节），请用面板分片上传");
+                        throw new IllegalArgumentException("内容超过 8MB 上限（" + bytes.length + " 字节），请用 mcpanel_upload_begin/chunk/commit 分片上传");
                     }
-                    instances.files(scope(ctx), id, "write", new LinkedHashMap<>(Map.of(
-                            "path", path, "content", Base64.getEncoder().encodeToString(bytes),
-                            "encoding", "base64", "charset", charset)));
+                    if (bytes.length > NODE_FRAME_BYTES) {
+                        instances.upload(scope(ctx), id, path, bytes,
+                                online.yudream.base.plugin.mcpanel.infrastructure.support.NodeSecrets.sha256Hex(bytes));
+                    } else {
+                        instances.files(scope(ctx), id, "write", new LinkedHashMap<>(Map.of(
+                                "path", path, "content", Base64.getEncoder().encodeToString(bytes),
+                                "encoding", "base64", "charset", charset)));
+                    }
                     return done("已写入 " + path + "（" + bytes.length + " 字节）",
                             Map.of("instanceId", id, "path", path, "bytes", bytes.length));
                 }));
@@ -312,6 +351,9 @@ public final class McpanelMcpTools {
     }
 
     private static String require(Map<String, Object> args, String key) {
+        if (args.get(key) != null && !(args.get(key) instanceof String)) {
+            throw new IllegalArgumentException(key + " 必须为字符串");
+        }
         String value = str(args, key);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("缺少必填参数：" + key);

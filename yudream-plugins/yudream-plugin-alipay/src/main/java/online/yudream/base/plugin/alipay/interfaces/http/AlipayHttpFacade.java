@@ -36,24 +36,7 @@ public class AlipayHttpFacade {
 
     public PluginHttpResponse createRecharge(PluginHttpRequest request) {
         AlipayRechargeCreateRequest body = JsonSupport.read(request.body(), AlipayRechargeCreateRequest.class);
-        {
-            Long userId = request.principal().userId();
-            if (userId == null) {
-                throw new IllegalArgumentException("请先登录");
-            }
-            if (body.userId() != null && !body.userId().isBlank() && !String.valueOf(userId).equals(body.userId().trim())) {
-                throw new IllegalArgumentException("只能为自己的钱包充值");
-            }
-            body = new AlipayRechargeCreateRequest(
-                    String.valueOf(userId),
-                    body.assetCode(),
-                    body.amount(),
-                    body.walletAmount(),
-                    body.subject(),
-                    body.body(),
-                    body.productType()
-            );
-        }
+        currentUserId(request);
         return PluginHttpResponse.ok(assembler.toRes(appService.createRecharge(assembler.toCmd(body), request.principal().userId())));
     }
 

@@ -25,7 +25,7 @@ const kinds = ref<CredentialKind[]>([])
 const direction = ref('expense')
 
 const columns: TableColumn<FinanceRecord>[] = [
-  { id: 'title', header: '摘要', minWidth: 200, enableSorting: false },
+  { fixed: 'left', id: 'title', header: '摘要', minWidth: 200, enableSorting: false },
   { id: 'categoryCode', header: '类别', width: 130, enableSorting: false },
   { accessorKey: 'amountCents', header: '金额', width: 120 },
   { accessorKey: 'occurredAt', header: '发生时间', width: 170 },

@@ -10,8 +10,13 @@ import online.yudream.base.plugin.mcpanel.infrastructure.node.NodeCallException;
 import online.yudream.base.plugin.mcpanel.infrastructure.repository.*;
 import online.yudream.base.plugin.mcpanel.infrastructure.support.McpanelJson;
 import online.yudream.base.plugin.mcpanel.interfaces.http.InstanceDeploymentFacade;
+import online.yudream.base.plugin.mcpanel.interfaces.controller.McpanelDeploymentController;
+import online.yudream.base.plugin.mcpanel.interfaces.mcp.McpanelMcpRegistry;
 import online.yudream.base.plugin.mcpanel.support.TestStubs;
 import online.yudream.base.plugin.spi.http.PluginHttpRequest;
+import online.yudream.base.plugin.spi.system.ai.PluginAiExecutionContext;
+import online.yudream.base.plugin.spi.system.ai.PluginAiTool;
+import online.yudream.base.plugin.spi.system.ai.PluginAiToolCall;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -258,6 +263,52 @@ class InstanceDeploymentServiceTest {
         assertEquals(403, facade.copy(viewer).status()); assertEquals(403, facade.preview(viewer).status());
         assertEquals(403, facade.deploy(viewer).status()); assertEquals(403, facade.rollback(viewer).status());
         assertEquals(403, facade.inspectPackage(viewer).status()); assertEquals(403, facade.installPackage(viewer).status());
+    }
+
+    @Test void mcpCopyDeploymentAndCeInstallationCompleteWithRollback() throws Exception {
+        try (Fixture f = new Fixture(root)) {
+            String cePath = "plugins/CraftEngine/contents/town/items.yml";
+            f.write("source", "settings.yml", "new-settings");
+            f.write("target", "settings.yml", "old-settings");
+            f.write("target", cePath, "old-ce");
+            var controller = new McpanelDeploymentController(new InstanceDeploymentFacade(f.deployments, f.packages, TestStubs.security()));
+            var tools = McpanelMcpRegistry.create(List.of(controller), List.of());
+            var copy = mcp(tools, "mcpanel_instance_copy", Map.of("instanceId", "source", "body", Map.of("name", "test-copy")));
+            f.await(copy, "done");
+            var copied = f.instances.findById((String) copy.get("targetId")).orElseThrow();
+            assertFalse(copied.autoStart());
+            assertEquals("created", copied.state());
+            assertEquals("new-settings", f.read(copied.id(), "settings.yml"));
+
+            var preview = mcp(tools, "mcpanel_deployment_preview", Map.of("instanceId", "source",
+                    "body", Map.of("targetId", "target", "paths", List.of("settings.yml"))));
+            var job = mcp(tools, "mcpanel_deployment_apply", Map.of("instanceId", "source", "body", Map.of("planId", preview.get("planId"))));
+            f.await(job, "done");
+            assertEquals("new-settings", f.read("target", "settings.yml"));
+            var status = mcp(tools, "mcpanel_deployment_status", Map.of("instanceId", "target", "query", Map.of("jobId", job.get("id"))));
+            assertEquals("done", status.get("state"));
+            mcp(tools, "mcpanel_deployment_rollback", Map.of("instanceId", "target", "body", Map.of("jobId", job.get("id"))));
+            f.await(job, "rolled-back");
+            assertEquals("old-settings", f.read("target", "settings.yml"));
+
+            var inspected = mcp(tools, "mcpanel_ce_inspect", Map.of("instanceId", "target", "file", Map.of(
+                    "filename", "town.zip", "contentBase64", Base64.getEncoder().encodeToString(ceZip(cePath, false, false)))));
+            var ceJob = mcp(tools, "mcpanel_ce_install", Map.of("instanceId", "target", "body", Map.of("packageId", inspected.get("packageId"))));
+            f.await(ceJob, "done");
+            assertEquals("new", f.read("target", cePath));
+            mcp(tools, "mcpanel_deployment_rollback", Map.of("instanceId", "target", "body", Map.of("jobId", ceJob.get("id"))));
+            f.await(ceJob, "rolled-back");
+            assertEquals("old-ce", f.read("target", cePath));
+        }
+    }
+
+    private static Map<String, Object> mcp(List<PluginAiTool> tools, String name, Map<String, Object> args) {
+        var tool = tools.stream().filter(candidate -> candidate.descriptor().name().equals(name)).findFirst().orElseThrow();
+        var context = new PluginAiExecutionContext(1L, "1", null, null, null, "MCP", null,
+                List.of("plugin:mcpanel:view", "plugin:mcpanel:manage"));
+        var result = tool.execute(context, new PluginAiToolCall(name, args));
+        assertEquals("ok", result.action(), result.message());
+        return result.payload();
     }
 
     private byte[] ceZip(String target, boolean badHash, boolean extra) throws Exception {

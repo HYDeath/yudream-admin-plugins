@@ -49,13 +49,14 @@ export function useMappings(sdk: YuDreamPluginSdk) {
   }
 
   async function create() {
+    if (saving.value) return false
     if (!selectedServerId.value) {
       toast.warning('请先选择服务器')
-      return
+      return false
     }
     if (!createForm.playerId.trim() || !createForm.studentNo.trim()) {
       toast.warning('请填写玩家 ID 与学号')
-      return
+      return false
     }
     saving.value = true
     try {
@@ -70,9 +71,11 @@ export function useMappings(sdk: YuDreamPluginSdk) {
       createForm.studentNo = ''
       toast.success('映射已保存')
       await loadMappings()
+      return true
     }
     catch (error) {
       toast.warning(errorMessage(error))
+      return false
     }
     finally {
       saving.value = false

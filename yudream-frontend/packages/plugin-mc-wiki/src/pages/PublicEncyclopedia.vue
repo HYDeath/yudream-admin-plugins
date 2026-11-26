@@ -23,7 +23,9 @@ onMounted(async () => {
   if (!model.meta?.published) {
     return
   }
-  await Promise.all([model.loadItems(), model.loadRecipes()])
+  // 渲染资产版本号（renderGen）只在 loadRenders 里取；不加载它，iconUrl 就不带 &v=，
+  // 一键更新渲染资产后浏览器会靠 300 秒过期才看到新图。
+  await Promise.all([model.loadItems(), model.loadRecipes(), model.loadRenders()])
 })
 
 type Tab = 'items' | 'recipes'

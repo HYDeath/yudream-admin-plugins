@@ -3,6 +3,7 @@
   "type": "module",
   "version": "0.0.0",
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
     "build": "vue-tsc -p tsconfig.json --noEmit && vite build",
     "lint": "vue-tsc -p tsconfig.json --noEmit",
     "typecheck": "vue-tsc -p tsconfig.json --noEmit --pretty false --skipLibCheck --ignoreDeprecations 6.0"

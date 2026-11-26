@@ -18,7 +18,7 @@ const editDescription = ref('')
 const saving = ref(false)
 
 const columns = [
-  { id: 'name', header: '名称', accessorKey: 'name' },
+  { fixed: 'left' as const, id: 'name', header: '名称', accessorKey: 'name' },
   { id: 'slug', header: 'Slug', accessorKey: 'slug' },
   { id: 'moderation', header: '审核策略', accessorKey: 'moderation' },
   { id: 'viewPermission', header: '查看权限', accessorKey: 'viewPermission' },

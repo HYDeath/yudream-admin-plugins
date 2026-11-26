@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { QuestionBankPluginModel } from '../composables/useQuestionBankPlugin'
 import type { PaperView } from '../types'
-import { YdButton, YdIcon, YdInput, YdPagination, YdSelect, YdTag, useYdModal, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdIcon, YdInput, YdPagination, YdTag, useYdModal, YdResponsiveEnhancedTable } from '@yudream/components'
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { difficultyLabel, formatTime, questionTypeLabel } from '../composables/utils'
@@ -104,15 +105,17 @@ const rowActions: ActionMenuItem<unknown>[] = [
 
 <template>
   <YdTablePageLayout title="题单管理">
-      <template #search>
-        <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-          <YdInput v-model="model.adminPapersFilters.keyword" class="w-full" placeholder="搜索题单名称" clearable @keydown.enter="model.applyAdminPapersFilters" @clear="model.applyAdminPapersFilters" />
-          <YdSelect v-model="model.adminPapersFilters.status" class="w-full" :options="statusOptions" @change="model.applyAdminPapersFilters" />
-          <div class="flex items-center justify-end gap-2">
-            <YdButton variant="outline" @click="model.applyAdminPapersFilters"><YdIcon name="i-ri:search-line" />查询</YdButton>
-          </div>
-        </div>
-      </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search><YdInput v-model="model.adminPapersFilters.keyword" placeholder="搜索题单名称" clearable @keydown.enter="model.applyAdminPapersFilters" @clear="model.applyAdminPapersFilters" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminPapersFilters.status" :options="statusOptions" @change="model.applyAdminPapersFilters" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="model.applyAdminPapersFilters"><YdIcon name="i-ri:search-line" />查询</YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
     <template #actions>
       <YdButton @click="openCreate"><YdIcon name="i-ri:add-line" />新建题单</YdButton>
     </template>
@@ -120,7 +123,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <YdLoadingOverlay :loading="model.loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-      
+
       :columns="columns"
       :data="model.adminPapers"
       row-key="id"

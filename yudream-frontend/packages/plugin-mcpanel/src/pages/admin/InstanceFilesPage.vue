@@ -55,6 +55,19 @@ const download = useChunkedDownload()
 const treeOpen = ref(false)
 const mkdirBusy = ref(false)
 const deleteBusy = ref(false)
+const unzipOpen = ref(false)
+const unzipBusy = ref(false)
+const unzipPath = ref('')
+const unzipDest = ref('')
+const unzipPassword = ref('')
+const unzipError = ref('')
+
+watch(unzipOpen, (open) => {
+  if (!open) {
+    unzipPassword.value = ''
+    unzipError.value = ''
+  }
+})
 
 const editorOpen = ref(false)
 const editorPath = ref('')
@@ -492,16 +505,32 @@ async function doZip(row: Record<string, unknown>) {
   }
 }
 
-async function doUnzip(row: Record<string, unknown>) {
-  const path = String(row.path ?? joinPath(currentPath.value, String(row.name)))
-  const dest = path.replace(/\.zip$/i, '')
+function doUnzip(row: Record<string, unknown>) {
+  unzipPath.value = String(row.path ?? joinPath(currentPath.value, String(row.name)))
+  unzipDest.value = unzipPath.value.replace(/\.zip$/i, '')
+  unzipPassword.value = ''
+  unzipError.value = ''
+  unzipOpen.value = true
+}
+
+async function submitUnzip(done: () => void) {
+  if (unzipBusy.value) return
+  const id = instanceId.value
+  unzipBusy.value = true
+  unzipError.value = ''
   try {
-    const result = await extra.unzipFile(instanceId.value, path, dest) as { files?: number }
-    toast.success(`已解压 ${result?.files ?? 0} 个文件 → ${dest}`)
+    const dest = unzipDest.value.trim() ? uploadRelativePath(unzipDest.value.trim()) : ''
+    const result = await extra.unzipFile(id, unzipPath.value, dest, unzipPassword.value || undefined) as { files?: number }
+    if (id !== instanceId.value) return
+    toast.success(`已解压 ${result?.files ?? 0} 个文件 → ${dest || '根目录'}`)
+    done()
     void fetchList()
   }
   catch (error) {
-    toast.error(errorMessage(error, '解压失败（节点需支持 file.unzip）'))
+    if (id === instanceId.value) unzipError.value = errorMessage(error, '解压失败，请检查 ZIP 文件和解压密码')
+  }
+  finally {
+    unzipBusy.value = false
   }
 }
 
@@ -748,6 +777,8 @@ watch(instanceId, () => {
   uploadItems.value = []
   uploadFileRef.value = null
   uploadPath.value = ''
+  unzipOpen.value = false
+  unzipPassword.value = ''
   renameOpen.value = false
   moveOpen.value = false
   ftpOpen.value = false
@@ -995,6 +1026,21 @@ const rowActions: ActionMenuItem<unknown>[] = [
       :initial-directory="editorDirectory"
       @saved="() => fetchList()"
     />
+
+    <YdModal v-model="unzipOpen" title="解压 ZIP" :show-cancel-button="true" confirm-button-text="解压"
+      :confirm-button-loading="unzipBusy"
+      :before-close="(action: 'confirm' | 'cancel' | 'close', done: () => void) => { if (unzipBusy) return; action === 'confirm' ? submitUnzip(done) : done() }">
+      <YdForm :model="{ unzipPath, unzipDest, unzipPassword }" :disabled="unzipBusy">
+        <YdFormItem field="unzipPath" label="压缩包"><YdInput :model-value="unzipPath" readonly /></YdFormItem>
+        <YdFormItem field="unzipDest" label="目标目录" extra="相对实例根的路径，留空为根目录；同名文件将被替换。">
+          <YdInput v-model="unzipDest" placeholder="例如 plugins/MyPlugin" />
+        </YdFormItem>
+        <YdFormItem field="unzipPassword" label="解压密码" extra="加密 ZIP 请填写密码，普通 ZIP 留空；支持 ZipCrypto 和 AES。">
+          <YdInput v-model="unzipPassword" type="password" autocomplete="off" placeholder="加密压缩包的密码" :maxlength="2048" />
+        </YdFormItem>
+        <YdAlert v-if="unzipError" variant="destructive" title="无法解压" :description="unzipError" />
+      </YdForm>
+    </YdModal>
 
     <YdModal v-model="folderOpen" title="上传文件夹" :show-cancel-button="true" confirm-button-text="开始上传"
       :confirm-button-loading="folderBusy" :before-close="(action: 'confirm' | 'cancel' | 'close', done: () => void) => action === 'confirm' ? uploadFolder(done) : done()">
