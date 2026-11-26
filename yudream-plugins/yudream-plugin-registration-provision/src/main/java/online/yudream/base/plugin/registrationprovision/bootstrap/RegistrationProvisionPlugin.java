@@ -18,7 +18,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.5";
+    public static final String VERSION = "0.3.6";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 
@@ -36,6 +36,11 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
                 context.registerExtension(online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard.class,
                         new online.yudream.base.plugin.registrationprovision.application.GameLoginReleaseGuard(
                                 logins::configured, logins::hasGameLogin));
+                // 正版角色：premiumId 与官方改名同步到共享登录库（Microsoft 登录 / 定时续签 / YGLogin 改名回推）。
+                context.registerExtension(online.yudream.base.plugin.skin.api.PluginOfficialProfileSync.class,
+                        new online.yudream.base.plugin.registrationprovision.application.OfficialProfileLoginSync(
+                                online.yudream.base.plugin.registrationprovision.application.OfficialProfileLoginSync.of(logins),
+                                new ProvisionRepository(context.documents())));
             } catch (LinkageError ignored) {
                 // yudream-skin 未安装或版本过旧：没有可释放的官网角色，守卫无需注册。
             }

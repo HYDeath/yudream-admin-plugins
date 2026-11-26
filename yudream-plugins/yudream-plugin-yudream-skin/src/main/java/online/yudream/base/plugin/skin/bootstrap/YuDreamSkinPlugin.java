@@ -38,7 +38,7 @@ import java.util.concurrent.CompletionStage;
 @PluginSpec(
         code = YuDreamSkinPlugin.CODE,
         name = "yudream-skin",
-        version = "1.7.2",
+        version = "1.7.3",
         description = "基于 YuDream 插件运行时实现的 Minecraft 皮肤站，支持角色、材质、衣柜、CustomSkinAPI、Blessing Skin 数据迁移与正版账号绑定。"
 )
 @PluginPermissions({
@@ -238,7 +238,13 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
         OfficialBindService officialBind = new OfficialBindService(binds, repository,
                 context.secrets(), redirectOrigin);
         appService.bindOfficialBindService(officialBind);
+        // 正版档案同步扩展：registration-provision（YGLogin premiumId / 改名）、account-identity（身份桥）。
+        officialBind.bindProfileSyncs(() -> context.extensions(
+                online.yudream.base.plugin.skin.api.PluginOfficialProfileSync.class));
         context.registerHttpController(new OfficialBindController(officialBind));
+        // 微软账号登录：宿主第三方登录 provider（仅正版绑定启用且管理员开启登录后出现在登录页/启动器）。
+        context.registerExtension(online.yudream.base.plugin.spi.system.auth.PluginExternalLoginProvider.class,
+                new online.yudream.base.plugin.skin.application.service.MicrosoftExternalLoginProvider(officialBind));
         // 官方档案定时同步：玩家在官方侧改名/换肤后，无需等待下次启动器登录也会跟上。
         java.util.concurrent.ScheduledExecutorService officialSync = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "yudream-skin-official-sync");

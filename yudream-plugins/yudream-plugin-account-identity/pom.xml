@@ -10,13 +10,18 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>yudream-plugin-account-identity</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.1</version>
     <name>YuDream Plugin - Account Identity</name>
     <description>统一站点用户、QQ、B站、正版和离线 Minecraft 身份关联。</description>
     <dependencies>
         <dependency>
             <groupId>online.yudream.base</groupId>
             <artifactId>yudream-plugin-spi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-yudream-skin</artifactId>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>

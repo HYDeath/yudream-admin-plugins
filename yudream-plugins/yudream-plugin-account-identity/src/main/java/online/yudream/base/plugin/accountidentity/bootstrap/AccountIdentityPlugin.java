@@ -23,7 +23,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class AccountIdentityPlugin implements YuDreamPlugin {
     public static final String CODE = "account-identity";
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.1.1";
     public static final String USE_PERMISSION = "plugin:account-identity:use";
     public static final String MANAGE_PERMISSION = "plugin:account-identity:manage";
 
@@ -32,7 +32,21 @@ public final class AccountIdentityPlugin implements YuDreamPlugin {
         IdentityService service = new IdentityService(new IdentityRepository(context.documents()));
         IdentitySettings settings = new IdentitySettings(context);
         context.exposeService(AccountIdentityApi.class, service);
-        context.registerHttpController(new IdentityController(service, settings));
+        java.util.function.Function<String, java.util.Map<String, Object>> officialRefresher = null;
+        if (context.dependencyAvailable("yudream-skin")) {
+            try {
+                // 正版身份：yudream-skin 验证到官方档案（绑定/续签/微软登录/改名）后同步 official-minecraft 关联。
+                context.registerExtension(online.yudream.base.plugin.skin.api.PluginOfficialProfileSync.class,
+                        new online.yudream.base.plugin.accountidentity.application.OfficialIdentitySync(service));
+                officialRefresher = uuid -> context.service("yudream-skin",
+                                online.yudream.base.plugin.skin.api.PluginSkinService.class)
+                        .orElseThrow(() -> new IllegalStateException("正版档案服务暂不可用"))
+                        .refreshOfficialProfile(uuid);
+            } catch (LinkageError ignored) {
+                // yudream-skin 版本过旧：正版身份同步与改名回推不可用，其余身份能力照常。
+            }
+        }
+        context.registerHttpController(new IdentityController(service, settings, officialRefresher));
         context.registerHttpController(new LegacyMigrationController(
                 new LegacyMigrationService(service, context.framework().users())));
     }

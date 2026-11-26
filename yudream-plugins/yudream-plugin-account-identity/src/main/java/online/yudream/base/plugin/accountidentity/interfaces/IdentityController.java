@@ -19,10 +19,18 @@ public final class IdentityController {
     private final IdentityService service;
     private final IdentitySettings settings;
     private final ObjectMapper mapper = new ObjectMapper();
+    /** 正版档案重新核对（yudream-skin 按官方 UUID 查询官方公开档案）；未安装 yudream-skin 时为空。 */
+    private final java.util.function.Function<String, Map<String, Object>> officialRefresher;
 
     public IdentityController(IdentityService service, IdentitySettings settings) {
+        this(service, settings, null);
+    }
+
+    public IdentityController(IdentityService service, IdentitySettings settings,
+                              java.util.function.Function<String, Map<String, Object>> officialRefresher) {
         this.service = service;
         this.settings = settings;
+        this.officialRefresher = officialRefresher;
     }
 
     @PluginHttpEndpoint(method = "GET", path = "/me/meta", permission = AccountIdentityPlugin.USE_PERMISSION)
@@ -85,6 +93,58 @@ public final class IdentityController {
         }
     }
 
+    /**
+     * YGLogin 桥：按 premiumId（官方 UUID）解析正版身份，返回所属站点用户、官方 UUID 与当前官方角色名。
+     * 未关联返回 404 {error:not-linked}。
+     */
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/official/resolve", wrapResult = false)
+    public PluginHttpResponse resolveOfficial(PluginHttpRequest request) {
+        try {
+            if (!settings.matches(header(request, "X-Identity-Bridge-Token"))) {
+                return sensitiveJson(401, Map.of("error", "invalid-bridge-token", "message", "桥接令牌无效"));
+            }
+            Map<String, Object> body = body(request);
+            String uuid = IdentityService.officialExternal(firstText(body, "premiumId", "officialUuid"));
+            return service.resolveOfficial(uuid)
+                    .map(link -> sensitiveJson(200, Map.of("userId", link.userId(), "officialUuid", link.externalId(),
+                            "name", link.label(), "type", link.type(), "provider", link.provider())))
+                    .orElseGet(() -> sensitiveJson(404, Map.of("error", "not-linked", "message", "该正版账号未关联站点账号")));
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            return sensitiveJson(400, Map.of("error", "resolve-failed", "message", exception.getMessage()));
+        }
+    }
+
+    /**
+     * YGLogin 正版改名回推（YGLogin WebsiteSyncClient.renameSync 同形请求体：uniqueId/premiumId/oldName/newName）。
+     * 不信任请求里的新名称：由 yudream-skin 按官方 UUID 重新查询官方公开档案后再传播改名。
+     */
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/official/rename-sync", wrapResult = false)
+    public PluginHttpResponse officialRenameSync(PluginHttpRequest request) {
+        try {
+            if (!settings.matches(header(request, "X-Identity-Bridge-Token"))) {
+                return sensitiveJson(401, Map.of("error", "invalid-bridge-token", "message", "桥接令牌无效"));
+            }
+            if (officialRefresher == null) {
+                return sensitiveJson(503, Map.of("error", "skin-unavailable", "message", "正版档案服务未安装"));
+            }
+            Map<String, Object> body = body(request);
+            String uuid = IdentityService.officialExternal(firstText(body, "premiumId", "officialUuid"));
+            Map<String, Object> result = officialRefresher.apply(uuid);
+            Map<String, Object> view = new java.util.LinkedHashMap<>();
+            view.put("officialUuid", uuid);
+            view.put("name", result.get("name"));
+            view.put("officialName", result.get("officialName"));
+            view.put("renamed", Boolean.TRUE.equals(result.get("renamed")));
+            view.put("conflict", result.get("conflict"));
+            return sensitiveJson(200, view);
+        } catch (IllegalArgumentException exception) {
+            return sensitiveJson(400, Map.of("error", "rename-sync-failed", "message", exception.getMessage()));
+        } catch (IllegalStateException | UnsupportedOperationException | LinkageError exception) {
+            return sensitiveJson(503, Map.of("error", "rename-sync-unavailable",
+                    "message", exception.getMessage() == null ? "正版档案服务暂不可用" : exception.getMessage()));
+        }
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/admin/links", permission = AccountIdentityPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse adminLinks(PluginHttpRequest request) {
         return guard(() -> {
@@ -125,6 +185,14 @@ public final class IdentityController {
         if (value == null) return "";
         if (!(value instanceof String text) || text.length() > 256) throw new IllegalArgumentException(name + " 格式无效");
         return text.trim();
+    }
+
+    private static String firstText(Map<String, Object> body, String... names) {
+        for (String name : names) {
+            String value = text(body, name);
+            if (!value.isBlank()) return value;
+        }
+        return "";
     }
 
     private static String header(PluginHttpRequest request, String name) {

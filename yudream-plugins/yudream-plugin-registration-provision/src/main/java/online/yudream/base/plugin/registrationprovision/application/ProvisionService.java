@@ -95,7 +95,8 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!owner.equals(profile.ownerId()) || !profile.uuid().equals(record.get("profileUuid"))) throw new IllegalStateException("角色归属已变化");
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
-        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().create(owner, uuid, playerName, gamePassword);
+        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
+                .create(owner, uuid, playerName, gamePassword, official(skin, uuid));
         record.put("gameLoginReady", true);
         repository.save(owner, record);
         return record;
@@ -122,7 +123,16 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
         new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
-                .provisionAlt(owner, uuid, profile.name(), gamePassword);
+                .provisionAlt(owner, uuid, profile.name(), gamePassword, official(skin, uuid));
+    }
+
+    /** 正版绑定官方角色（UUID = 官方 UUID）开通时同时写入 YGLogin premiumId；旧版 yudream-skin 按非正版处理。 */
+    private static boolean official(PluginSkinService skin, String uuid) {
+        try {
+            return skin.isOfficialProfile(uuid);
+        } catch (RuntimeException | LinkageError ignored) {
+            return false;
+        }
     }
 
     private boolean currentlyApproved(String owner) {
