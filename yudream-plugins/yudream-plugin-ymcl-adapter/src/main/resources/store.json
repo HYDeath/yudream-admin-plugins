@@ -7,5 +7,5 @@
     "ymcl",
     "modpack"
   ],
-  "releaseNotes": "0.22.2：域身份新增「启动器账号密码登录」开关，关闭后启动器只提供第三方登录（QQ、微软等）与网页授权登录。\n\n0.22.1：版本清单支持发布单个文件，可选 FTP 分发节点，发布前通过下载地址校验文件。\n\n0.22.0：新增 MIP 分批对象上传通道（GET/POST /mip/api/packs/{packId}/ingest/objects，8 MiB 分块、逐块长度校验、按序拼接后重算 sha512 入 CAS），启动器增量发布不再需要把整包塞进单个请求；ingest/delta 支持条目只带 sha512（二进制已在 CAS 时直接建 manifest，两处皆无返回 missing_object）。\n\n0.21.2：修复域首页大视频上传时出现 allocation size overflow 的问题；图片、音乐和视频改为直接上传文件，保留 MP4 / WebM 视频 200 MB 上限及媒体格式校验。"
+  "releaseNotes": "0.22.3：域首页新增「大区背景」，每个大区可设置独立背景图和可选视频，启动器切换大区时随之切换并缓存到本地。\n\n0.22.2：域身份新增「启动器账号密码登录」开关，关闭后启动器只提供第三方登录（QQ、微软等）与网页授权登录。\n\n0.22.1：版本清单支持发布单个文件，可选 FTP 分发节点，发布前通过下载地址校验文件。\n\n0.22.0：新增 MIP 分批对象上传通道（GET/POST /mip/api/packs/{packId}/ingest/objects，8 MiB 分块、逐块长度校验、按序拼接后重算 sha512 入 CAS），启动器增量发布不再需要把整包塞进单个请求；ingest/delta 支持条目只带 sha512（二进制已在 CAS 时直接建 manifest，两处皆无返回 missing_object）。\n\n0.21.2：修复域首页大视频上传时出现 allocation size overflow 的问题；图片、音乐和视频改为直接上传文件，保留 MP4 / WebM 视频 200 MB 上限及媒体格式校验。"
 }

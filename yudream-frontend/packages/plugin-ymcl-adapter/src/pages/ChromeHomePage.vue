@@ -9,6 +9,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import JsonViewDrawer from '../components/JsonViewDrawer.vue'
 import HomeBackgroundsEditor from '../components/HomeBackgroundsEditor.vue'
+import ServerBackgroundsEditor from '../components/ServerBackgroundsEditor.vue'
 import { MAX_HOME_SLIDES, MAX_HOME_VIDEO_MB } from '../composables/home-landing'
 import { useYmclAdapter } from '../composables/useYmclAdapter'
 import { formatTime } from '../composables/ymcl-protocol'
@@ -33,6 +34,7 @@ const musicFiles = ref<{
 const sectionList = [
   { label: '欢迎与快捷启动', value: 'welcome' },
   { label: '背景轮播', value: 'background' },
+  { label: '大区背景', value: 'servers' },
   { label: '域焦点', value: 'focus' },
   { label: '背景音乐', value: 'music' },
   { label: '卡片与托管', value: 'cards' },
@@ -70,6 +72,15 @@ const serverOptions = computed(() => {
     options.push({ value: landing.value.featuredServerId, label: '已配置的服务器（当前不可用）' })
   }
   return [{ value: '', label: '首个可用服务器' }, ...options]
+})
+const backgroundServers = computed(() => {
+  const options = model.servers.filter(server => server.serverId).map(server => ({
+    value: server.serverId!, label: server.name || server.serverId!,
+  }))
+  for (const id of Object.keys(landing.value.serverBackgrounds)) {
+    if (!options.some(server => server.value === id)) options.push({ value: id, label: `已配置的大区（当前不可用）· ${id}` })
+  }
+  return options
 })
 const sourceOptions = computed(() => {
   const options = (model.manifest?.data_sources || []).map(source => ({
@@ -192,6 +203,13 @@ onMounted(() => { void model.loadHome() })
               </template>
               <YdFormItem label="图片轮播间隔（秒）" field="interval" extra="仅用于图片，视频始终在播放结束后切换。"><YdNumberField v-model="landing.interval" :min="3" :max="60" :step="1" :disabled="disabled" /></YdFormItem>
               <YdFormItem :label="`背景暗化 · ${landing.overlay}%`" field="overlay"><YdSlider v-model="dimming" :min="0" :max="85" :step="1" :disabled="disabled" class="max-w-sm" /></YdFormItem>
+            </YdSettingsSection>
+          </template>
+          <template #servers>
+            <YdSettingsSection title="大区背景" :description="`每个大区可设置独立背景图，可选再加一段视频（图片不超过 10 MB，MP4 / WebM 不超过 ${MAX_HOME_VIDEO_MB} MB）。启动器切换大区时随之切换并缓存到本地，未设置的大区使用上面的背景轮播。`">
+              <YdFormItem label="各大区背景" field="serverBackgrounds">
+                <ServerBackgroundsEditor v-model="landing.serverBackgrounds" :servers="backgroundServers" :disabled="disabled" :upload="model.uploadHomeMedia" />
+              </YdFormItem>
             </YdSettingsSection>
           </template>
           <template #focus>

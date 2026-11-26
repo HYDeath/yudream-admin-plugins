@@ -243,6 +243,12 @@ export interface HomeConfig {
   [key: string]: unknown
 }
 
+/** 单个大区的独立背景：图片为底图与视频封面，视频可选。 */
+export interface DomainHomeServerBackground {
+  image: string
+  video: string
+}
+
 /** 管理员在插件管理页发布的域首页；保留所有扩展字段。 */
 export interface DomainHomeConfig {
   enabled?: boolean
@@ -254,6 +260,7 @@ export interface DomainHomeConfig {
   overlay?: number
   focusSources?: string[]
   featuredServerId?: string
+  serverBackgrounds?: Record<string, Partial<DomainHomeServerBackground>>
   music?: { url?: string, title?: string, autoplay?: boolean, volume?: number }
   [key: string]: unknown
 }
@@ -268,6 +275,7 @@ export interface DomainHomeDraft extends DomainHomeConfig {
   overlay: number
   focusSources: string[]
   featuredServerId: string
+  serverBackgrounds: Record<string, DomainHomeServerBackground>
   music: { url: string, title: string, autoplay: boolean, volume: number, [key: string]: unknown }
 }
 

@@ -25,6 +25,11 @@ export function homeLandingDraft(value?: DomainHomeConfig): DomainHomeDraft {
     overlay: number(value?.overlay, 35, 0, 85),
     focusSources: [...(value?.focusSources || [])],
     featuredServerId: value?.featuredServerId || '',
+    serverBackgrounds: Object.fromEntries(
+      Object.entries(value?.serverBackgrounds || {})
+        .map(([id, entry]) => [id, { image: entry?.image || '', video: entry?.video || '' }] as const)
+        .filter(([id, entry]) => id && (entry.image || entry.video)),
+    ),
     music: {
       ...value?.music,
       url: value?.music?.url || '',
