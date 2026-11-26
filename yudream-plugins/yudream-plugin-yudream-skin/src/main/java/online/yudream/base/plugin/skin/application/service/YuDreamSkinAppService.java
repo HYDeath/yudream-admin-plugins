@@ -47,6 +47,8 @@ public class YuDreamSkinAppService implements PluginSkinService {
     private volatile java.util.function.Supplier<String> unionIssuerKeySupplier = () -> "";
     /** 正版绑定服务（bootstrap 在本服务之后装配，经 setter 注入）。 */
     private volatile OfficialBindService officialBindService;
+    /** 角色名释放守卫（registration-provision 等经扩展点注册；可空列表）。 */
+    private volatile java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard>> releaseGuards = List::of;
 
     public YuDreamSkinAppService(YuDreamSkinRepository repository, YuDreamSkinMigrationService migrationService) {
         this.repository = repository;
@@ -61,6 +63,39 @@ public class YuDreamSkinAppService implements PluginSkinService {
     /** 装配期注入正版绑定服务（供启动器推送式绑定走跨插件 API）。 */
     public void bindOfficialBindService(OfficialBindService officialBindService) {
         this.officialBindService = officialBindService;
+    }
+
+    /** 装配期注入角色名释放守卫来源（删除/改名前逐个询问）。 */
+    public void bindPlayerReleaseGuards(
+            java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard>> supplier) {
+        this.releaseGuards = supplier == null ? List::of : supplier;
+    }
+
+    /** 删除或改名会释放原角色名：仍有外部游戏登录引用时拒绝，避免他人认领后旧密码仍可进入游戏。 */
+    private void assertReleasable(SkinPlayer player) {
+        List<online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard> guards;
+        try {
+            guards = releaseGuards.get();
+        } catch (RuntimeException | LinkageError failure) {
+            throw new SkinPlayerReleaseBlockedException(503, "RELEASE_GUARD_UNAVAILABLE",
+                    "暂时无法核对该角色的游戏登录状态，请稍后重试");
+        }
+        if (guards == null || guards.isEmpty()) {
+            return;
+        }
+        PluginSkinProfile profile = toProfile(player);
+        for (var guard : guards) {
+            Optional<String> reason;
+            try {
+                reason = guard.releaseBlockedReason(profile);
+            } catch (RuntimeException | LinkageError failure) {
+                throw new SkinPlayerReleaseBlockedException(503, "RELEASE_GUARD_UNAVAILABLE",
+                        "暂时无法核对该角色的游戏登录状态，请稍后重试");
+            }
+            if (reason != null && reason.filter(text -> !text.isBlank()).isPresent()) {
+                throw new SkinPlayerReleaseBlockedException(409, "PLAYER_IN_USE", reason.get());
+            }
+        }
     }
 
     public YuDreamSkinSummaryDTO summary() {
@@ -216,6 +251,9 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 .ifPresent(ignored -> {
                     throw new IllegalArgumentException("角色名已存在");
                 });
+        if (!newName.equals(player.name())) {
+            assertReleasable(player);
+        }
         return repository.savePlayer(player.withName(newName));
     }
 
@@ -234,6 +272,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
         if (SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())) {
             throw new IllegalArgumentException("请先解除正版绑定，不能直接删除正版角色");
         }
+        assertReleasable(player);
         repository.findDefaultPlayerUuid(player.ownerId())
                 .filter(uuid -> uuid.equalsIgnoreCase(player.uuid()))
                 .ifPresent(ignored -> repository.saveDefaultPlayerUuid(player.ownerId(), null));
@@ -250,6 +289,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
         if (SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())) {
             throw new IllegalArgumentException("请先解除正版绑定，不能直接删除正版角色");
         }
+        assertReleasable(player);
         repository.findDefaultPlayerUuid(userId)
                 .filter(uuid -> uuid.equalsIgnoreCase(player.uuid()))
                 .ifPresent(ignored -> repository.saveDefaultPlayerUuid(userId, null));

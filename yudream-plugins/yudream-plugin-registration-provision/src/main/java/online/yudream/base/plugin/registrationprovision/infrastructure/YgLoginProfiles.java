@@ -23,10 +23,43 @@ public final class YgLoginProfiles {
         provision(owner, uuid, name, password, true);
     }
 
+    private static Path configPath() {
+        return Path.of(System.getProperty("yglogin.provision.config", "/app/config/yglogin-provision.properties"));
+    }
+
+    /** 本节点是否接入了 YGLogin 建档库；未接入时不可能由本插件开通过游戏登录。 */
+    public boolean configured() {
+        return Files.isRegularFile(configPath());
+    }
+
+    /**
+     * 该角色 UUID 是否仍有游戏登录：官网主号/小号映射，或共享登录库中同 UUID 的游戏档案。
+     * 无法核对时抛出异常（调用方 fail-closed）。
+     */
+    public boolean hasGameLogin(String uuid) {
+        String normalized = uuid == null ? "" : uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!normalized.matches("[0-9a-f]{32}")) return false;
+        try (var db = connect(); var q = db.prepareStatement("""
+                SELECT 1 FROM website_primary_profiles WHERE profile_uuid=?
+                UNION ALL SELECT 1 FROM website_alt_profiles WHERE profile_uuid=?
+                UNION ALL SELECT 1 FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=?
+                LIMIT 1
+                """)) {
+            q.setString(1, normalized);
+            q.setString(2, normalized);
+            q.setString(3, normalized);
+            try (var rows = q.executeQuery()) {
+                return rows.next();
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
     private static Connection connect() throws SQLException {
-        String config = System.getProperty("yglogin.provision.config", "/app/config/yglogin-provision.properties");
+        Path config = configPath();
         Properties db = new Properties();
-        try (var in = Files.newInputStream(Path.of(config))) {
+        try (var in = Files.newInputStream(config)) {
             db.load(in);
         } catch (java.io.IOException error) {
             throw new IllegalStateException("尚未连接 YGLogin 建档服务");

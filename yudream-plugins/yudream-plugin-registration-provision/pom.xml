@@ -3,15 +3,15 @@
     <modelVersion>4.0.0</modelVersion>
     <parent><groupId>online.yudream.plugins</groupId><artifactId>yudream-admin-plugins</artifactId><version>1.0-SNAPSHOT</version><relativePath>../../pom.xml</relativePath></parent>
     <artifactId>yudream-plugin-registration-provision</artifactId>
-    <version>0.3.4</version>
+    <version>0.3.5</version>
     <name>YuDream Plugin - Registration Provision</name>
     <description>注册审核通过后的幂等账号、角色和服务器联动落地。</description>
     <dependencies>
         <dependency><groupId>online.yudream.base</groupId><artifactId>yudream-plugin-spi</artifactId></dependency>
-        <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-registration-review</artifactId><version>0.3.0</version><scope>provided</scope></dependency>
+        <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-registration-review</artifactId><version>0.4.3</version><scope>provided</scope></dependency>
         <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-account-identity</artifactId><version>0.1.0</version><scope>provided</scope></dependency>
         <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-account-risk</artifactId><version>0.1.0</version><scope>provided</scope></dependency>
-        <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-yudream-skin</artifactId><version>1.7.0</version><scope>provided</scope></dependency>
+        <dependency><groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-yudream-skin</artifactId><version>${yudream.plugin.yudream-skin.version}</version><scope>provided</scope></dependency>
         <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId></dependency>
         <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.11.4</version><scope>test</scope></dependency>
     </dependencies>

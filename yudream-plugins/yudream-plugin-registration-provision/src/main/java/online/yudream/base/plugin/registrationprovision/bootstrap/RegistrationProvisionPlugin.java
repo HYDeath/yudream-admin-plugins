@@ -18,7 +18,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.1";
+    public static final String VERSION = "0.3.5";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 
@@ -29,5 +29,16 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class, service);
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class, service);
         context.registerHttpController(new ProvisionController(service, settings));
+        // BUG-012：仍有游戏登录的角色不得被 yudream-skin 删除或改名释放角色名。
+        if (context.dependencyAvailable("yudream-skin")) {
+            try {
+                var logins = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+                context.registerExtension(online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard.class,
+                        new online.yudream.base.plugin.registrationprovision.application.GameLoginReleaseGuard(
+                                logins::configured, logins::hasGameLogin));
+            } catch (LinkageError ignored) {
+                // yudream-skin 未安装或版本过旧：没有可释放的官网角色，守卫无需注册。
+            }
+        }
     }
 }
