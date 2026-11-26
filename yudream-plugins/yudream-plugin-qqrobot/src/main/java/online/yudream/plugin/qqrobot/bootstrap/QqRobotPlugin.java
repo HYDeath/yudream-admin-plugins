@@ -74,7 +74,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.12";
+	public static final String VERSION = "0.9.16";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -140,6 +140,14 @@ public class QqRobotPlugin implements YuDreamPlugin {
         var websiteBinding = new online.yudream.plugin.qqrobot.application.service.WebsiteGameBinding(context, registration, bindings);
         bindings.primaryLookup(websiteBinding::primaryName);
         bridge.attachWebsiteBinding(websiteBinding);
+        // 注册审核撤销后立即踢出该用户在线的主号与小号（registration-review 缺失时跳过）。
+        // 监听器实现 registration-review 的接口，类加载本身就可能失败，所以在调用点兜底。
+        try {
+            online.yudream.plugin.qqrobot.application.service.RevokeKickListener.register(context, websiteBinding, bridge);
+        } catch (LinkageError error) {
+            System.getLogger("qqrobot").log(System.Logger.Level.INFO,
+                    "registration-review 未加载，跳过撤销踢出联动: " + error);
+        }
         context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.MyAltController(websiteBinding, bridge));
         QqBotService qqBot = new QqBotService(settings, codes, notices, templates, bindings, secretReader,
                 new online.yudream.plugin.qqrobot.application.service.QqApiClient(), registration);
