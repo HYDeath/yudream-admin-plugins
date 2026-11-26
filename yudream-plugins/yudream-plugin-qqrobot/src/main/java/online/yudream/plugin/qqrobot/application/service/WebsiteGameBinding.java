@@ -82,6 +82,20 @@ public final class WebsiteGameBinding {
                 identity.connectionId(), identity.protocol(), uuid);
     }
 
+    /** 站点用户名下全部游戏角色名：yudream-skin 归属档案 + 本插件绑定记录（主号与小号）。 */
+    public List<String> siteRoles(Long owner) {
+        List<String> names = new java.util.ArrayList<>();
+        skin().ifPresent(skin -> skin.findProfilesByOwner(owner.toString()).stream()
+                .filter(row -> owner.toString().equals(row.ownerId()))
+                .map(PluginSkinProfile::name).forEach(names::add));
+        try {
+            bindings.siteRecords(owner).stream().map(BindingRecord::playerName).forEach(names::add);
+        } catch (RuntimeException ignored) {
+            // 绑定查询失败时仍按官网档案踢出。
+        }
+        return names;
+    }
+
     private online.yudream.base.plugin.registrationprovision.api.WebsiteRoles roles() {
         return context.service("registration-provision", online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class)
                 .orElseThrow(() -> QqRobotException.unavailable("官网角色建档服务暂不可用"));

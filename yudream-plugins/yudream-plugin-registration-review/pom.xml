@@ -12,7 +12,7 @@
     </parent>
 
     <artifactId>yudream-plugin-registration-review</artifactId>
-    <version>0.4.3</version>
+    <version>0.4.4</version>
     <name>YuDream Plugin - Registration Review</name>
     <description>注册审核问卷：复用题库插件抽题与判分，独立保存申请状态、审核记录和配置；B站三连由后续插件接入。</description>
 

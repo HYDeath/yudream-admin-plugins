@@ -271,9 +271,63 @@ public class BridgeHub {
 
     public boolean kick(String serverId, String playerName, String message) {
         return session(serverId).map(session -> {
-            write(session, frame("bind.reboot", Map.of("player", playerName, "message", message)));
-            return true;
+            try {
+                sendKick(session, playerName, message);
+                return true;
+            } catch (RuntimeException exception) {
+                return false;
+            }
         }).orElse(false);
+    }
+
+    /** 下发一次踢出结果：{@code target} 为「角色@服务器」，{@code error} 为空表示已下发。 */
+    public record KickDispatch(String target, String error) {
+        public boolean sent() {
+            return error == null || error.isBlank();
+        }
+    }
+
+    /**
+     * 在所有上报该角色在线（state.report 的 onlinePlayers）的桥接会话上踢出该角色。
+     * 没有上报在线名单的会话不会被盲发，避免把离线角色报告成「已踢出」。
+     */
+    public List<KickDispatch> kickOnline(String playerName, String message) {
+        List<KickDispatch> results = new ArrayList<>();
+        if (!KICKABLE_NAME.matcher(playerName == null ? "" : playerName).matches()) {
+            return results;
+        }
+        for (BridgeSession session : sessions.values()) {
+            if (!hasPlayer(session, playerName)) continue;
+            String target = playerName + "@" + (session.serverName() == null || session.serverName().isBlank()
+                    ? session.serverId() : session.serverName());
+            if (!session.open()) {
+                results.add(new KickDispatch(target, "桥接会话已断开"));
+                continue;
+            }
+            try {
+                sendKick(session, playerName, message);
+                results.add(new KickDispatch(target, ""));
+            } catch (RuntimeException exception) {
+                results.add(new KickDispatch(target, exception.getClass().getSimpleName()));
+            }
+        }
+        return results;
+    }
+
+    /** 游戏角色名白名单：踢出经控制台命令执行，名字必须不能夹带命令参数。 */
+    static final java.util.regex.Pattern KICKABLE_NAME = java.util.regex.Pattern.compile("[A-Za-z0-9_]{1,16}");
+
+    /**
+     * 服务端桥接客户端（YG-WebStats）只执行 command.run，不处理 bind.reboot；
+     * 两者都发：command.run 以控制台 {@code kick} 立即踢出，bind.reboot 留给实现了该帧的客户端。
+     */
+    private void sendKick(BridgeSession session, String playerName, String message) {
+        String reason = message == null ? "" : message.replace('\n', ' ').replace('\r', ' ').strip();
+        session.send(frame("bind.reboot", Map.of("player", playerName, "message", reason)));
+        if (KICKABLE_NAME.matcher(playerName == null ? "" : playerName).matches()) {
+            session.send(frame("command.run", Map.of("player", playerName,
+                    "command", reason.isEmpty() ? "kick " + playerName : "kick " + playerName + " " + reason)));
+        }
     }
 
     public boolean renameCard(String serverId, String groupId, String playerName, String card) {

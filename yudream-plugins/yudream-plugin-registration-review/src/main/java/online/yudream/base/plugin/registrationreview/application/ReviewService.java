@@ -15,6 +15,7 @@ import online.yudream.base.plugin.registrationreview.infrastructure.ReviewApplic
 import online.yudream.base.plugin.registrationreview.support.QuestionBankLocator;
 import online.yudream.base.plugin.registrationreview.support.BilibiliLocator;
 import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
+import online.yudream.base.plugin.registrationreview.api.RegistrationRevokeListener;
 import online.yudream.base.plugin.spi.core.PluginContext;
 
 /**
@@ -28,11 +29,23 @@ public final class ReviewService implements RegistrationReviewApi {
     private final PluginContext context;
     private final ReviewApplicationRepository repository;
     private final SettingsService settings;
+    private final RevocationEnforcer enforcer;
 
     public ReviewService(PluginContext context, ReviewApplicationRepository repository, SettingsService settings) {
+        this(context, repository, settings, new RevocationEnforcer(
+                () -> context.extensions(RegistrationRevokeListener.class)));
+    }
+
+    public ReviewService(PluginContext context, ReviewApplicationRepository repository, SettingsService settings,
+                         RevocationEnforcer enforcer) {
         this.context = context;
         this.repository = repository;
         this.settings = settings;
+        this.enforcer = enforcer;
+    }
+
+    /** 审核决定及（撤销时）在线角色下线报告；普通拒绝/通过不带报告。 */
+    public record Decision(ReviewApplication application, Optional<RevocationEnforcer.Report> enforcement) {
     }
 
     @Override
@@ -191,6 +204,33 @@ public final class ReviewService implements RegistrationReviewApi {
         ReviewApplication updated = withReview(application, ReviewStatus.REJECTED, message, reviewerId);
         repository.save(updated);
         return updated;
+    }
+
+    /**
+     * 撤销并让该用户全部在线角色下线。下线在撤销落库之后、锁外执行，
+     * 任何下线失败只进入报告，不影响撤销结果。
+     */
+    public Decision revokeAndEnforce(String id, String reviewerId, String reason) {
+        ReviewApplication updated = revoke(id, reviewerId, reason);
+        return new Decision(updated, Optional.of(enforce(updated)));
+    }
+
+    /** 拒绝；若拒绝的是已通过申请（即撤销），同样执行在线角色下线。 */
+    public Decision rejectAndEnforce(String id, String reviewerId, String reason) {
+        ReviewApplication updated;
+        boolean wasApproved;
+        synchronized (this) {
+            wasApproved = require(id).status() == ReviewStatus.APPROVED;
+            updated = reject(id, reviewerId, reason);
+        }
+        return new Decision(updated, wasApproved ? Optional.of(enforce(updated)) : Optional.empty());
+    }
+
+    private RevocationEnforcer.Report enforce(ReviewApplication application) {
+        String detail = application.message().startsWith(REVOKE_PREFIX)
+                ? application.message().substring(REVOKE_PREFIX.length()) : application.message();
+        return enforcer.enforce(new RegistrationRevokeListener.Revocation(application.id(), application.userId(),
+                detail, RegistrationRevokeListener.DEFAULT_KICK_MESSAGE));
     }
 
     static boolean revoked(ReviewApplication application) {
