@@ -197,6 +197,7 @@ M2+ 预留：`output.gap`、`instance.notFound`、`port.conflict`。
 - `port.check`：`{checks:[{port,proto}]}` → `{results:[{port,proto,free}]}`。实测并非预留，创建容器时以 Docker 端口绑定结果为准，面板分配失败必须保留可恢复的操作状态。
 - `file.list`：`{instanceId,path,page?,size?,keyword?}` → `{entries,total,page,size}`。目录优先排序；`keyword` 对名称做不区分大小写子串过滤；`size<=0` 不分页返回整目录（兼容旧面板/目录树），`total` 为过滤后总数。节点 0.3.0 起支持分页参数，旧节点忽略之。
 - `file.zip`：`{instanceId,paths:[...],dest}` 批量打包为同一实例内 zip（目录递归、符号链接跳过，条目以实例根为基准）；兼容旧 `path` 单路径形态，二者都缺报错。`dest` 面板必须显式传（旧节点在 dest 缺省时会在实例根旁生成 `<root>.zip` 杂散文件）。节点 0.3.0 起支持 `paths`。
+- `file.unzip`：`{instanceId,path,dest?,password?}` → `{files}`。节点 0.8.0 以 `file.unzip.password` 声明可选密码解压，支持 ZipCrypto/WinZip AES-128/192/256；密码仅进请求体，不能落入日志/URL。错误码 `file.archive.passwordRequired/passwordInvalid/corrupt/invalid/unsupported/path/limit` 分别标识密码缺失、密码错误或加密数据损坏、普通数据损坏、格式无效、不支持格式、路径非法和资源上限。全部条目暂存校验后逐文件替换；校验失败不改目标文件，发布阶段不承诺整目录事务。解压后总量最多 4GiB、条目最多 200000，拒绝符号链接和路径逃逸。
 - `file.read/write/mkdir/rename/delete`：均绑定 `instanceId`，`path` 为实例数据根内相对路径，拒绝绝对路径、`..`、符号链接逃逸。读取返回 `{content,encoding:"base64",size}`，写入接收相同格式；单次文件数据最多 96KiB，配置编辑使用 UTF-8。
 - `file.upload.begin/chunk/commit/abort`：开始 `{instanceId,path,size,sha256}` 返回 `uploadId`；分块 `{instanceId,uploadId,offset,content}`（base64，最多 96KiB）；提交校验长度和 SHA-256 后原子替换目标。会话固定绑定实例/路径，过期清理临时文件，禁止用上传 ID 跨实例访问。
 - `file.download.chunk`：`{instanceId,path,offset,length}` → `{content,size,eof}`，块大小同上。使用已有控制信道作为已发布 SPI 下的大文件有界内存兼容路径，不将整文件载入堆。

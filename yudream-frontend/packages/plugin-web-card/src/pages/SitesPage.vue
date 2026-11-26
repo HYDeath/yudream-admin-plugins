@@ -36,7 +36,7 @@ const fieldTypeOptions = [
   { label: '链接列表', value: 'LINK_LIST' }, { label: '二维表格', value: 'TABLE' },
 ]
 const columns: TableColumn<Site>[] = [
-  { accessorKey: 'name', header: '站点', minWidth: 180 }, { id: 'hosts', header: '允许域名', minWidth: 220 },
+  { fixed: 'left', accessorKey: 'name', header: '站点', minWidth: 180 }, { id: 'hosts', header: '允许域名', minWidth: 220 },
   { id: 'pattern', header: '子链接规则', minWidth: 280 }, { accessorKey: 'responseType', header: '类型', width: 90 },
   { id: 'enabled', header: '状态', width: 100 },
 ]

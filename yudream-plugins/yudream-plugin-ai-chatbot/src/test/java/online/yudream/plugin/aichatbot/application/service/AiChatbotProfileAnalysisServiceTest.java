@@ -51,6 +51,10 @@ class AiChatbotProfileAnalysisServiceTest {
         assertFalse(interest.approved());
         assertTrue(analyzed.facts().stream().anyMatch(fact -> fact.key().equals("note") && fact.value().equals("归为 note")));
         assertFalse(ai.lastRequest.toolCallingEnabled());
+        assertEquals(1L, ai.lastRequest.executionContext().userId());
+        assertEquals("qq-1", ai.lastRequest.executionContext().platformUserId());
+        assertEquals("PROFILE_ANALYSIS", ai.lastRequest.executionContext().trigger());
+        assertTrue(ai.lastRequest.executionContext().allowedToolNames().isEmpty());
         assertTrue(ai.lastRequest.userPrompt().contains("我喜欢 Java 和机械键盘"));
     }
 
@@ -85,6 +89,18 @@ class AiChatbotProfileAnalysisServiceTest {
         assertThrows(IllegalStateException.class, () -> service.analyze("milky:100:1"));
     }
 
+    @Test void deduplicatesInboundEvidenceAcrossStoresAndUsesPlatformIdentity() {
+        var docs = new ChatbotTestSupport.Documents(); var profiles = new AiChatbotMemoryProfileService(docs);
+        var logs = new AiChatbotMessageLogService(docs);
+        profiles.observe("connection", "group", "9007199254740999", "openid", "成员", "", "同一条发言", "message-1");
+        logs.log("connection", "group", "openid", "成员", "同一条发言", "message-1");
+        logs.log("connection", "group", "another-openid", "其他成员", "不能串人", "message-2");
+        var service = new AiChatbotProfileAnalysisService(profiles, new AiChatbotPolicyService(docs), new StubAiService("{\"summary\":\"画像\"}"), logs);
+        var profile = profiles.get("connection:group:9007199254740999");
+        assertEquals(1, service.evidenceCount(profile));
+        service.analyze(profile.id());
+        assertEquals(0, service.evidenceCount(profiles.get(profile.id())));
+    }
     private static final class StubAiService implements PluginAiService {
         private final String content;
         private PluginAiChatRequest lastRequest;

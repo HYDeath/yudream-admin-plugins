@@ -5,6 +5,7 @@ import type {
   CustomPageDoc,
   HomeCard,
   HomeConfig,
+  DomainHomeDraft,
   ManifestPayload,
   NavigationConfigItem,
   NavigationPageInfo,
@@ -16,6 +17,7 @@ import type {
 import { useYdToast } from '@yudream/components'
 import { computed, reactive, ref } from 'vue'
 import { createYmclApi } from '../api/ymcl-api'
+import { homeLandingDraft } from './home-landing'
 import { formatTime, openYmcl as openYmclProtocol, siteOrigin, ymclAddSiteUri } from './ymcl-protocol'
 
 const MAX_BUNDLE_SIZE = 20 * 1024 * 1024
@@ -36,6 +38,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
   const manifest = ref<ManifestPayload | null>(null)
   const packs = ref<PackDoc[]>([])
   const servers = ref<ServerView[]>([])
+  const serverPager = reactive({ page: 1, size: 20, total: 0 })
   const bundles = ref<BundleDoc[]>([])
 
   const origin = siteOrigin()
@@ -211,12 +214,8 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
 
   async function loadPackVersion(packId: string, version: string) {
     await run(async () => {
-      const doc = await api.packVersion(packId, version)
-      packVersions.value = {
-        ...doc.manifest,
-        version: doc.version,
-        releasedAt: doc.releasedAt,
-      }
+      const manifest = await api.packVersion(packId, version)
+      packVersions.value = manifest
     })
   }
 
@@ -224,8 +223,9 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
 
   async function loadServers() {
     await run(async () => {
-      const result = await api.servers()
+      const result = await api.servers(serverPager.page, serverPager.size)
       servers.value = result.servers || []
+      serverPager.total = Number(result.total || 0)
     })
   }
 
@@ -248,30 +248,75 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
 
   // ── 首页布局 ──────────────────────────────────────────────────────────
 
-  const homeForm = reactive<{ locked: boolean, cards: HomeCard[], updatedAt: string }>({ locked: false, cards: [], updatedAt: '' })
+  const homeForm = reactive<HomeConfig & { locked: boolean, cards: HomeCard[], updatedAt: string, landing: DomainHomeDraft }>({ locked: false, cards: [], updatedAt: '', landing: homeLandingDraft() })
   const homeDirty = ref(false)
+  const homeLoaded = ref(false)
+  const homeUploading = ref(0)
+  const homeChoicesFailed = ref(false)
+
+  function applyHomeConfig(config: HomeConfig) {
+    for (const key of Object.keys(homeForm)) {
+      delete homeForm[key]
+    }
+    Object.assign(homeForm, config, {
+      locked: Boolean(config.locked),
+      cards: (config.cards || []).map(card => ({ ...card })),
+      updatedAt: config.updatedAt || '',
+      landing: homeLandingDraft(config.landing),
+    })
+    homeDirty.value = false
+    homeLoaded.value = true
+  }
 
   async function loadHome() {
+    if (loading.value || saving.value || homeUploading.value) {
+      return
+    }
+    homeLoaded.value = false
     await run(async () => {
-      const config = await api.homeConfig()
-      homeForm.locked = Boolean(config.locked)
-      homeForm.cards = (config.cards || []).map(card => ({ ...card }))
-      homeForm.updatedAt = config.updatedAt || ''
-      homeDirty.value = false
+      const results = await Promise.allSettled([api.homeConfig(), api.manifest(), api.servers()])
+      if (results[0].status === 'rejected') throw results[0].reason
+      applyHomeConfig(results[0].value)
+      if (results[1].status === 'fulfilled') manifest.value = results[1].value
+      if (results[2].status === 'fulfilled') servers.value = results[2].value.servers || []
+      homeChoicesFailed.value = results[1].status === 'rejected' || results[2].status === 'rejected'
     })
   }
 
+  async function uploadHomeMedia(kind: 'image' | 'audio' | 'video', file: File) {
+    if (!canDesign.value || !homeLoaded.value || saving.value) throw new Error('当前无法上传媒体')
+    homeUploading.value++
+    try {
+      const uploaded = await api.uploadHomeMedia(kind, file)
+      return toPublicAbsoluteUrl(uploaded.url)
+    }
+    catch (error) {
+      toast.error(errorMessage(error))
+      throw error
+    }
+    finally {
+      homeUploading.value--
+    }
+  }
+
   async function saveHome() {
+    if (!canDesign.value || !homeLoaded.value || loading.value || saving.value || homeUploading.value) {
+      return false
+    }
     saving.value = true
     try {
       const config: HomeConfig = {
-        schemaVersion: 1,
-        locked: homeForm.locked,
-        cards: homeForm.cards,
+        ...homeForm,
+        schemaVersion: homeForm.schemaVersion ?? 1,
+        cards: homeForm.cards.map(card => ({ ...card })),
       }
       await api.saveHomeConfig(config)
-      toast.success('首页布局已保存，成员下次拉取清单即生效')
-      homeDirty.value = false
+      const persisted = await api.homeConfig()
+      if (JSON.stringify(homeLandingDraft(persisted.landing)) !== JSON.stringify(config.landing)) {
+        throw new Error('首页配置未完整保存，请重试；当前修改已保留')
+      }
+      applyHomeConfig(persisted)
+      toast.success('域首页已发布，成员启动器将同步更新')
       return true
     }
     catch (error) {
@@ -285,14 +330,15 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
 
   /** 清除首页托管：空布局 = 启动器不托管，成员使用启动器默认首页。 */
   async function clearHome() {
+    if (!canDesign.value || !homeLoaded.value || loading.value || saving.value || homeUploading.value) {
+      return false
+    }
     saving.value = true
     try {
-      await api.saveHomeConfig({ schemaVersion: 1, locked: false, cards: [] })
+      const config: HomeConfig = { schemaVersion: 1, locked: false, cards: [] }
+      await api.saveHomeConfig(config)
+      applyHomeConfig(config)
       toast.success('已清除首页托管，成员将使用启动器默认首页')
-      homeForm.cards = []
-      homeForm.locked = false
-      homeForm.updatedAt = ''
-      homeDirty.value = false
       return true
     }
     catch (error) {
@@ -908,12 +954,16 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
     packVersions,
     activePack,
     servers,
+    serverPager,
     bundles,
     origin,
     addSiteUri,
     domainForm,
     homeForm,
     homeDirty,
+    homeLoaded,
+    homeUploading,
+    homeChoicesFailed,
     navForm,
     navDirty,
     themeForm,
@@ -924,6 +974,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
     formatTime,
     copy,
     uploadImage,
+    uploadHomeMedia,
     rawGet: api.rawGet,
     rawPut: api.rawPut,
     apiUrl: (path: string) => sdk.http.url(path),

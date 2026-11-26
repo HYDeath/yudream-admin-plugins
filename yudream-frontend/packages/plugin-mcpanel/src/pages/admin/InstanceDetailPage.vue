@@ -397,8 +397,8 @@ const backupLastCreate = ref<{ success?: boolean, error?: string, file?: string,
 const restoringFile = ref('')
 const deletingFile = ref('')
 const backupColumns: TableColumn<BackupRow>[] = [
+  { fixed: 'left', accessorKey: 'file', header: '备份文件 / 任务', minWidth: 200 },
   { id: 'kind', header: '类型', width: 120 },
-  { accessorKey: 'file', header: '备份文件 / 任务', minWidth: 200 },
   { accessorKey: 'size', header: '大小', width: 100, align: 'center' },
   { id: 'status', header: '状态', width: 130 },
   { accessorKey: 'at', header: '时间', width: 160 },
@@ -1590,7 +1590,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
         <YdLoadingOverlay :loading="backupLoading"><YdResponsiveEnhancedTable
           :actions="rowActions"
 
-          
+
           :columns="backupColumns"
           :data="backupRows"
           row-key="key"

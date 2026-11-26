@@ -20,8 +20,15 @@ import java.util.Map;
 public class YmclEventsController {
 
     private final YmclEventBus eventBus;
+    private final online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access;
 
     public YmclEventsController(YmclEventBus eventBus) {
+        this(eventBus, null);
+    }
+
+    public YmclEventsController(YmclEventBus eventBus,
+            online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access) {
+        this.access = access;
         this.eventBus = eventBus;
     }
 
@@ -29,7 +36,25 @@ public class YmclEventsController {
     @PluginHttpEndpoint(method = "GET", path = "/v1/events")
     public PluginHttpResponse events(PluginHttpRequest request) {
         Long afterEventId = resolveLastEventId(request);
-        PluginSseStream stream = eventBus.open(afterEventId);
+        PluginSseStream source = eventBus.open(afterEventId);
+        PluginSseStream stream = access == null ? source : new PluginSseStream() {
+            private final java.util.concurrent.ConcurrentMap<Subscriber, Subscriber> listeners = new java.util.concurrent.ConcurrentHashMap<>();
+            public void subscribe(Subscriber downstream) {
+                Subscriber filtered = new Subscriber() {
+                    public void send(String type, Object data) {
+                        if (access.eventVisible(data, request.principal())) downstream.send(type, data);
+                    }
+                    public void complete() { downstream.complete(); }
+                    public void error(Throwable error) { downstream.error(error); }
+                };
+                listeners.put(downstream, filtered);
+                source.subscribe(filtered);
+            }
+            public void unsubscribe(Subscriber downstream) {
+                Subscriber filtered = listeners.remove(downstream);
+                if (filtered != null) source.unsubscribe(filtered);
+            }
+        };
         return new PluginHttpResponse(
                 200,
                 Map.of(

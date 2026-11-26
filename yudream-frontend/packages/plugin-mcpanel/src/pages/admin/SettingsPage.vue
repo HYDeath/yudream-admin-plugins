@@ -401,7 +401,7 @@ function artifactBeforeClose(action: 'confirm' | 'cancel' | 'close', done: () =>
 }
 
 const artifactColumns: TableColumn<McpInjectArtifact>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'kind', header: '类型', width: 80, align: 'center' },
   { accessorKey: 'loaders', header: '加载器', minWidth: 130 },
   { id: 'mcRange', header: 'MC 版本', minWidth: 120 },

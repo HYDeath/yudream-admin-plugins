@@ -16,7 +16,7 @@ const size = ref(10)
 const total = ref(0)
 const loading = ref(false)
 const error = ref('')
-const columns: TableColumn<DeliveryRecord>[] = [{ accessorKey: 'stage', header: '结果', width: 120 }, { accessorKey: 'contentId', header: '内容 ID', minWidth: 220 }, { id: 'mode', header: '触发方式', width: 120 }, { accessorKey: 'attempts', header: '尝试', width: 80 }, { accessorKey: 'error', header: '错误', minWidth: 320 }, { id: 'updatedAt', header: '更新时间', width: 180 }]
+const columns: TableColumn<DeliveryRecord>[] = [{ fixed: 'left', accessorKey: 'contentId', header: '内容 ID', minWidth: 220 }, { accessorKey: 'stage', header: '结果', width: 120 }, { id: 'mode', header: '触发方式', width: 120 }, { accessorKey: 'attempts', header: '尝试', width: 80 }, { accessorKey: 'error', header: '错误', minWidth: 320 }, { id: 'updatedAt', header: '更新时间', width: 180 }]
 async function load() { loading.value = true; error.value = ''; try { const result = await api.deliveries(page.value, size.value); rows.value = result.records; total.value = result.total } catch (cause) { error.value = errorText(cause, '加载运行记录失败') } finally { loading.value = false } }
 async function retry(value: DeliveryRecord) { try { await api.retry(value.id); toast.success('定时投递已重新执行'); await load() } catch (cause) { toast.error(errorText(cause, '重试失败')) } }
 function variant(stage: string) { return stage === 'DELIVERED' ? 'default' : stage === 'FAILED' ? 'destructive' : 'secondary' }

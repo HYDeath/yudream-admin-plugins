@@ -49,7 +49,7 @@ LEGACY_JAR_PATH="$TMP_DIR/yudream-plugin-legacy-0.9.0.jar"
 import sys
 import zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as archive:
-    archive.writestr("plugin.yml", "name: legacy\nversion: 0.9.0\nmain: legacy.Main\n")
+    archive.writestr("plugin.yml", "name: legacy\nversion: 0.9.0\nmain: legacy.Main\nicon: i-ri:chat-line\n")
 PY
 printf '%s\n' "$LEGACY_JAR_PATH" >> "$TMP_DIR/jars.txt"
 
@@ -88,12 +88,13 @@ with open(sys.argv[1], encoding="utf-8") as handle:
     descriptor = json.load(handle)
 assert descriptor["plugin"] == {
     "code": "legacy", "version": "0.9.0", "main": "legacy.Main",
+    "icon": "i-ri:chat-line",
     "publisher": {"id": "yudream", "name": "YuDream", "url": "https://yudream.online", "verified": True},
     "compatibility": {"host": "^1.0.0", "spi": "^2.6.0", "frontendSdk": "^1.0.1"},
     "dependencies": [],
 }
 assert descriptor["releaseVersion"] == "0.9.0"
-assert "icon" not in descriptor["plugin"]
+assert descriptor["plugin"]["icon"] == "i-ri:chat-line"
 PY
 
 check_range() {
@@ -150,6 +151,7 @@ for json in \
   check_metadata "$json" accepted
 done
 for json in \
+  '{"version":"1.2.3"}' \
   '{"publisher":{"id":"untrusted"}}' \
   '{"category":"Unknown"}' \
   '{"tags":["this-tag-is-way-too-long-for-market"]}' \

@@ -9,6 +9,7 @@ public class AlipayAppAssembler {
         AlipayConfig current = existing == null ? AlipayConfig.defaults() : existing;
         return new AlipayConfig(
                 value(cmd.appId(), current.appId()),
+                value(cmd.sellerId(), current.sellerId()),
                 value(cmd.privateKey(), current.privateKey()),
                 value(cmd.alipayPublicKey(), current.alipayPublicKey()),
                 value(cmd.gatewayUrl(), current.gatewayUrl()),

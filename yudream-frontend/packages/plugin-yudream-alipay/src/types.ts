@@ -1,5 +1,8 @@
+import type { EpochMilliseconds } from './utils/time'
+
 export interface AlipayConfig {
   appId?: string
+  sellerId?: string
   privateKey?: string
   alipayPublicKey?: string
   gatewayUrl?: string
@@ -21,9 +24,9 @@ export interface AlipayOrder {
   status: string
   tradeNo?: string
   walletTransactionId?: string
-  createdAt: number
-  updatedAt: number
-  paidAt: number
+  createdAt: EpochMilliseconds
+  updatedAt: EpochMilliseconds
+  paidAt: EpochMilliseconds
 }
 
 export interface PagedResult<T> {

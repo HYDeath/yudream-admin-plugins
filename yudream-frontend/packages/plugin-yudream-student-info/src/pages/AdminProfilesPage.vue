@@ -46,7 +46,7 @@ function resetSearch() {
 }
 
 const columns: TableColumn<StudentProfile>[] = [
-  { id: 'user', header: '用户', width: 220 },
+  { fixed: 'left', id: 'user', header: '用户', width: 220 },
   { accessorKey: 'studentName', header: '姓名', width: 120 },
   { accessorKey: 'studentNo', header: '学号', width: 160 },
   { accessorKey: 'className', header: '班级', width: 160 },

@@ -74,8 +74,13 @@ public final class WebCardModels {
                                  DeliveryStage stage, String renderedBase64, int attempts,
                                  String error, long nextAttemptAt, long createdAt, long updatedAt) { }
     public record AgentSession(String id, String siteId, String templateId, String agentCode,
-                               List<Map<String, String>> messages, long createdAt, long updatedAt) {
+                               List<Map<String, String>> messages, long createdAt, long updatedAt,
+                               String title, boolean pinned) {
         public AgentSession { messages = messages == null ? List.of() : List.copyOf(messages); }
+        public AgentSession(String id, String siteId, String templateId, String agentCode,
+                            List<Map<String, String>> messages, long createdAt, long updatedAt) {
+            this(id, siteId, templateId, agentCode, messages, createdAt, updatedAt, null, false);
+        }
     }
     public record PatchOperation(String target, String operation, Object value) { }
     public record AgentProposal(String id, String sessionId, String summary, List<PatchOperation> operations,

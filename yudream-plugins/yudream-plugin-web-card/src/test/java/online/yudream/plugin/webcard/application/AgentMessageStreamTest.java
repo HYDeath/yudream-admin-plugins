@@ -7,11 +7,58 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class AgentMessageStreamTest {
+    @Test
+    void cancellationStopsThePendingAiCall() throws Exception {
+        CountDownLatch waiting = new CountDownLatch(1);
+        CompletableFuture<String> call = new CompletableFuture<>() {
+            @Override public String join() { waiting.countDown(); return super.join(); }
+        };
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            AgentMessageStream stream = new AgentMessageStream("stream", "session", value -> {
+                value.await(call);
+                fail("a cancelled AI call must not continue");
+            }, executor);
+            RecordingSubscriber subscriber = new RecordingSubscriber();
+            stream.subscribe(subscriber);
+            assertTrue(waiting.await(2, TimeUnit.SECONDS));
+            stream.cancel();
+            assertTrue(subscriber.completed.await(2, TimeUnit.SECONDS));
+            assertTrue(call.isCancelled());
+            assertEquals(List.of("message.cancelled"), subscriber.names);
+        }
+    }
+
+    @Test
+    void cancellationCompletesSubscribersAndPreventsFurtherWrites() throws Exception {
+        AgentMessageStream stream = new AgentMessageStream("stream", "session", value -> {
+            value.start();
+            value.cancel();
+            assertThrows(java.util.concurrent.CancellationException.class, () -> value.whileActive(() -> fail("must not write a proposal")));
+            value.delta("ignored");
+        });
+        RecordingSubscriber subscriber = new RecordingSubscriber();
+        stream.subscribe(subscriber);
+        assertTrue(subscriber.completed.await(2, TimeUnit.SECONDS));
+        assertEquals(List.of("message.start", "message.cancelled"), subscriber.names);
+    }
+
+    @Test
+    void cancelledStreamDoesNotStartForALateSubscriber() throws Exception {
+        AgentMessageStream stream = new AgentMessageStream("stream", "session", value -> fail("must not start"));
+        stream.cancel();
+        RecordingSubscriber subscriber = new RecordingSubscriber();
+        stream.subscribe(subscriber);
+        assertTrue(subscriber.completed.await(2, TimeUnit.SECONDS));
+        assertEquals(List.of("message.cancelled"), subscriber.names);
+    }
+
     @Test
     void startsOnFirstSubscriberAndReplaysEventsToLateSubscriber() throws Exception {
         AgentMessageStream stream = new AgentMessageStream("stream-1", "session-1", value -> {

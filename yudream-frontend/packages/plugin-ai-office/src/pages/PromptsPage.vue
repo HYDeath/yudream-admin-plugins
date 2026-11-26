@@ -17,8 +17,8 @@ const saving = ref(false)
 const prompts = ref<OfficePrompt[]>([])
 
 const columns: TableColumn<OfficePrompt>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', width: 180 },
   { accessorKey: 'code', header: '编码', width: 220 },
-  { accessorKey: 'name', header: '名称', width: 180 },
   { id: 'user', header: '正文摘要', minWidth: 400, enableSorting: false },
 ]
 

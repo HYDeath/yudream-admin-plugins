@@ -67,6 +67,16 @@ public class YmclChromeHomeController {
         return PluginHttpResponse.json(200, config.get());
     }
 
+    @PluginHttpEndpoint(method = "GET", path = "/v1/admin/home", permission = YmclAdapterPlugin.DESIGN_PERMISSION)
+    public PluginHttpResponse adminGet(PluginHttpRequest request) {
+        return get(request);
+    }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/v1/admin/home", permission = YmclAdapterPlugin.DESIGN_PERMISSION)
+    public PluginHttpResponse adminPut(PluginHttpRequest request) {
+        return put(request);
+    }
+
     @PluginHttpEndpoint(method = "PUT", path = "/v1/chrome/home", permission = YmclAdapterPlugin.DESIGN_PERMISSION)
     public PluginHttpResponse put(PluginHttpRequest request) {
         Map<String, Object> config;

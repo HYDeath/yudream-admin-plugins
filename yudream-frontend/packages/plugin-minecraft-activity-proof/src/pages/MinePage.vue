@@ -4,7 +4,7 @@ import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { ActivityProofExportRecord } from '../types'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import { YdButton, YdIcon, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout } from '@yudream/components'
+import { YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout } from '@yudream/components'
 import { onMounted } from 'vue'
 import { useMyProofs } from '../composables/useMyProofs'
 import { formatTime } from '../composables/utils'
@@ -33,12 +33,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  <YdTablePageLayout title="我的活动证明">
-    <template #actions>
-      <YdButton variant="outline" :loading="loading" @click="model.load">
-        <YdIcon name="i-ri:refresh-line" />刷新
-      </YdButton>
-    </template>
+  <YdTablePageLayout title="我的活动证明" :show-search="false">
     <template #table>
       <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
           :actions="rowActions"

@@ -28,9 +28,11 @@ public class ContentAdminController {
             permission = YmclContentPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse listRecords(PluginHttpRequest request) {
         String kind = UpdateHttpSupport.firstQuery(request, "kind");
+        // 空串 = 不过滤；__none__ = 只看未分类
+        String category = UpdateHttpSupport.firstQuery(request, "category");
         int page = intQuery(request, "page", 1);
         int size = intQuery(request, "size", 10);
-        return PluginHttpResponse.ok(content.listAdmin(kind, page, size));
+        return PluginHttpResponse.ok(content.listAdmin(kind, category, page, size));
     }
 
     @PluginHttpEndpoint(method = "POST", path = "/admin/content/records",

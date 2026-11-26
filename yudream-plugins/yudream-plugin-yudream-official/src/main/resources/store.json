@@ -1,0 +1,10 @@
+{
+  "license": "MIT",
+  "category": "主题与皮肤",
+  "tags": [
+    "theme",
+    "site",
+    "product"
+  ],
+  "releaseNotes": "1.0.0：YuDream 团队官网主题首发。站点随插件分发，激活即导入发布：品牌首页、团队与 Minecraft 服务器介绍、YuDream Admin / YMCL / YPanel 产品页，页面与内容可在网站工作台和「站点内容」页维护，其他插件的公开页面自动进入导航。"
+}

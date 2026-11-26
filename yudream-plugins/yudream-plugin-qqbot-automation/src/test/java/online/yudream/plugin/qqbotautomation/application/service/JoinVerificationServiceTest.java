@@ -22,14 +22,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class JoinVerificationServiceTest {
 
     @Test
+    void websiteAdmissionCannotBeBypassedByAnswerOrAi() {
+        for (var decision : JoinVerificationService.Decision.values()) {
+            InMemoryDocuments documents = new InMemoryDocuments();
+            AutomationPolicyService policies = new AutomationPolicyService(documents);
+            policies.saveDefaults(new AutomationPolicy("website-bot", "", true, false, "", true,
+                    List.of("allow"), List.of(), true, true, "", ""));
+            Map<String, Object> saved = documents.findById("automation-policy-default", "website-bot").orElseThrow();
+            saved.put("websiteApprovalRequired", true);
+            documents.save("automation-policy-default", "website-bot", saved);
+            AtomicReference<String> method = new AtomicReference<>();
+            FrameworkServices framework = framework("website-bot", true, method, new AtomicReference<>(), "ALLOW", documents);
+            new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> decision)
+                    .handle(new PluginEvent("", "group_request", "milky", "member", "review-group", "allow", null, null,
+                            Map.of("requestId", "web-" + decision), "GROUP_JOIN_REQUEST", Map.of(), "website-bot", "self", "web-" + decision));
+            assertEquals(decision == JoinVerificationService.Decision.UNDECIDED ? null : "set_group_add_request", method.get());
+        }
+    }
+
+    @Test
     void approvesUsingMilkyGroupRequestEndpointAndTheNativePayload() {
         Invocation invocation = invoke("allow", "101");
 
         assertEquals("accept_group_request", invocation.method());
         assertEquals(101L, invocation.payload().get("notification_seq"));
         assertEquals("join_request", invocation.payload().get("notification_type"));
-        assertEquals("group-a", invocation.payload().get("group_id"));
-        assertEquals("user-a", invocation.payload().get("initiator_id"));
+        assertEquals(777L, invocation.payload().get("group_id"));
+        assertEquals(false, invocation.payload().get("is_filtered"));
         assertEquals("APPROVE", invocation.audit().get("decision"));
     }
 
@@ -103,28 +122,78 @@ class JoinVerificationServiceTest {
         assertTrue(method.get() == null, "机器人入群事件不应走审批接口");
     }
 
-    @Test
-    void websiteAdmissionCannotBeBypassedByAnswerOrAi() {
-        for (boolean approved : List.of(false, true)) {
-            InMemoryDocuments documents = new InMemoryDocuments();
-            AutomationPolicyService policies = new AutomationPolicyService(documents);
-            policies.saveDefaults(new AutomationPolicy("website-bot", "", true, false, "", true,
-                    List.of("allow"), List.of(), true, true, "", ""));
-            Map<String, Object> saved = documents.findById("automation-policy-default", "website-bot").orElseThrow();
-            saved.put("websiteApprovalRequired", true);
-            documents.save("automation-policy-default", "website-bot", saved);
-            AtomicReference<String> method = new AtomicReference<>();
-            FrameworkServices framework = framework("website-bot", true, method, new AtomicReference<>(), "ALLOW", documents);
-            new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> approved)
-                    .handle(new PluginEvent("", "group_request", "milky", "member", "review-group", "allow", null, null,
-                            Map.of("requestId", "web-" + approved), "GROUP_JOIN_REQUEST", Map.of(), "website-bot", "self", "web-" + approved));
-            assertEquals(approved ? "set_group_add_request" : null, method.get());
+    @Test void sameRequestIdInDifferentGroupsDoesNotSuppressApproval() {
+        var docs = new InMemoryDocuments(); var policies = new AutomationPolicyService(docs);
+        policies.saveDefaults(new AutomationPolicy("connection-official", "", true, false, "", true, List.of("allow"), List.of(), false, true, "", ""));
+        var method = new AtomicReference<String>(); var payload = new AtomicReference<Map<String,Object>>();
+        var framework = framework("connection-official", true, method, payload, null, docs);
+        try (var verifier = new JoinVerificationService(policies, framework)) {
+            for (String group : List.of("group-a", "group-b")) verifier.handle(new PluginEvent("", "group_request", "milky", "openid", group, "allow", null, null,
+                    Map.of("requestId", "same-id"), "GROUP_JOIN_REQUEST", Map.of("join_request_id", "same-id"), "connection-official", "bot", "same-id"));
+            assertEquals("group-b", payload.get().get("group_id"));
+            assertTrue(docs.findById("join-verification-audit", "connection-official:group-a:same-id").isPresent());
+            assertTrue(docs.findById("join-verification-audit", "connection-official:group-b:same-id").isPresent());
+        }
+    }
+    @Test void closeCancelsAiAndNeverSubmitsALateApproval() {
+        var docs = new InMemoryDocuments(); var policies = new AutomationPolicyService(docs);
+        policies.saveDefaults(new AutomationPolicy("connection-official", "", true, false, "", true, List.of(), List.of(), true, true, "", ""));
+        var method = new AtomicReference<String>(); var ai = new CompletableFuture<online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse>();
+        var delegate = framework("connection-official", true, method, new AtomicReference<>(), null, docs);
+        var framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{FrameworkServices.class}, (p,m,args) -> {
+            if (m.getName().equals("ai")) return Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.ai.PluginAiService.class}, (a,b,c) -> ai);
+            return m.invoke(delegate,args);
+        });
+        var verifier = new JoinVerificationService(policies, framework);
+        verifier.handle(new PluginEvent("", "group_request", "milky", "openid", "group", "我想进群", null, null, Map.of("requestId", "pending"),
+                "GROUP_JOIN_REQUEST", Map.of("join_request_id", "pending"), "connection-official", "bot", "pending"));
+        verifier.close(); assertTrue(ai.isCancelled());
+        ai.complete(new online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse("ALLOW", List.of()));
+        assertTrue(method.get() == null);
+    }
+    @Test void failOpenActuallyApprovesButExplicitAiRejectionIsNeverApproved() {
+        for (String answer : List.of("REJECT", "unrecognized", "ALLOW")) {
+            var f = new ModerationTestSupport();
+            f.documents.save("automation-policy-default", "connection-a", Map.of("joinVerificationEnabled", true, "aiFallbackEnabled", true, "failClosed", false));
+            f.ai = CompletableFuture.completedFuture(new online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse(answer, List.of()));
+            try (var verifier = new JoinVerificationService(f.policies, f.framework)) {
+                verifier.handle(new PluginEvent("", "group_request", "milky", "member-open", "777", "unknown", null, null,
+                        Map.of("requestId", "jr"), "GROUP_JOIN_REQUEST", Map.of("join_request_id", "jr"), "connection-a", "bot", "jr"));
+            }
+            assertEquals("REJECT".equals(answer) ? "decline" : "approve", f.invocations.getFirst().payload().get("op"));
+        }
+    }
+
+    @Test void milkyNormalizesStringSequenceAndCarriesFilteredInvitationTypeFromNestedPayload() {
+        var f = new ModerationTestSupport(); f.official = false;
+        f.documents.save("automation-policy-default", "connection-a", Map.of("joinVerificationEnabled", true, "approvedAnswers", List.of("allow")));
+        try (var verifier = new JoinVerificationService(f.policies, f.framework)) {
+            verifier.handle(new PluginEvent("", "group_request", "milky", "12345", "777", "allow", null, null,
+                    Map.of("requestId", "wrapper"), "group_invited_join_request",
+                    Map.of("native", Map.of("notification_seq", "9007199254740993", "is_filtered", true)), "connection-a", "bot", "m"));
+        }
+        var payload = f.invocations.getFirst().payload();
+        assertEquals(9007199254740993L, payload.get("notification_seq"));
+        assertEquals(777L, payload.get("group_id"));
+        assertEquals("invited_join_request", payload.get("notification_type"));
+        assertEquals(true, payload.get("is_filtered"));
+    }
+
+    @Test void officialMemberRequiresTheVerifiedGroupAndConnection() {
+        var expected = new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity(
+                "official", "member_openid", "local-qa", "app", "group", "connection");
+        assertTrue(WebsiteAdmissionService.matches(expected, expected));
+        for (var other : List.of(
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "other", "connection"),
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "group", "other"),
+                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "user_openid", "local-qa", "app", "group", "connection"))) {
+            assertTrue(!WebsiteAdmissionService.matches(other, expected));
         }
     }
 
     private Invocation invoke(String answer, String requestId) {
-        return invokeEvent("connection-a", "group-a", "user-a", answer, requestId,
-                Map.of("notification_seq", Long.parseLong(requestId), "group_id", "group-a", "initiator_id", "user-a", "comment", answer),
+        return invokeEvent("connection-a", "777", "user-a", answer, requestId,
+                Map.of("notification_seq", Long.parseLong(requestId), "group_id", 777L, "initiator_id", "user-a", "comment", answer),
                 false, null);
     }
 

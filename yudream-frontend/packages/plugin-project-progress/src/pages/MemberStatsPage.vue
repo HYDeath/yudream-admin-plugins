@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn } from '@yudream/components'
 import type { ProjectProgressModel } from '../composables/useProjectProgress'
 import type { ProjectMemberStats } from '../types'
 import { computed } from 'vue'
-import { YdResponsiveEnhancedTable, YdSelect } from '@yudream/components'
+import { YdResponsiveEnhancedTable } from '@yudream/components'
 
 const props = defineProps<{
   model: ProjectProgressModel
@@ -40,15 +41,17 @@ function userFor(userId: string) {
 <template>
   <YdTablePageLayout title="成员统计" :stats-default-expanded="true">
     <template #search>
-      <div class="yd-filter-grid" style="--yd-filter-columns: 3">
-        <YdSelect
-          :model-value="model.selectedProjectId"
-          :options="projectOptions"
-          placeholder="选择项目"
-          class="w-full"
-          @update:model-value="selectProject"
-        />
-      </div>
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0"
+            :model-value="model.selectedProjectId"
+            :options="projectOptions"
+            placeholder="选择项目"
+            @update:model-value="selectProject"
+          />
+        </template>
+      </YdListToolbar>
     </template>
 
     <template #stats>

@@ -1,0 +1,10 @@
+name: yudream-epay
+displayName: 易支付接口
+description: 为外部平台提供兼容易支付 V1 的支付宝收款、订单查询与可靠支付通知。
+icon: i-ri:secure-payment-line
+main: online.yudream.base.plugin.epay.bootstrap.EpayPlugin
+version: 1.1.1
+menu:
+  category: trade
+depend:
+  - yudream-alipay

@@ -57,9 +57,11 @@ public final class McWikiPlugin implements YuDreamPlugin {
         WikiResourceRepository resources = new WikiResourceRepository(context.documents());
         WikiCatalogIndex catalogs = new WikiCatalogIndex(resources);
         WikiAssetService assetService = new WikiAssetService(context.files());
-        RenderAssetStore renders = new RenderAssetStore(context.files(), context.documents(), mojang::download);
-        WikiImportPipeline pipeline = new WikiImportPipeline(mojang, versionService, new ClientJarExtractor(mapper), resources, new AssetIndexImporter(mapper, mojang), catalogs);
         WikiPublicationRepository publication = new WikiPublicationRepository(context.documents());
+        // 覆盖统计读取“当前已发布图鉴”：每次更新时才现取，发布状态变化后无需重建渲染资产实例
+        RenderAssetStore renders = new RenderAssetStore(context.files(), context.documents(), mojang::download,
+                () -> publication.published().stream().flatMap(version -> resources.allItems(version).stream()).toList(), null);
+        WikiImportPipeline pipeline = new WikiImportPipeline(mojang, versionService, new ClientJarExtractor(mapper), resources, new AssetIndexImporter(mapper, mojang), catalogs);
         PublishedWikiQueryService query = new PublishedWikiQueryService(resources, publication, renders, catalogs);
         JobService jobService = new JobService(context.documents(), jobs, (version, control) -> { if (RenderAssetStore.JOB_VERSION.equals(version)) renders.update(control); else pipeline.run(version, control); });
         McWikiHttpFacade facade = new McWikiHttpFacade(versionService, jobService, query, resources, publication, context.files(), renders, catalogs);

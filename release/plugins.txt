@@ -1,2 +1,2 @@
-# MCPanel 文件体验、测试服复制、覆盖回退与 CE 资源安装：仅发布 0.24.0
-yudream-plugin-mcpanel
+# YMCL 适配器 0.21.2：修复域首页大视频上传内存溢出
+yudream-plugin-ymcl-adapter

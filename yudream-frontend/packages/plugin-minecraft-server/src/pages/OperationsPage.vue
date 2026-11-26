@@ -4,7 +4,7 @@ import type { SeasonOperation } from '../types'
 import type { MinecraftServerPluginModel } from '../composables/useMinecraftServerPlugin'
 import { YdButton, YdCard, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout, YdTag } from '@yudream/components'
 const props = defineProps<{ model: MinecraftServerPluginModel }>()
-const columns: TableColumn<SeasonOperation>[] = [{ id: 'createdAt', header: '时间', width: 180 }, { accessorKey: 'toSeasonName', header: '周目', width: 160 }, { id: 'status', header: '状态', width: 100 }, { id: 'count', header: '处理条数', width: 100 }, { accessorKey: 'remark', header: '备注', minWidth: 200 }]
+const columns: TableColumn<SeasonOperation>[] = [{ fixed: 'left', accessorKey: 'toSeasonName', header: '周目', width: 160 }, { id: 'createdAt', header: '时间', width: 180 }, { id: 'status', header: '状态', width: 100 }, { id: 'count', header: '处理条数', width: 100 }, { accessorKey: 'remark', header: '备注', minWidth: 200 }]
 
 /** 行操作统一收进操作菜单：只有最近一次「已应用」的操作能撤回，其余行不显示菜单项 */
 const rowActions: ActionMenuItem<SeasonOperation>[] = [

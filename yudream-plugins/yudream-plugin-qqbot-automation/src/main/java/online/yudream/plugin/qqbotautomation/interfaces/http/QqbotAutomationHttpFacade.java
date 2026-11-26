@@ -10,6 +10,7 @@ import online.yudream.plugin.qqbotautomation.application.dto.GroupIdentifyReques
 import online.yudream.plugin.qqbotautomation.application.dto.MediaJobTestRequest;
 import online.yudream.plugin.qqbotautomation.application.dto.MediaStorageSettingsRequest;
 import online.yudream.plugin.qqbotautomation.application.service.AutomationPolicyService;
+import online.yudream.plugin.qqbotautomation.application.service.GroupDiagnosticsService;
 import online.yudream.plugin.qqbotautomation.application.service.GroupAliasService;
 import online.yudream.plugin.qqbotautomation.application.service.MediaJobService;
 import online.yudream.plugin.qqbotautomation.application.service.MediaStorageSettings;
@@ -23,10 +24,26 @@ public class QqbotAutomationHttpFacade {
     private final AutomationPolicyService policies; private final MediaJobService mediaJobs; private final FrameworkServices framework;
     private final MediaStorageSettings mediaSettings;
     private final GroupAliasService groupAliases;
+    private final GroupDiagnosticsService diagnostics;
+    private final online.yudream.plugin.qqbotautomation.application.service.MediaPlatformSessionService platformSessions;
     public QqbotAutomationHttpFacade(AutomationPolicyService policies, MediaJobService mediaJobs, FrameworkServices framework,
                                      MediaStorageSettings mediaSettings, GroupAliasService groupAliases) {
+        this(policies, mediaJobs, framework, mediaSettings, groupAliases, new GroupDiagnosticsService(policies, framework));
+    }
+    public QqbotAutomationHttpFacade(AutomationPolicyService policies, MediaJobService mediaJobs, FrameworkServices framework,
+                                     MediaStorageSettings mediaSettings, GroupAliasService groupAliases, GroupDiagnosticsService diagnostics) {
+        this(policies, mediaJobs, framework, mediaSettings, groupAliases, diagnostics, new online.yudream.plugin.qqbotautomation.application.service.MediaPlatformSessionService(framework));
+    }
+    public QqbotAutomationHttpFacade(AutomationPolicyService policies, MediaJobService mediaJobs, FrameworkServices framework,
+                                     MediaStorageSettings mediaSettings, GroupAliasService groupAliases, GroupDiagnosticsService diagnostics,
+                                     online.yudream.plugin.qqbotautomation.application.service.MediaPlatformSessionService platformSessions) {
+        this.platformSessions = platformSessions;
+        this.diagnostics = diagnostics;
         this.policies = policies; this.mediaJobs = mediaJobs; this.framework = framework; this.mediaSettings = mediaSettings;
         this.groupAliases = groupAliases;
+    }
+    public PluginHttpResponse platformSession(PluginHttpRequest request) {
+        return PluginHttpResponse.ok(platformSessions.execute(pathSegment(request.path(), 2), pathSegment(request.path(), 3)));
     }
     public PluginHttpResponse policies() { return PluginHttpResponse.ok(policies.list()); }
     public PluginHttpResponse policy(PluginHttpRequest request) { return PluginHttpResponse.ok(policies.get(query(request, "connectionId"), query(request, "channelId"))); }
@@ -91,6 +108,12 @@ public class QqbotAutomationHttpFacade {
         GroupIdentifyRequest body = JsonSupport.read(request.body(), GroupIdentifyRequest.class);
         requireKnownConnection(body.connectionId());
         return PluginHttpResponse.ok(groupAliases.identify(body.connectionId(), body.channelId()));
+    }
+    public PluginHttpResponse diagnostics(PluginHttpRequest request) {
+        String connectionId = query(request, "connectionId");
+        String channelId = query(request, "channelId");
+        requireKnownGroup(connectionId, channelId);
+        return PluginHttpResponse.ok(diagnostics.inspect(connectionId, channelId).join());
     }
     public PluginHttpResponse aiOptions() { return PluginHttpResponse.ok(framework.ai().providers()); }
     /** 风险告警管理员的带标签用户选择器；SPI 无总数统计，多取一条探测下一页。 */

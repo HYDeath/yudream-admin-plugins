@@ -106,10 +106,18 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
     @Override
     public Object serverBindings() {
         List<Map<String, Object>> servers = new ArrayList<>();
-        MinecraftPageDTO<MinecraftServerDTO> result = appService.pageServers(false, true, 1, 200);
-        for (MinecraftServerDTO dto : result.records()) {
+        for (MinecraftServerDTO dto : appService.distributionServers()) {
             Map<String, Object> view = new LinkedHashMap<>();
             view.put("serverId", dto.id());
+            view.put("enabled", dto.enabled());
+            view.put("testServer", dto.testServer());
+            view.put("packIds", dto.seasons().stream().map(MinecraftServerDTO.SeasonDTO::modpackBinding)
+                    .filter(java.util.Objects::nonNull).filter(binding -> "MRPACK".equals(binding.type()))
+                    .map(binding -> binding.packId()).filter(java.util.Objects::nonNull).distinct().toList());
+            if (dto.testServer()) {
+                view.put("viewPermission", MinecraftServerPlugin.TEST_VIEW_PERMISSION);
+                view.put("downloadPermission", MinecraftServerPlugin.TEST_DOWNLOAD_PERMISSION);
+            }
             view.put("name", dto.name());
             view.put("mcAddress", primaryAddress(dto));
             view.put("status", statusView(dto));
@@ -141,7 +149,8 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
     public Object fetchData(String sourceCode, YmclDataContext context) {
         int page = Math.max(1, context.page());
         int pageSize = Math.max(1, Math.min(200, context.pageSize()));
-        MinecraftPageDTO<MinecraftServerDTO> result = appService.pageServers(false, true, page, pageSize);
+        MinecraftPageDTO<MinecraftServerDTO> result = appService.visibleServers(false, true, page, pageSize,
+                new online.yudream.base.plugin.spi.system.security.PluginPrincipal(context.userId(), context.permissions()));
         List<Map<String, Object>> records = result.records().stream()
                 .map(MinecraftYmclContributionProvider::toCard)
                 .toList();
@@ -181,6 +190,7 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
         card.put("name", dto.name());
         card.put("description", dto.descriptionMarkdown());
         card.put("enabled", dto.enabled());
+        card.put("testServer", dto.testServer());
         card.put("sort", dto.sort());
         var primary = primaryEndpoint(dto);
         if (primary != null) {

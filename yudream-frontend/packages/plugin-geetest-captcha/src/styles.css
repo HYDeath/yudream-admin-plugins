@@ -1,0 +1,6 @@
+/* 人机验证插件页面的少量补充样式；通用交互一律走 @yudream/components。 */
+.gtc-page {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}

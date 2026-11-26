@@ -88,6 +88,7 @@ export interface MinecraftTopology {
 }
 
 export interface MinecraftServer {
+  testServer?: boolean
   id: string
   name: string
   descriptionMarkdown: string
@@ -209,6 +210,7 @@ export interface PlayerActivity {
 }
 
 export interface ServerForm {
+  testServer: boolean
   id: string
   name: string
   descriptionMarkdown: string

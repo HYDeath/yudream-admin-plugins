@@ -37,10 +37,12 @@ public class YmclDataController {
                 flattenQuery(request),
                 principal == null ? java.util.List.of() : principal.permissions());
 
-        return aggregator.findProvider(providerCode, sourceCode)
+        PluginHttpResponse response = aggregator.findProvider(providerCode, sourceCode)
                 .map(provider -> PluginHttpResponse.rawJson(200, provider.fetchData(sourceCode, context)))
                 .orElseGet(() -> PluginHttpResponse.rawJson(200,
                         YmclContributionAggregator.emptyEnvelope(1)));
+        return new PluginHttpResponse(response.status(), Map.of("Cache-Control", "private, no-store", "Vary", "Authorization, Cookie"),
+                response.contentType(), response.body(), response.wrapped());
     }
 
     static int intParam(PluginHttpRequest request, String name, int fallback) {

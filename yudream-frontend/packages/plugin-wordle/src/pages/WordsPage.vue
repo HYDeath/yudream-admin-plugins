@@ -47,7 +47,7 @@ function applySearch() {
 }
 
 const columns: TableColumn<WordEntryView>[] = [
-  { id: 'word', header: '词语', minWidth: 180 },
+  { fixed: 'left', id: 'word', header: '词语', minWidth: 180 },
   { id: 'mode', header: '模式', width: 110 },
   { id: 'length', header: '词长', width: 80 },
   { id: 'hint', header: '提示', minWidth: 200 },

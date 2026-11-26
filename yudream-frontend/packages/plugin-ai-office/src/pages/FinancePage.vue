@@ -86,7 +86,7 @@ function resetSearch() {
 }
 
 const columns: TableColumn<FinanceRecord>[] = [
-  { id: 'title', header: '摘要', minWidth: 200, enableSorting: false },
+  { fixed: 'left', id: 'title', header: '摘要', minWidth: 200, enableSorting: false },
   { id: 'direction', header: '方向/类别', width: 150, enableSorting: false },
   { accessorKey: 'amountCents', header: '金额', width: 120 },
   { id: 'buyer', header: '经办', width: 110, enableSorting: false },

@@ -37,9 +37,18 @@ fi
 while IFS= read -r jar_path; do
   echo "[verify-plugin-jar-assets] checking $(basename "$jar_path")"
   archive_listing=$(list_archive "$jar_path")
+  if ! printf '%s\n' "$archive_listing" | grep -Fxq 'plugin.yml'; then
+    fail "plugin jar is missing root plugin.yml: $jar_path"
+  fi
   if ! printf '%s\n' "$archive_listing" | grep -Eq '^META-INF/yudream-plugin/frontend/.+/remoteEntry\.js$'; then
     fail "plugin jar is missing META-INF/yudream-plugin/frontend/*/remoteEntry.js: $jar_path"
   fi
+  for remote_entry in $(printf '%s\n' "$archive_listing" | grep -E '^META-INF/yudream-plugin/frontend/.+/remoteEntry\.js$'); do
+    manifest="${remote_entry%remoteEntry.js}manifest.json"
+    if ! printf '%s\n' "$archive_listing" | grep -Fxq "$manifest"; then
+      fail "plugin jar is missing frontend manifest $manifest: $jar_path"
+    fi
+  done
   if printf '%s\n' "$archive_listing" | grep -Eq '^online/yudream/base/plugin/spi/'; then
     fail "plugin jar must not embed core SPI classes: $jar_path"
   fi

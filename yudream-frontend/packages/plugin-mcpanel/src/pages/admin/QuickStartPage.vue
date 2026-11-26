@@ -87,7 +87,7 @@ const nodeColumns: TableColumn<Record<string, unknown>>[] = [
 ]
 
 const catalogColumns: TableColumn<Record<string, unknown>>[] = [
-  { accessorKey: 'name', header: '包名称', minWidth: 160 },
+  { fixed: 'left', accessorKey: 'name', header: '包名称', minWidth: 160 },
   { accessorKey: 'kind', header: '核心', width: 90 },
   { accessorKey: 'mcVersion', header: '版本', width: 100 },
   { accessorKey: 'javaImageId', header: 'Java', width: 90 },
@@ -286,7 +286,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
   <YdPageHeader title="快速开始" description="选择向导包并按步骤创建实例；也可前往应用市场或使用完整向导。" />
   <YdLoadingOverlay :loading="loading"><YdPageMain >
     <YdAlert v-if="error" variant="destructive" class="mb-4">

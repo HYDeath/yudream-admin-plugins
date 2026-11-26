@@ -45,6 +45,14 @@ export interface WikiRenderMeta {
   entitiesFlat?: number
   entitiesIsometric?: number
   updatedAt?: number | string
+  /** 本次写入的渲染图文件数 */
+  written?: number
+  /** 资产包中未识别为渲染图的条目数 */
+  skipped?: number
+  /** 更新时统计的已发布图鉴去重条目数；0 表示当时没有已发布版本 */
+  publishedItems?: number
+  /** 已发布图鉴中仍无渲染图（前端回退文字首字）的条目数 */
+  uncovered?: number
 }
 
 export interface WikiItem {

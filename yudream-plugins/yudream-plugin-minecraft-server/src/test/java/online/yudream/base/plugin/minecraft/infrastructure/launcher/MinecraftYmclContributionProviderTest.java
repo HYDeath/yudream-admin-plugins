@@ -82,7 +82,8 @@ class MinecraftYmclContributionProviderTest {
     }
 
     private void stubPage(MinecraftServerDTO... servers) {
-        when(appService.pageServers(anyBoolean(), anyBoolean(), anyInt(), anyInt()))
+        when(appService.distributionServers()).thenReturn(List.of(servers));
+        when(appService.visibleServers(anyBoolean(), anyBoolean(), anyInt(), anyInt(), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(new MinecraftPageDTO<>(List.of(servers), servers.length));
     }
 

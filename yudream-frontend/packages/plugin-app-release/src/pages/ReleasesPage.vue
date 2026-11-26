@@ -3,7 +3,7 @@ import { YdLoadingOverlay } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TableColumn, ActionMenuItem, StatusColumn } from '@yudream/components'
 import type { AppReleaseSettingsView, AppReleaseView } from '../types'
-import { YdButton, YdCard, YdIcon, YdInput, YdModal, YdNumberField, YdPageHeader, YdPageMain, YdSwitch, YdTag, YdTextarea, useYdModal, useYdToast, YdFilePicker, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdIcon, YdInput, YdModal, YdNumberField, YdTablePageLayout, YdSwitch, YdTag, YdTextarea, useYdModal, useYdToast, YdFilePicker, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onMounted, ref } from 'vue'
 import { createAppReleaseApi, errorMessage } from '../api/app-release-api'
 
@@ -35,7 +35,7 @@ const latestVersionCode = computed(() =>
   rows.value.filter(item => item.published).reduce((max, item) => Math.max(max, item.versionCode), 0))
 
 const columns: TableColumn<AppReleaseView>[] = [
-  { id: 'version', header: '版本', width: 170 },
+  { fixed: 'left', id: 'version', header: '版本', width: 170 },
   { accessorKey: 'platform', header: '平台', width: 90 },
   { id: 'state', header: '状态', width: 150 },
   { id: 'file', header: '更新包', width: 220 },
@@ -216,61 +216,54 @@ onMounted(load)
 </script>
 
 <template>
-  <YdPageHeader title="更新发布" class="mb-0">
-    <span class="text-sm text-secondary-foreground/60">
-      最新 versionCode {{ latestVersionCode }} · 强制更新线 {{ settings?.minVersionCode ?? 0 }}
-    </span>
-    <YdButton @click="openUpload">
-      <YdIcon name="i-ri:upload-2-line" />发布新版本
-    </YdButton>
-  </YdPageHeader>
+  <div class="h-full min-h-0">
+    <YdTablePageLayout title="更新发布" :show-search="false" stats-title="发布设置">
+      <template #stats>
+        <div class="flex flex-col gap-3 text-sm">
+          <p>最新 versionCode {{ latestVersionCode }} · 强制更新线 {{ settings?.minVersionCode ?? 0 }}</p>
+          <div class="flex flex-wrap items-center gap-3">
+            <span>强制更新线（versionCode）</span>
+            <YdNumberField v-model="minVersionCode" class="app-release-filter-input" :min="0" :max="2147483647" />
+            <YdButton variant="outline" :loading="savingSettings" @click="saveSettings">保存</YdButton>
+          </div>
+          <p class="text-muted-foreground">低于该 versionCode 的客户端必须更新后才能继续使用；发布时也可单独勾选「强制更新」。</p>
+        </div>
+      </template>
+      <template #actions><YdButton @click="openUpload"><YdIcon name="i-ri:upload-2-line" />发布新版本</YdButton></template>
+      <template #table>
+        <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
+            :columns="columns"
+            :data="rows"
+            row-key="id"
+            table-root-class="rounded-lg overflow-hidden"
+            table-class="min-w-[820px]"
+            border
+            stripe
+            column-visibility
+            :status-column="stateColumn"
+            :actions="rowActions"
+            empty-text="暂无版本包，点击右上角「发布新版本」上传 APK"
+          >
+            <template #cell-version="{ row }">
+              <span class="app-release-title">{{ row.original.versionName }}</span>
+              <span class="app-release-subtitle">versionCode {{ row.original.versionCode }}</span>
+            </template>
+            <template #cell-state="{ row }">
+              <span v-if="row.original.forceUpdate" class="yd-status-tone" data-tone="danger">强制更新</span>
+            </template>
+            <template #cell-file="{ row }">
+              <span class="break-all">{{ row.original.fileName }}</span>
+              <span class="app-release-subtitle">{{ fmtSize(row.original.fileSize) }}</span>
+            </template>
+            <template #cell-changelog="{ row }">
+              <span v-if="row.original.changelog" class="app-release-changelog line-clamp-3">{{ row.original.changelog }}</span>
+              <span v-else class="app-release-subtitle">未填写</span>
+            </template>
+          </YdResponsiveEnhancedTable></YdLoadingOverlay>
+      </template>
+    </YdTablePageLayout>
 
-  <YdPageMain>
-    <YdCard class="mb-4">
-      <div class="app-release-toolbar">
-        <span class="text-sm font-medium">强制更新线（versionCode）</span>
-        <YdNumberField v-model="minVersionCode" class="app-release-filter-input" :min="0" :max="2147483647" />
-        <YdButton variant="outline" :loading="savingSettings" @click="saveSettings">
-          保存
-        </YdButton>
-        <span class="text-xs text-secondary-foreground/60">
-          低于该 versionCode 的客户端必须更新后才能继续使用；发布时也可单独勾选「强制更新」。
-        </span>
-      </div>
-    </YdCard>
-
-    <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
-      :columns="columns"
-      :data="rows"
-      row-key="id"
-      table-root-class="rounded-lg overflow-hidden"
-      table-class="min-w-[820px]"
-      border
-      stripe
-      column-visibility
-      :status-column="stateColumn"
-      :actions="rowActions"
-      empty-text="暂无版本包，点击右上角「发布新版本」上传 APK"
-    >
-      <template #cell-version="{ row }">
-        <span class="app-release-title">{{ row.original.versionName }}</span>
-        <span class="app-release-subtitle">versionCode {{ row.original.versionCode }}</span>
-      </template>
-      <template #cell-state="{ row }">
-        <span v-if="row.original.forceUpdate" class="yd-status-tone" data-tone="danger">强制更新</span>
-      </template>
-      <template #cell-file="{ row }">
-        <span class="break-all">{{ row.original.fileName }}</span>
-        <span class="app-release-subtitle">{{ fmtSize(row.original.fileSize) }}</span>
-      </template>
-      <template #cell-changelog="{ row }">
-        <span v-if="row.original.changelog" class="app-release-changelog line-clamp-3">{{ row.original.changelog }}</span>
-        <span v-else class="app-release-subtitle">未填写</span>
-      </template>
-    </YdResponsiveEnhancedTable></YdLoadingOverlay>
-  </YdPageMain>
-
-  <YdModal v-model="uploadOpen" title="发布新版本" class="sm:max-w-[560px]" :close-on-click-overlay="false">
+    <YdModal v-model="uploadOpen" title="发布新版本" class="sm:max-w-[560px]" :close-on-click-overlay="false">
       <div class="flex flex-col gap-4">
         <div>
           <div class="mb-1 text-sm font-medium">
@@ -326,4 +319,5 @@ onMounted(load)
         </div>
       </template>
     </YdModal>
+  </div>
 </template>

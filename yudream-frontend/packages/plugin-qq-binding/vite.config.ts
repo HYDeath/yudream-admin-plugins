@@ -1,10 +1,9 @@
-import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 import { yuDreamPluginUnoCss } from '@yudream/plugin-sdk/uno-config'
 import { yuDreamPluginSharedAliases } from '@yudream/plugin-sdk/vite-shared'
 
 export default defineConfig({
-  plugins: [vue(), yuDreamPluginUnoCss()],
+  plugins: [yuDreamPluginUnoCss()],
   resolve: { alias: yuDreamPluginSharedAliases() },
   build: {
     outDir: 'dist',

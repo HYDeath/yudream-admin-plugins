@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import { YdButton, YdCard, YdDrawer, YdIcon, YdPagination, YdProgress, YdSelect, YdTag, useYdToast, YdResponsiveEnhancedTable, type ActionMenuItem, YdTablePageLayout } from '@yudream/components'
+import { YdButton, YdCard, YdDrawer, YdIcon, YdPagination, YdProgress, YdTag, useYdToast, YdResponsiveEnhancedTable, type ActionMenuItem, YdTablePageLayout } from '@yudream/components'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -99,8 +100,8 @@ watch([kindFilter, stateFilter], () => {
 })
 
 const columns = [
+  { fixed: 'left' as const, id: 'subject', header: '对象', width: 220 },
   { id: 'kind', header: '类型', width: 110 },
-  { id: 'subject', header: '对象', width: 220 },
   { id: 'state', header: '状态', width: 96 },
   { id: 'progress', header: '进度', width: 260 },
   { id: 'message', header: '当前阶段', width: 240 },
@@ -180,15 +181,15 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <template>
 
   <YdTablePageLayout title="任务中心">
-      <template #search>
-        <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-          <YdSelect v-model="kindFilter" :options="kindFilterOptions" class="w-full" />
-          <YdSelect v-model="stateFilter" :options="stateFilterOptions" class="w-full" />
-          <div class="flex items-center justify-end text-xs text-muted-foreground">
-            共 {{ filteredTasks.length }} 个任务
-          </div>
-        </div>
-      </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="kindFilter" :options="kindFilterOptions" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="stateFilter" :options="stateFilterOptions" />
+        </template>
+      </YdListToolbar>
+    </template>
     <template #table>
       <YdCard class="mb-3 p-3">
         <p class="text-sm text-muted-foreground">

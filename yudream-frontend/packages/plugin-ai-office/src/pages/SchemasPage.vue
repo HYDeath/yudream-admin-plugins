@@ -20,8 +20,8 @@ const schemas = ref<OfficeSchema[]>([])
 const roleLabel = (role: string) => (role === 'profile' ? '站点档案' : '业务对象')
 
 const columns: TableColumn<OfficeSchema>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', width: 160 },
   { accessorKey: 'code', header: '编码', width: 180 },
-  { accessorKey: 'name', header: '名称', width: 160 },
   { id: 'role', header: '角色', width: 100, enableSorting: false },
   { id: 'fields', header: '字段', minWidth: 320, enableSorting: false },
   { accessorKey: 'updatedAt', header: '更新时间', width: 170 },

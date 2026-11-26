@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { ActionMenuItem, TableColumn } from '@yudream/components'
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
+import type { ActionMenuItem, TableColumn, YdListToolbarStatusItem } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { Feedback } from '../types'
-import { YdLoadingOverlay, YdAction, YdButton, YdIcon, YdInput, YdPagination, YdRangePicker, YdRelatedEntity, YdResponsiveEnhancedTable, YdSelect, YdSwitch, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
+import { YdLoadingOverlay, YdButton, YdIcon, YdInput, YdPagination, YdRangePicker, YdRelatedEntity, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, YdTooltip, useYdModal, useYdToast } from '@yudream/components'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { createFeedbackAdminApi } from '../api/feedback-api'
@@ -107,14 +108,6 @@ function quickCount(range: QuickRange): number {
     return 0
   }
   return stats[range]
-}
-
-/** 统计卡提示：几处口径不是字面意思，鼠标停一下就能看明白。 */
-function cardTitle(key: QuickRange): string | undefined {
-  if (key === 'unassigned') {
-    return '只看没有处理人的反馈'
-  }
-  return key === 'all' ? '不含已归档；归档见「已归档」卡' : undefined
 }
 
 /** 状态筛选选项：在标准状态之外补一个「未完结合计」范围项（对应 openOnly 查询参数）。 */
@@ -330,108 +323,81 @@ function confirmArchive(row: Feedback) {
   })
 }
 
+const statusItems = computed<YdListToolbarStatusItem[]>(() => statCards.map(card => ({
+  value: card.key,
+  label: card.label,
+  count: card.key === 'unassigned' ? undefined : quickCount(card.key),
+  tone: card.key === 'resolved' ? 'ok' : card.key === 'pending' ? 'bad' : 'neutral',
+})))
+const quickFilter = computed({ get: () => quickRange.value, set: (value: string) => applyQuickFilter(value as QuickRange) })
 </script>
 
 <template>
   <YdTablePageLayout
     title="反馈管理"
-    stats-title="反馈统计与快捷筛选"
-    :stats-default-expanded="true"
     :search-default-folded="false"
   >
-      <!-- 统计卡即快捷筛选：点当前范围则回到「全部」。 -->
-      <template #stats>
-        <div class="fb-stat-strip" role="group" aria-label="反馈统计与快捷筛选">
-          <YdAction
-            v-for="card in statCards"
-            :key="card.key"
-            type="button"
-            class="fb-stat"
-            :class="[card.tone, { 'is-active': quickRange === card.key }]"
-            :aria-pressed="quickRange === card.key"
-            :title="cardTitle(card.key)"
-            @click="applyQuickFilter(card.key)"
-          >
-            <span class="fb-stat__head">
-              <i class="fb-stat__dot" aria-hidden="true" />
-              <YdIcon :name="card.icon" class="fb-stat__icon" />
-              {{ card.label }}
-            </span>
-            <strong v-if="card.key !== 'unassigned'">{{ quickCount(card.key) }}</strong>
-            <strong v-else class="fb-stat__toggle">{{ filters.unassigned ? '筛选中' : '点击筛选' }}</strong>
-          </YdAction>
-        </div>
-      </template>
-
-      <template #search>
-        <div class="fb-filters">
-          <YdInput
+    <template #search>
+      <YdListToolbar v-model:status="quickFilter" :status-items="statusItems" :status-ratio="false">
+        <template #search><YdInput
             v-model="filters.keyword"
-            class="fb-filters__keyword"
             placeholder="搜索标题、描述或回复内容，输入后自动搜索"
             clearable
             @keydown.enter="searchNow"
-          />
-          <YdSelect
+          /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0"
             v-model="statusModel"
-            class="fb-filters__select"
             :options="statusFilterOptions"
             @change="applyFilters"
           />
-          <YdSelect
+          <YdFilterSelect width="100%" :min-width="0"
             v-model="filters.type"
-            class="fb-filters__select"
             :options="TYPE_OPTIONS"
             @change="applyFilters"
           />
-          <YdSelect
+          <YdFilterSelect width="100%" :min-width="0"
             v-model="filters.severity"
-            class="fb-filters__select"
             :options="SEVERITY_OPTIONS"
             @change="applyFilters"
           />
-          <!--
-            第二行：处理人及之后的筛选与动作键。用 .fb-filters__row 主动断行，
-            让它们成为完整的一组，而不是被自动换行切散在两边。
-          -->
-          <div class="fb-filters__row">
-            <UserSelect
-              v-model="assigneeFilterModel"
-              class="fb-filters__select"
-              :sdk="sdk"
-              scope="manage"
-              placeholder="按处理人筛选"
-              title="按处理人筛选"
-            />
-            <UserSelect
-              v-model="authorFilterModel"
-              class="fb-filters__select"
-              :sdk="sdk"
-              placeholder="按提交人筛选"
-              title="按提交人筛选"
-            />
-            <YdRangePicker
-              v-model="submittedRange"
-              class="fb-filters__range"
-              :placeholder="['提交开始日期', '提交结束日期']"
-              @change="applyFilters"
-            />
-            <label class="fb-filters__switch">
-              <YdSwitch v-model="unassignedModel" />
-              <span>只看待指派</span>
-            </label>
-            <div class="fb-filters__actions">
-              <YdButton variant="outline" @click="resetFilters">
-                重置
-              </YdButton>
-              <YdButton @click="applyFilters">
-                <YdIcon name="i-ri:search-line" />
-                查询
-              </YdButton>
-            </div>
-          </div>
-        </div>
-      </template>
+          <UserSelect
+            v-model="assigneeFilterModel"
+            class="fb-filters__select"
+            :sdk="sdk"
+            scope="manage"
+            placeholder="按处理人筛选"
+            title="按处理人筛选"
+          />
+          <UserSelect
+            v-model="authorFilterModel"
+            class="fb-filters__select"
+            :sdk="sdk"
+            placeholder="按提交人筛选"
+            title="按提交人筛选"
+          />
+          <YdRangePicker
+            v-model="submittedRange"
+            class="fb-filters__range"
+            :placeholder="['提交开始日期', '提交结束日期']"
+            @change="applyFilters"
+          />
+          <label class="fb-filters__switch">
+            <YdSwitch v-model="unassignedModel" />
+            <span>只看待指派</span>
+          </label>
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="resetFilters">
+            重置
+          </YdButton>
+          <YdButton @click="applyFilters">
+            <YdIcon name="i-ri:search-line" />
+            查询
+          </YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
 
       <template #table>
         <YdLoadingOverlay :loading="loading">
@@ -511,75 +477,6 @@ function confirmArchive(row: Feedback) {
 </template>
 
 <style scoped>
-.fb-stat-strip {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: var(--fb-sp-3);
-}
-
-.fb-stat {
-  display: grid;
-  gap: var(--fb-sp-2);
-  padding: var(--fb-sp-4);
-  border: 1px solid var(--fb-border);
-  border-radius: var(--fb-radius);
-  background: var(--fb-surface);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.fb-stat:hover {
-  border-color: var(--fb-text-4);
-}
-
-.fb-stat.is-active {
-  border-color: var(--color-primary-6, #165dff);
-  box-shadow: 0 0 0 2px var(--color-primary-light-1, #e8f3ff);
-}
-
-.fb-stat__head {
-  display: flex;
-  align-items: center;
-  gap: var(--fb-sp-2);
-  color: var(--fb-text-3);
-  font-size: 12px;
-}
-
-.fb-stat__icon {
-  font-size: 14px;
-}
-
-.fb-stat__dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--fb-radius-pill);
-  background: var(--fb-text-4);
-}
-
-.fb-stat.is-primary .fb-stat__dot {
-  background: var(--color-primary-6, #165dff);
-}
-
-.fb-stat.is-warning .fb-stat__dot {
-  background: rgb(var(--warning-6));
-}
-
-.fb-stat.is-success .fb-stat__dot {
-  background: rgb(var(--success-6));
-}
-
-.fb-stat strong {
-  color: var(--fb-text-1);
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-.fb-stat__toggle {
-  font-size: 13px !important;
-}
-
 .fb-title-cell {
   display: grid;
   gap: 2px;

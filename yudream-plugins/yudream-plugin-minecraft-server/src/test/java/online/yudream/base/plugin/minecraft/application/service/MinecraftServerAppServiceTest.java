@@ -64,6 +64,45 @@ class MinecraftServerAppServiceTest {
     }
 
     @Test
+    void testServerScopeFiltersBeforePaginationAndDoesNotTreatManageAsPlayerAccess() {
+        var normal = MinecraftServer.create("公开", "", true, 0, List.of(
+                new MinecraftServerEndpoint(null, "主线", "public.example", 25565,
+                        online.yudream.base.plugin.minecraft.domain.enumerate.MinecraftEdition.JAVA, true, true, 0)), List.of());
+        var test = normal.update("测试", null, null, null, null, null).withTestServer(true);
+        // Different identifiers keep the fixtures independently addressable.
+        test = new MinecraftServer("test", test.name(), "", true, 0, test.endpoints(), test.seasons(), null, BASE, BASE, true);
+        var closed = new MinecraftServer("closed-test", "已关闭测试服", "", false, 0, normal.endpoints(), normal.seasons(), null, BASE, BASE, true);
+        when(repository.list(1, 200, true)).thenReturn(List.of(test, normal, closed));
+        when(repository.findById("test")).thenReturn(Optional.of(test));
+        var manager = new online.yudream.base.plugin.spi.system.security.PluginPrincipal(1L, List.of("plugin:minecraft-server:manage"));
+        var viewer = new online.yudream.base.plugin.spi.system.security.PluginPrincipal(1L, List.of("plugin:minecraft-server:test:view"));
+        var downloader = new online.yudream.base.plugin.spi.system.security.PluginPrincipal(1L, List.of("plugin:minecraft-server:test:download"));
+        var tester = new online.yudream.base.plugin.spi.system.security.PluginPrincipal(1L, List.of("plugin:minecraft-server:test:view", "plugin:minecraft-server:test:download"));
+        var anonymous = service.visibleServers(false, false, 1, 1, null);
+        assertEquals(1, anonymous.total());
+        assertEquals("公开", anonymous.records().getFirst().name());
+        assertEquals(1, service.visibleServers(false, false, 1, 10, manager).total());
+        assertEquals(2, service.visibleServers(false, false, 1, 10, viewer).total());
+        assertEquals(0, service.visibleServers(true, false, 1, 10, manager).total());
+        assertEquals(1, service.visibleServers(true, false, 1, 10, viewer).total());
+        assertFalse(service.canDownloadServer("test", viewer));
+        assertFalse(service.canDownloadServer("test", downloader));
+        assertTrue(service.canDownloadServer("test", tester));
+        assertThrows(IllegalArgumentException.class, () -> service.userDetail("test", false));
+        assertTrue(service.userDetail("test", false, viewer).testServer());
+    }
+
+    @Test
+    void testFlagSurvivesServerAndMapUpdates() {
+        var server = MinecraftServer.create("测试", "", true, 0, List.of(
+                new MinecraftServerEndpoint(null, "主线", "test.example", 25565,
+                        online.yudream.base.plugin.minecraft.domain.enumerate.MinecraftEdition.JAVA, true, true, 0)), List.of())
+                .withTestServer(true);
+        assertTrue(server.update("改名", null, null, null, null, null).testServer());
+        assertTrue(server.withMap(null).testServer());
+    }
+
+    @Test
     void snapshotReopensPlayerWhoseQuitWasRecordedIncorrectly() {
         MinecraftPlayerActivity offline = MinecraftPlayerActivity.empty("server-1", "player-1", "Steve", BASE)
                 .join("Steve", BASE)

@@ -32,6 +32,29 @@ export interface AiProviderOption {
   models: AiModelOption[]
 }
 
+export interface MuteLevel {
+  level: number
+  minSeconds: number
+  maxSeconds: number
+}
+
+export function defaultMuteLevels(): MuteLevel[] {
+  return [
+    { level: 1, minSeconds: 60, maxSeconds: 600 },
+    { level: 2, minSeconds: 600, maxSeconds: 3600 },
+    { level: 3, minSeconds: 3600, maxSeconds: 86400 },
+  ]
+}
+
+export interface GroupDiagnostics {
+  policy: AutomationPolicy
+  protocol: string
+  botRole: string
+  receiveMessages: string
+  joinRequestsReadable: boolean
+  issues: string[]
+}
+
 export interface AutomationPolicy {
   connectionId: string
   channelId: string
@@ -58,6 +81,9 @@ export interface AutomationPolicy {
   riskMuteLowSeconds: number
   riskMuteHighConfidence: number
   riskMuteHighSeconds: number
+  muteCommandEnabled: boolean
+  muteCommandLevels: MuteLevel[]
+  community: CommunitySettings
 }
 
 export interface AutomationPolicyOverride {
@@ -86,6 +112,9 @@ export interface AutomationPolicyOverride {
   riskMuteLowSeconds: number | null
   riskMuteHighConfidence: number | null
   riskMuteHighSeconds: number | null
+  muteCommandEnabled: boolean | null
+  muteCommandLevels: MuteLevel[] | null
+  community: CommunitySettings | null
 }
 
 export interface MediaJob {
@@ -98,6 +127,12 @@ export interface MediaJob {
   downloadUrl?: string
   error?: string
   commentError?: string
+  commentCount?: number
+  commentSent?: boolean
+  note?: string
+  originalBytes?: number
+  deliveredBytes?: number
+  deliveryType?: 'VIDEO' | 'FILE' | 'IMAGE'
   createdAt: number | string
 }
 
@@ -148,6 +183,9 @@ export const POLICY_OVERRIDE_FIELDS = [
   'riskMuteLowSeconds',
   'riskMuteHighConfidence',
   'riskMuteHighSeconds',
+  'muteCommandEnabled',
+  'muteCommandLevels',
+  'community',
 ] as const
 
 export type PolicyOverrideField = (typeof POLICY_OVERRIDE_FIELDS)[number]
@@ -179,6 +217,9 @@ export function emptyPolicy(connectionId = '', channelId = ''): AutomationPolicy
     riskMuteLowSeconds: 600,
     riskMuteHighConfidence: 90,
     riskMuteHighSeconds: 86400,
+    muteCommandEnabled: false,
+    muteCommandLevels: defaultMuteLevels(),
+    community: defaultCommunitySettings(),
   }
 }
 
@@ -189,6 +230,9 @@ export function completeOverride(policy: AutomationPolicy): AutomationPolicyOver
     rejectedAnswers: [...policy.rejectedAnswers],
     riskAlertAdminUserIds: [...policy.riskAlertAdminUserIds],
     riskAlertGroupChannelId: policy.riskAlertGroupChannelId ?? '',
+    muteCommandEnabled: policy.muteCommandEnabled ?? false,
+    muteCommandLevels: (policy.muteCommandLevels ?? defaultMuteLevels()).map(level => ({ ...level })),
+    community: { ...(policy.community ?? defaultCommunitySettings()) },
   }
 }
 
@@ -219,6 +263,9 @@ export function emptyOverride(connectionId = '', channelId = ''): AutomationPoli
     riskMuteLowSeconds: null,
     riskMuteHighConfidence: null,
     riskMuteHighSeconds: null,
+    muteCommandEnabled: null,
+    muteCommandLevels: null,
+    community: null,
   }
 }
 
@@ -249,5 +296,72 @@ export function policyFromOverride(override: AutomationPolicyOverride): Automati
     riskMuteLowSeconds: override.riskMuteLowSeconds ?? 600,
     riskMuteHighConfidence: override.riskMuteHighConfidence ?? 90,
     riskMuteHighSeconds: override.riskMuteHighSeconds ?? 86400,
+    muteCommandEnabled: override.muteCommandEnabled ?? false,
+    muteCommandLevels: override.muteCommandLevels ?? defaultMuteLevels(),
+    community: override.community ?? defaultCommunitySettings(),
   }
 }
+
+export type MediaPlatform = 'bilibili' | 'douyin'
+export interface MediaPlatformSession {
+  platform: MediaPlatform
+  status: 'UNCONFIGURED' | 'EMPTY' | 'EXPIRED' | 'PENDING' | 'SAVED'
+  message: string
+  expiresAt: number | string
+  screenshotUrl?: string
+}
+
+export interface CommunitySettings {
+  reportsEnabled: boolean
+  searchEnabled: boolean
+  retentionDays: number
+  reportCooldownSeconds: number
+  warningMuteThreshold: number
+  warningMuteSeconds: number
+  warningKickThreshold: number
+}
+export function defaultCommunitySettings(): CommunitySettings {
+  return { reportsEnabled: false, searchEnabled: false, retentionDays: 7, reportCooldownSeconds: 60, warningMuteThreshold: 0, warningMuteSeconds: 600, warningKickThreshold: 0 }
+}
+export interface ArchivedMessage {
+  id: string
+  connectionId: string
+  channelId: string
+  messageId: string
+  senderId: string
+  senderName: string
+  content: string
+  mentions: string[]
+  replyMessageId: string
+  receivedAt: string | number
+  category?: 'text' | 'image' | 'link' | 'other'
+  recalled?: boolean
+  recalledAt?: string | number
+  recalledBy?: string
+}
+export interface ArchivedMember {
+  id: string
+  name: string
+  messageCount: number
+  lastSeenAt: string | number
+  recalledCount: number
+}
+export interface CommunityReport {
+  id: string
+  connectionId: string
+  channelId: string
+  messageId: string
+  targetId: string
+  targetName: string
+  sourceContent: string
+  sourceReceivedAt: string | number
+  status: 'PENDING' | 'CONFIRMED' | 'DISMISSED' | 'REVOKED'
+  reporterCount: number
+  reporters: { userId: string, name: string, reason: string, at: string | number }[]
+  createdAt: string | number
+  history: { action: string, operatorId: string, note: string, at: string | number }[]
+  notification: { status: string, deliveries: { recipient: string, success: boolean, message: string }[] }
+  action: { status: string, kind?: string, seconds?: string | number, message: string }
+}
+export interface CommunityQuery { connectionId: string, channelId: string, page?: number, size?: number, keyword?: string, senderId?: string, mentionedUserId?: string, status?: string, messageId?: string, category?: string, recalled?: string }
+export interface CommunityReview { connectionId: string, channelId: string, id: string, action: 'CONFIRM' | 'DISMISS' | 'REVOKE', note: string }

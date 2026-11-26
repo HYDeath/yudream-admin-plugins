@@ -80,7 +80,7 @@ const bundleFile = ref<File | null>(null)
 const bundleFileInput = ref<YdFilePickerInstance | null>(null)
 
 const registryColumns: TableColumn<NavigationPageInfo>[] = [
-  { id: 'title', header: '页面', minWidth: 150 },
+  { fixed: 'left', id: 'title', header: '页面', minWidth: 150 },
   { accessorKey: 'source', header: '来源', width: 90 },
   { id: 'route', header: '路由 / 标识', minWidth: 160 },
   { id: 'requiredPermission', header: '所需权限（随页面固定）', minWidth: 200 },
@@ -788,7 +788,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
             <YdLoadingOverlay :loading="model.loading"><YdResponsiveEnhancedTable
               :actions="rowActions"
 
-              
+
               table-root-class="max-w-full rounded-lg" table-class="min-w-[720px]"
               :columns="registryColumns"
               :data="model.navForm.pages"

@@ -21,6 +21,8 @@ final class AgentMessageStream implements PluginSseStream {
     private final List<Event> events = new ArrayList<>();
     private final List<Subscriber> subscribers = new ArrayList<>();
     private volatile boolean completed;
+    private volatile boolean cancelled;
+    private java.util.concurrent.CompletableFuture<?> pendingCall;
 
     AgentMessageStream(String streamId, String sessionId, Consumer<AgentMessageStream> task) {
         this(streamId, sessionId, task, Runnable::run);
@@ -72,6 +74,33 @@ final class AgentMessageStream implements PluginSseStream {
 
     synchronized boolean isCompleted() { return completed; }
     String sessionId() { return sessionId; }
+
+    synchronized void cancel() {
+        if (completed) return;
+        cancelled = true;
+        if (pendingCall != null) pendingCall.cancel(true);
+        publish("message.cancelled", payload());
+        complete();
+    }
+
+    synchronized void requireActive() {
+        if (cancelled) throw new java.util.concurrent.CancellationException("Agent 生成已停止");
+    }
+
+    synchronized void whileActive(Runnable action) {
+        requireActive();
+        action.run();
+    }
+
+    <T> T await(java.util.concurrent.CompletableFuture<T> call) {
+        synchronized (this) {
+            if (cancelled) call.cancel(true);
+            requireActive();
+            pendingCall = call;
+        }
+        try { return call.join(); }
+        finally { synchronized (this) { if (pendingCall == call) pendingCall = null; } }
+    }
 
     private void fail(Throwable error) {
         publish("message.error", payload("message", safeMessage(error)));

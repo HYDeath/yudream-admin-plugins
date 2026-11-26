@@ -9,8 +9,14 @@ public record MinecraftServerSaveRequest(
         Boolean enabled,
         Integer sort,
         List<Endpoint> endpoints,
-        List<Season> seasons
+        List<Season> seasons,
+        Boolean testServer
 ) {
+
+    public MinecraftServerSaveRequest(String id, String name, String descriptionMarkdown, Boolean enabled, Integer sort,
+                                  List<Endpoint> endpoints, List<Season> seasons) {
+        this(id, name, descriptionMarkdown, enabled, sort, endpoints, seasons, null);
+    }
 
     public record Endpoint(
             String id,

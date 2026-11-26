@@ -21,6 +21,33 @@ function useSdk(): PluginMobileSdk {
 
 const API = '/api/plugins/mc-wiki';
 
+/**
+ * 渲染资产版本号（renderGen），拼进图标地址做缓存失效。
+ * 进程内只取一次：移动端瀑布流每张图都要拼 &v=，逐卡片请求会让首屏变慢。
+ */
+let renderGenCache: string | null = null;
+let renderGenPending: Promise<string> | null = null;
+function useRenderGen(sdk: PluginMobileSdk): string {
+  const [gen, setGen] = useState(renderGenCache ?? '');
+  useEffect(() => {
+    if (renderGenCache !== null) return;
+    if (!renderGenPending) {
+      renderGenPending = sdk.api
+        .request<{ updated?: boolean; updatedAt?: string | number }>(`${API}/public/renders`)
+        .then((res) => (res?.updated && res.updatedAt ? String(res.updatedAt) : ''))
+        .catch(() => '')
+        .finally(() => { renderGenPending = null; });
+    }
+    let alive = true;
+    void renderGenPending!.then((value) => {
+      renderGenCache = value;
+      if (alive) setGen(value);
+    });
+    return () => { alive = false; };
+  }, [sdk]);
+  return gen;
+}
+
 interface WikiItemRow {
   version: string;
   namespacedId: string;
@@ -64,6 +91,7 @@ function WikiHome({ onOpenItem }: { onOpenItem: (row: WikiItemRow) => void }) {
   useEffect(() => sdk.navigation?.setTitle('物品图鉴'), [sdk]);
   const t = sdk.theme;
   const c = t.colors;
+  const gen = useRenderGen(sdk);
   const [keyword, setKeyword] = useState('');
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState('');
@@ -162,7 +190,7 @@ function WikiHome({ onOpenItem }: { onOpenItem: (row: WikiItemRow) => void }) {
             })}
           >
             <Image
-              source={{ uri: `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(it.namespacedId)}&version=${encodeURIComponent(it.version)}&size=96` }}
+              source={{ uri: `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(it.namespacedId)}&version=${encodeURIComponent(it.version)}&size=96${gen ? `&v=${encodeURIComponent(gen)}` : ''}` }}
               style={{ width: 44, height: 44, borderRadius: t.radii.sm, backgroundColor: c.fillHover }}
               resizeMode="contain"
             />
@@ -276,7 +304,8 @@ function RecipeGrid({ recipe, onOpenItem }: { recipe: WikiRecipe; onOpenItem: (n
   const t = sdk.theme;
   const c = t.colors;
   const grid: string[] = recipeGridOf(recipe);
-  const iconUri = (id: string) => `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(id)}&size=48`;
+  const gen = useRenderGen(sdk);
+  const iconUri = (id: string) => `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(id)}&size=48${gen ? `&v=${encodeURIComponent(gen)}` : ''}`;
   const cell = (id: string, row: number, col: number) => {
     if (!id) {
       return (
@@ -337,6 +366,7 @@ function WikiItemPage({ row, onOpenItem }: { row: WikiItemRow; onOpenItem: (r: W
   const sdk = useSdk();
   const t = sdk.theme;
   const itemId = encodeURIComponent(row.namespacedId);
+  const gen = useRenderGen(sdk);
   const [copied, setCopied] = useState('');
   const { data, loading, error, reload } = useResource<ItemDetail>(
     () => sdk.api.request<ItemDetail>(`${API}/public/items/${itemId}?version=${encodeURIComponent(row.version)}`),
@@ -355,7 +385,7 @@ function WikiItemPage({ row, onOpenItem }: { row: WikiItemRow; onOpenItem: (r: W
           <Card>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
               <Image
-                source={{ uri: `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(item.namespacedId)}&version=${encodeURIComponent(item.version)}&size=144` }}
+                source={{ uri: `${sdk.baseUrl}${API}/public/icon?id=${encodeURIComponent(item.namespacedId)}&version=${encodeURIComponent(item.version)}&size=144${gen ? `&v=${encodeURIComponent(gen)}` : ''}` }}
                 style={{ width: 64, height: 64, borderRadius: t.radii.md, backgroundColor: t.colors.fillHover }}
                 resizeMode="contain"
               />

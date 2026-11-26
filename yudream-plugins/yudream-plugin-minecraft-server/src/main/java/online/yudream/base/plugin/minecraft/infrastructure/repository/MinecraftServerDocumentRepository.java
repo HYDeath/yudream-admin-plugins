@@ -222,6 +222,7 @@ public class MinecraftServerDocumentRepository implements MinecraftServerReposit
         document.put("name", server.name());
         document.put("descriptionMarkdown", server.descriptionMarkdown());
         document.put("enabled", server.enabled());
+        document.put("testServer", server.testServer());
         document.put("sort", server.sort());
         document.put("endpoints", server.endpoints().stream().map(this::endpointDocument).toList());
         document.put("seasons", server.seasons().stream().map(this::seasonDocument).toList());
@@ -585,7 +586,8 @@ public class MinecraftServerDocumentRepository implements MinecraftServerReposit
                 seasons,
                 toMap(document.get("map")),
                 number(document, "createdAt", 0L),
-                number(document, "updatedAt", 0L)
+                number(document, "updatedAt", 0L),
+                bool(document, "testServer", false)
         );
     }
 

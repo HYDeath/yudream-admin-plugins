@@ -228,7 +228,7 @@ import java.util.List;
 public class McpanelPlugin implements YuDreamPlugin {
 
     public static final String CODE = "mcpanel";
-    public static final String VERSION = "0.24.0";
+    public static final String VERSION = "1.0.0";
 
     public static final String VIEW_PERMISSION = "plugin:mcpanel:view";
     public static final String USE_PERMISSION = "plugin:mcpanel:use";
@@ -528,7 +528,8 @@ public class McpanelPlugin implements YuDreamPlugin {
                     modpackService::inspect);
             context.onDispose(modpackUploadService::close);
 
-            context.registerHttpController(new McpanelAdminController(
+            var mcpControllers = new java.util.ArrayList<Object>();
+            mcpControllers.add(new McpanelAdminController(
                     new McpanelHttpFacade(nodeService, enrollService, framework.security())));
             var playersService = new online.yudream.base.plugin.mcpanel.application.service.InstancePlayersService(
                     instanceService, nodeRepository);
@@ -572,7 +573,7 @@ public class McpanelPlugin implements YuDreamPlugin {
                     (nodeId, method, payload) -> finalManager.call(nodeId, method, payload), auditRecorder);
             var cePackages = new online.yudream.base.plugin.mcpanel.application.service.CeResourcePackageService(deploymentService);
             context.onDispose(() -> { deploymentService.close(); cePackages.close(); });
-            context.registerHttpController(new online.yudream.base.plugin.mcpanel.interfaces.controller.McpanelDeploymentController(
+            mcpControllers.add(new online.yudream.base.plugin.mcpanel.interfaces.controller.McpanelDeploymentController(
                     new online.yudream.base.plugin.mcpanel.interfaces.http.InstanceDeploymentFacade(deploymentService, cePackages, framework.security())));
             // 子服软链接同步（Tier A：zip → 面板中转 → 解压覆盖，全部复用现有节点通道）。
             var syncLinkService = new online.yudream.base.plugin.mcpanel.application.service.SyncLinkService(
@@ -592,7 +593,7 @@ public class McpanelPlugin implements YuDreamPlugin {
                     auditRecorder,
                     mapper);
             instanceService.attachTrashSink(trashService::record);
-            context.registerHttpController(new online.yudream.base.plugin.mcpanel.interfaces.controller.McpanelTrashController(
+            mcpControllers.add(new online.yudream.base.plugin.mcpanel.interfaces.controller.McpanelTrashController(
                     trashService, framework.security()));
             // 实例状态展示口径唯一来源：stats 快照优先、DB 回退（列表/详情/总览共用）。
             var stateResolver = new online.yudream.base.plugin.mcpanel.application.service.InstanceStateResolver(
@@ -621,18 +622,18 @@ public class McpanelPlugin implements YuDreamPlugin {
                     }, proxyGroupService, installTracker, stateResolver);
             // 事件任务自动启动成功后同样重挂输出泵（实例停止时节点回收泵）。
             eventTaskService.setOutputReattachListener(instanceFacade::reattachOutput);
-            context.registerHttpController(new McpanelInstanceController(instanceFacade));
-            context.registerHttpController(new McpanelAdminController2(
+            mcpControllers.add(new McpanelInstanceController(instanceFacade));
+            mcpControllers.add(new McpanelAdminController2(
                     templateService, settingsService, contributionService, artifactStoreService,
                     link, framework.security()));
             var nodeOpsFacade = new online.yudream.base.plugin.mcpanel.interfaces.http.NodeOpsFacade(
                     nodeRepository, manager,
                     (n, eventType, matchKey, matchValue) -> finalBus.openFiltered(n, eventType, matchKey, matchValue),
                     auditRecorder);
-            context.registerHttpController(new McpanelNodeOpsController(nodeOpsFacade, framework.security()));
-            context.registerHttpController(new McpanelDockerImageController(
+            mcpControllers.add(new McpanelNodeOpsController(nodeOpsFacade, framework.security()));
+            mcpControllers.add(new McpanelDockerImageController(
                     dockerImageService, framework.security()));
-            context.registerHttpController(new McpanelCoreController(
+            mcpControllers.add(new McpanelCoreController(
                     coreDownloadService, framework.security()));
             // 启动器 P2P 会话（M6）：面板即 rendezvous——校验/票据/候选中继；玩家流量不经面板。
             var p2pSessionService = new online.yudream.base.plugin.mcpanel.application.service.P2PSessionService(
@@ -657,7 +658,7 @@ public class McpanelPlugin implements YuDreamPlugin {
                     },
                     auditRecorder);
             context.onDispose(p2pSessionService::close);
-            context.registerHttpController(new McpanelP2pController(p2pSessionService, framework.security()));
+            mcpControllers.add(new McpanelP2pController(p2pSessionService, framework.security()));
             // 向启动器适配器贡献 P2P 直连能力（YAP §6.12 扩展点）：适配器只聚合、不依赖面板，
             // 因此不会与「business → adapter」的贡献方向成环（宿主会拒绝环上的可选依赖）。
             registerYmclP2p(context, p2pSessionService, domainService);
@@ -746,12 +747,6 @@ public class McpanelPlugin implements YuDreamPlugin {
                             return instanceService.files(scopeKey, instanceId, "write", args);
                         }
                     });
-            // 平台 MCP 服务器（宿主能力 mcp-server）的 mcpanel 工具模块：把实例管理/
-            // 文件/配置/备份能力注册为 AI 工具，宿主 MCP 端点按调用者权限暴露与鉴权。
-            for (online.yudream.base.plugin.spi.system.ai.PluginAiTool mcpTool
-                    : online.yudream.base.plugin.mcpanel.application.mcp.McpanelMcpTools.create(instanceService, serverConfigService)) {
-                context.registerAiTool(mcpTool);
-            }
             // 联动状态心跳：minecraft-server 用「面板确认实例在运行」兜底线路探测不可达
             // （面板与节点同机的 NAT 回环），回推必须周期性刷新才持续有效；顺带回推
             // server.properties 的 max-players，ping 不可达时人数仍能按「在线/上限」展示。
@@ -775,7 +770,7 @@ public class McpanelPlugin implements YuDreamPlugin {
             // 大文件分片上传任务：浏览器分片直传面板，面板经 uploadOp 流式中转节点。
             var uploadTaskService = new online.yudream.base.plugin.mcpanel.application.service.UploadTaskService(
                     instanceService::uploadOp);
-            context.registerHttpController(new McpanelOpsController(
+            mcpControllers.add(new McpanelOpsController(
                     overviewService, scheduleService, serverConfigService, instanceService,
                     new online.yudream.base.plugin.mcpanel.application.service.ModrinthService(settingsService, VERSION),
                     new online.yudream.base.plugin.mcpanel.application.service.AuditQueryService(context.documents(),
@@ -793,6 +788,15 @@ public class McpanelPlugin implements YuDreamPlugin {
                     uploadTaskService,
                     modpackUploadService,
                     framework.security()));
+            // 所有网页操作与 MCP 共用边界、权限和身份；旧工具保留参数兼容。
+            mcpControllers.forEach(context::registerHttpController);
+            var allMcpTools = online.yudream.base.plugin.mcpanel.interfaces.mcp.McpanelMcpRegistry.create(
+                    mcpControllers, online.yudream.base.plugin.mcpanel.application.mcp.McpanelMcpTools.create(
+                            instanceService, serverConfigService));
+            for (var mcpTool : online.yudream.base.plugin.mcpanel.interfaces.mcp.McpanelMcpModules.create(
+                    allMcpTools, System.getenv("YUDREAM_MCPANEL_MCP_MODE"))) {
+                context.registerAiTool(mcpTool);
+            }
             context.onDispose(scheduleService::stop);
             context.onDispose(uploadTaskService::close);
             context.onDispose(eventTaskService::close);

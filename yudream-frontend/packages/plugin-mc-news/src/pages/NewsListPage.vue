@@ -3,7 +3,7 @@ import type { ActionMenuItem, SearchConfig, SearchFieldConfig, SearchOptionsSour
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { NewsArticleView, NewsSourceView, PollStatusView } from '../types'
 
-import { YdAction, YdButton, YdDynamicSearchForm, YdIcon, YdLoadingOverlay, YdPagination, YdResponsiveEnhancedTable, YdStat, YdStats, YdSwitch, YdTablePageLayout, YdTag, useYdModal, useYdToast } from '@yudream/components'
+import { YdAction, YdButton, YdDynamicSearchForm, YdLoadingOverlay, YdPagination, YdResponsiveEnhancedTable, YdStat, YdStats, YdSwitch, YdTablePageLayout, YdTag, useYdModal, useYdToast } from '@yudream/components'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { createMcNewsApi } from '../api/mc-news-api'
 import ClearNewsModal from '../components/ClearNewsModal.vue'
@@ -38,8 +38,8 @@ const canClear = computed(() => pager.total > 0 || seenCount.value > 0 || pendin
 let statusTimer: number | undefined
 
 const columns: TableColumn<NewsArticleView>[] = [
+  { fixed: 'left', id: 'title', header: '新闻', minWidth: 320 },
   { accessorKey: 'discoveredAtLabel', header: '发现时间', width: 150 },
-  { id: 'title', header: '新闻', minWidth: 320 },
   { accessorKey: 'sourceName', header: '来源', width: 170 },
   { accessorKey: 'category', header: '分类', width: 100 },
   { accessorKey: 'pushedAtLabel', header: '推送时间', width: 150, defaultHidden: true },

@@ -28,7 +28,7 @@ public class AiChatbotMemoryProfileService {
     public AiChatbotMemoryProfileService(PluginDocumentStore documents) { this.documents = documents; }
     public AiChatbotMemoryProfilePage page(int page, int size) { return new AiChatbotMemoryProfilePage(documents.findAll(COLLECTION, Math.max(1, page), Math.clamp(size, 1, 100)).stream().map(this::profile).toList(), documents.count(COLLECTION)); }
     public AiChatbotMemoryProfile get(String id) { return documents.findById(COLLECTION, require(id)).map(this::profile).orElseThrow(() -> new IllegalArgumentException("画像不存在")); }
-    public AiChatbotMemoryProfile update(AiChatbotMemoryProfileUpdateRequest value) {
+    public synchronized AiChatbotMemoryProfile update(AiChatbotMemoryProfileUpdateRequest value) {
         if (value == null) throw new IllegalArgumentException("画像无效");
         validateEditable(value.summary(), value.tags(), value.facts());
         AiChatbotMemoryProfile current = get(value.id());
@@ -39,7 +39,8 @@ public class AiChatbotMemoryProfileService {
         return updated;
     }
     /** Merges a parsed AI analysis into the profile; approved administrator facts are never overwritten or removed. */
-    public AiChatbotMemoryProfile applyAnalysis(String id, AiChatbotProfileAnalysis analysis) {
+    public AiChatbotMemoryProfile applyAnalysis(String id, AiChatbotProfileAnalysis analysis) { return applyAnalysis(id, analysis, System.currentTimeMillis()); }
+    public synchronized AiChatbotMemoryProfile applyAnalysis(String id, AiChatbotProfileAnalysis analysis, long evidenceThrough) {
         if (analysis == null) throw new IllegalArgumentException("分析结果无效");
         AiChatbotMemoryProfile current = get(id);
         long now = System.currentTimeMillis();
@@ -72,21 +73,24 @@ public class AiChatbotMemoryProfileService {
                 analysis.personality().isBlank() ? current.personality() : analysis.personality(),
                 analysis.interactionStyle().isBlank() ? current.interactionStyle() : analysis.interactionStyle(),
                 List.copyOf(tags),
-                List.copyOf(facts), current.observedMessageCount(), current.replyTriggeredCount(), current.replyCompletedCount(), current.replyFailedCount(), current.lastActivityAt(), now, now);
+                List.copyOf(facts), current.observedMessageCount(), current.replyTriggeredCount(), current.replyCompletedCount(), current.replyFailedCount(), current.lastActivityAt(), evidenceThrough, now);
         saveInternal(updated);
         return updated;
     }
     /** Returns bounded user-word observations, newest first; never contains AI output. */
     public List<AiChatbotProfileObservation> observations(String id) { List<AiChatbotProfileObservation> rows = new ArrayList<>(observationRows(require(id))); return rows.reversed(); }
-    public AiChatbotMemoryProfile enabled(String id, boolean enabled) { AiChatbotMemoryProfile current = get(id); AiChatbotMemoryProfile updated = copy(current, enabled, current.observedMessageCount(), current.replyTriggeredCount(), current.replyCompletedCount(), current.replyFailedCount(), current.lastActivityAt()); saveInternal(updated); return updated; }
-    public void delete(String id) { documents.delete(COLLECTION, require(id)); documents.delete(OBSERVATION_COLLECTION, require(id)); }
+    public synchronized AiChatbotMemoryProfile enabled(String id, boolean enabled) { AiChatbotMemoryProfile current = get(id); AiChatbotMemoryProfile updated = copy(current, enabled, current.observedMessageCount(), current.replyTriggeredCount(), current.replyCompletedCount(), current.replyFailedCount(), current.lastActivityAt()); saveInternal(updated); return updated; }
+    public synchronized void delete(String id) { documents.delete(COLLECTION, require(id)); documents.delete(OBSERVATION_COLLECTION, require(id)); }
     public AiChatbotMemoryProfile find(String connectionId, String channelId, String userId) { return documents.findById(COLLECTION, id(connectionId, channelId, userId)).map(this::profile).orElse(null); }
     /** Persists the existing profile-only recent-message fact plus a bounded truncated observation of the user's own words. */
-    public void observe(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String content) { updateActivity(connectionId, channelId, userId, platformUserId, nickname, avatar, content, 1, 0, 0, 0); }
-    public void recordReply(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String outcome) { if (userId == null || userId.isBlank()) return; updateActivity(connectionId, channelId, userId, platformUserId, nickname, avatar, null, 0, 1, "COMPLETED".equals(outcome) ? 1 : 0, "FAILED".equals(outcome) ? 1 : 0); }
+    public void observe(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String content) { updateActivity(connectionId, channelId, userId, platformUserId, nickname, avatar, content, 1, 0, 0, 0, ""); }
+    public void observe(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String content, String messageId) {
+        updateActivity(connectionId, channelId, userId, platformUserId, nickname, avatar, content, 1, 0, 0, 0, messageId);
+    }
+    public void recordReply(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String outcome) { if (userId == null || userId.isBlank()) return; updateActivity(connectionId, channelId, userId, platformUserId, nickname, avatar, null, 0, 1, "COMPLETED".equals(outcome) ? 1 : 0, "FAILED".equals(outcome) ? 1 : 0, ""); }
     public static String id(String connectionId, String channelId, String userId) { return require(connectionId) + ":" + require(channelId) + ":" + require(userId); }
 
-    private void updateActivity(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String content, long observed, long triggered, long completed, long failed) {
+    private synchronized void updateActivity(String connectionId, String channelId, String userId, String platformUserId, String nickname, String avatar, String content, long observed, long triggered, long completed, long failed, String messageId) {
         if (userId == null || userId.isBlank()) return;
         AiChatbotMemoryProfile current = find(connectionId, channelId, userId); long now = System.currentTimeMillis();
         List<AiChatbotMemoryFact> facts = current == null ? new ArrayList<>() : new ArrayList<>(current.facts());
@@ -95,15 +99,15 @@ public class AiChatbotMemoryProfileService {
         String safeAvatar = safe(avatar, 500);
         if (current == null) saveInternal(new AiChatbotMemoryProfile(id(connectionId, channelId, userId), require(connectionId), require(channelId), require(userId), safe(platformUserId, 100), safe(nickname, MAX_NICKNAME_LENGTH), safeAvatar, true, "", "", "", List.of(), facts, observed, triggered, completed, failed, now, 0, now));
         else saveInternal(new AiChatbotMemoryProfile(current.id(), current.connectionId(), current.channelId(), current.userId(), current.platformUserId(), current.nickname(), safeAvatar.isBlank() ? current.avatar() : safeAvatar, current.enabled(), current.summary(), current.personality(), current.interactionStyle(), current.tags(), facts, current.observedMessageCount() + observed, current.replyTriggeredCount() + triggered, current.replyCompletedCount() + completed, current.replyFailedCount() + failed, now, current.lastAnalyzedAt(), System.currentTimeMillis()));
-        if (hasContent) recordObservation(id(connectionId, channelId, userId), content, now);
+        if (hasContent) recordObservation(id(connectionId, channelId, userId), content, now, messageId);
     }
-    private void recordObservation(String profileId, String content, long occurredAt) {
+    private void recordObservation(String profileId, String content, long occurredAt, String messageId) {
         List<AiChatbotProfileObservation> rows = new ArrayList<>(observationRows(profileId));
-        rows.add(new AiChatbotProfileObservation(safe(content.replaceAll("\\s+", " ").trim(), MAX_OBSERVATION_LENGTH), occurredAt));
+        rows.add(new AiChatbotProfileObservation(safe(content.replaceAll("\\s+", " ").trim(), MAX_OBSERVATION_LENGTH), occurredAt, messageId));
         if (rows.size() > MAX_OBSERVATIONS) rows = new ArrayList<>(rows.subList(rows.size() - MAX_OBSERVATIONS, rows.size()));
-        documents.save(OBSERVATION_COLLECTION, profileId, Map.of("id", profileId, "observations", rows.stream().map(row -> Map.of("content", row.content(), "occurredAt", row.occurredAt())).toList()));
+        documents.save(OBSERVATION_COLLECTION, profileId, Map.of("id", profileId, "observations", rows.stream().map(row -> Map.of("content", row.content(), "occurredAt", row.occurredAt(), "messageId", row.messageId())).toList()));
     }
-    private List<AiChatbotProfileObservation> observationRows(String profileId) { Object raw = documents.findById(OBSERVATION_COLLECTION, profileId).map(doc -> doc.get("observations")).orElse(List.of()); List<AiChatbotProfileObservation> rows = new ArrayList<>(); if (raw instanceof List<?> list) for (Object item : list) if (item instanceof Map<?, ?> map) rows.add(new AiChatbotProfileObservation(String.valueOf(map.get("content")), longValue(map.get("occurredAt")))); return rows; }
+    private List<AiChatbotProfileObservation> observationRows(String profileId) { Object raw = documents.findById(OBSERVATION_COLLECTION, profileId).map(doc -> doc.get("observations")).orElse(List.of()); List<AiChatbotProfileObservation> rows = new ArrayList<>(); if (raw instanceof List<?> list) for (Object item : list) if (item instanceof Map<?, ?> map) rows.add(new AiChatbotProfileObservation(String.valueOf(map.get("content")), longValue(map.get("occurredAt")), map.get("messageId") == null ? "" : String.valueOf(map.get("messageId")))); return rows; }
     private void saveInternal(AiChatbotMemoryProfile value) { validateStored(value); documents.save(COLLECTION, value.id(), document(value)); }
     private AiChatbotMemoryProfile copy(AiChatbotMemoryProfile current, boolean enabled, long observed, long triggered, long completed, long failed, long lastActivityAt) { return new AiChatbotMemoryProfile(current.id(), current.connectionId(), current.channelId(), current.userId(), current.platformUserId(), current.nickname(), current.avatar(), enabled, current.summary(), current.personality(), current.interactionStyle(), current.tags(), current.facts(), observed, triggered, completed, failed, lastActivityAt, current.lastAnalyzedAt(), System.currentTimeMillis()); }
     private AiChatbotMemoryProfile profile(Map<String, Object> doc) { String id = text(doc, "id"); List<AiChatbotMemoryFact> facts = new ArrayList<>(); Object rawFacts = doc.get("facts"); if (rawFacts instanceof List<?> rows) for (Object row : rows) if (row instanceof Map<?, ?> map) facts.add(new AiChatbotMemoryFact(String.valueOf(map.get("key")), String.valueOf(map.get("value")), number(map.get("confidence")), Boolean.TRUE.equals(map.get("approved")), longValue(map.get("updatedAt")))); return new AiChatbotMemoryProfile(id, text(doc,"connectionId"), text(doc,"channelId"), text(doc,"userId"), text(doc,"platformUserId"), text(doc,"nickname"), text(doc,"avatar"), Boolean.TRUE.equals(doc.get("enabled")), text(doc,"summary"), text(doc,"personality"), text(doc,"interactionStyle"), strings(doc.get("tags")), facts, longValue(doc.get("observedMessageCount")), longValue(doc.get("replyTriggeredCount")), longValue(doc.get("replyCompletedCount")), longValue(doc.get("replyFailedCount")), longValue(doc.get("lastActivityAt")), longValue(doc.get("lastAnalyzedAt")), longValue(doc.get("updatedAt"))); }

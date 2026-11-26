@@ -18,8 +18,8 @@ const docTypes = ref<OfficeDocType[]>([])
 const wordTemplates = ref<WordTemplateOption[]>([])
 
 const columns: TableColumn<OfficeDocType>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', width: 160 },
   { accessorKey: 'code', header: '编码', width: 190 },
-  { accessorKey: 'name', header: '名称', width: 160 },
   { id: 'stage', header: '阶段', width: 140, enableSorting: false },
   { id: 'template', header: 'Word 模板', width: 200, enableSorting: false },
   { id: 'mappings', header: '映射数', width: 90, enableSorting: false },

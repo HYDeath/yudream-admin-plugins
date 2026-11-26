@@ -12,7 +12,7 @@ const toast = useYdToast()
 const confirm = useYdModal()
 
 const columns: TableColumn<UnionBan>[] = [
-  { id: 'name', header: '角色名', minWidth: 160 },
+  { fixed: 'left', id: 'name', header: '角色名', minWidth: 160 },
   { id: 'reason', header: '原因', minWidth: 240 },
   { id: 'source', header: '来源', width: 140 },
   { id: 'status', header: '状态', width: 100 },

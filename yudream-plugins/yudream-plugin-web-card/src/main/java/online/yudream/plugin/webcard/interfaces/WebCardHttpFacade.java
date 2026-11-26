@@ -19,6 +19,7 @@ public final class WebCardHttpFacade {
     public record DraftPreviewRequest(String siteId, String url, TemplateVersion version, Site site, ParseRules rules) { }
     public record PublishRequest(String versionId) { }
     public record AgentMessageRequest(String message) { }
+    public record SessionUpdateRequest(String title, Boolean pinned) { }
     public record ProposalUpdateRequest(Map<String, Object> plan) { }
     private final WebCardApplicationService app; private final AgentAuthoringService agents; private final FrameworkServices framework;
     public WebCardHttpFacade(WebCardApplicationService app, AgentAuthoringService agents, FrameworkServices framework) { this.app = app; this.agents = agents; this.framework = framework; }
@@ -57,10 +58,23 @@ public final class WebCardHttpFacade {
     public PluginHttpResponse retry(PluginHttpRequest r) { return PluginHttpResponse.ok(app.retry(path(r,2))); }
     public PluginHttpResponse sessions(PluginHttpRequest r) { return PluginHttpResponse.ok(agents.sessions(number(r,"page",1),number(r,"size",10))); }
     public PluginHttpResponse createSession(PluginHttpRequest r) { return PluginHttpResponse.ok(agents.create(JsonSupport.read(r.body(),AgentSession.class))); }
+    public PluginHttpResponse session(PluginHttpRequest r) {
+        String id = path(r, 2);
+        var result = new java.util.LinkedHashMap<String, Object>();
+        result.put("session", agents.session(id));
+        result.put("proposal", agents.pendingProposal(id));
+        result.put("streamId", agents.activeStream(id));
+        return PluginHttpResponse.ok(result);
+    }
+    public PluginHttpResponse updateSession(PluginHttpRequest r) {
+        SessionUpdateRequest input = JsonSupport.read(r.body(), SessionUpdateRequest.class);
+        return PluginHttpResponse.ok(agents.updateSession(path(r, 2), input.title(), input.pinned()));
+    }
     public PluginHttpResponse deleteSession(PluginHttpRequest r) { agents.delete(path(r,2)); return PluginHttpResponse.ok(Map.of("deleted",true)); }
     public PluginHttpResponse agentMessage(PluginHttpRequest r) { AgentMessageRequest request=JsonSupport.read(r.body(),AgentMessageRequest.class); return PluginHttpResponse.ok(agents.message(path(r,2),request.message())); }
     public PluginHttpResponse agentMessageStream(PluginHttpRequest r) { AgentMessageRequest request=JsonSupport.read(r.body(),AgentMessageRequest.class); return PluginHttpResponse.json(202, Map.of("streamId", agents.startMessage(path(r,2), request.message()))); }
     public PluginHttpResponse agentMessageEvents(PluginHttpRequest r) { return new PluginHttpResponse(200, Map.of("Cache-Control", "no-cache", "Connection", "keep-alive"), "text/event-stream", agents.stream(path(r,2)), false); }
+    public PluginHttpResponse cancelAgentMessage(PluginHttpRequest r) { agents.cancelStream(path(r, 2)); return PluginHttpResponse.ok(Map.of("cancelled", true)); }
     public PluginHttpResponse proposals(PluginHttpRequest r) { return PluginHttpResponse.ok(agents.proposals(number(r,"page",1),number(r,"size",10))); }
     public PluginHttpResponse updateProposal(PluginHttpRequest r) { ProposalUpdateRequest request=JsonSupport.read(r.body(), ProposalUpdateRequest.class); return PluginHttpResponse.ok(agents.update(path(r,2), request.plan())); }
     public PluginHttpResponse applyProposal(PluginHttpRequest r) { return PluginHttpResponse.ok(agents.apply(path(r,2))); }

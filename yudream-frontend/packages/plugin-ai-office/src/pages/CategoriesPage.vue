@@ -20,9 +20,9 @@ const schemas = ref<OfficeSchema[]>([])
 const directionLabel = (direction: string) => direction === 'income' ? '收入' : '支出'
 
 const columns: TableColumn<OfficeCategory>[] = [
-  { id: 'direction', header: '方向', width: 90, enableSorting: false },
+  { fixed: 'left', accessorKey: 'name', header: '名称', width: 180 },
   { accessorKey: 'code', header: '编码', width: 170 },
-  { accessorKey: 'name', header: '名称', width: 180 },
+  { id: 'direction', header: '方向', width: 90, enableSorting: false },
   { id: 'fields', header: '登记字段', minWidth: 240, enableSorting: false },
   { id: 'schemaCode', header: '扩展字段模型', width: 150, enableSorting: false },
   { accessorKey: 'sort', header: '排序', width: 80 },
@@ -183,7 +183,6 @@ function remove(category: OfficeCategory) {
           </template>
           <template #cell-schemaCode="{ row }">{{ row.original.schemaCode || '—' }}</template>
           <template #cell-enabled="{ row }">
-            <YdTag v-if="false" variant="outline" />
             {{ row.original.enabled ? '启用' : '停用' }}
           </template>
         </YdResponsiveEnhancedTable>

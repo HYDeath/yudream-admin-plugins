@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { QuestionBankPluginModel } from '../composables/useQuestionBankPlugin'
 import type { SessionSummary } from '../types'
-import { YdButton, YdDrawer, YdIcon, YdInput, YdPagination, YdSelect, YdTag, useYdModal, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdDrawer, YdIcon, YdInput, YdPagination, YdTag, useYdModal, YdResponsiveEnhancedTable } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import MarkdownPreview from '../components/MarkdownPreview.vue'
 import { formatTime, optionKey } from '../composables/utils'
@@ -125,19 +126,21 @@ const rowActions: ActionMenuItem<unknown>[] = [
   <div class="h-full min-h-0">
     <YdTablePageLayout title="练习记录">
       <template #search>
-        <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-          <YdInput v-model="model.adminRecordsFilters.keyword" class="w-full" placeholder="搜索用户昵称或 ID" clearable @keydown.enter="model.applyAdminRecordsFilters" @clear="model.applyAdminRecordsFilters" />
-          <YdSelect v-model="model.adminRecordsFilters.status" class="w-full" :options="statusOptions" @change="model.applyAdminRecordsFilters" />
-          <div class="flex items-center justify-end gap-2">
+        <YdListToolbar>
+          <template #search><YdInput v-model="model.adminRecordsFilters.keyword" placeholder="搜索用户昵称或 ID" clearable @keydown.enter="model.applyAdminRecordsFilters" @clear="model.applyAdminRecordsFilters" /></template>
+          <template #filters>
+            <YdFilterSelect width="100%" :min-width="0" v-model="model.adminRecordsFilters.status" :options="statusOptions" @change="model.applyAdminRecordsFilters" />
+          </template>
+          <template #actions>
             <YdButton variant="outline" @click="model.applyAdminRecordsFilters"><YdIcon name="i-ri:search-line" />查询</YdButton>
-          </div>
-        </div>
+          </template>
+        </YdListToolbar>
       </template>
     <template #table>
 <YdLoadingOverlay :loading="model.loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-      
+
       :columns="columns"
       :data="model.adminRecords"
       row-key="id"

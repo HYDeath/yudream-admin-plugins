@@ -2,7 +2,7 @@
 import type { ActionMenuItem, TableColumn, YdTablePageAction } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { DomainRecord } from '../types'
-import { YdAlert, YdButton, YdForm, YdFormItem, YdIcon, YdInput, YdLoadingOverlay, YdModal, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, useYdModal, useYdToast } from '@yudream/components'
+import { YdAlert, YdButton, YdForm, YdFormItem, YdInput, YdLoadingOverlay, YdModal, YdResponsiveEnhancedTable, YdSwitch, YdTablePageLayout, useYdModal, useYdToast } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import { createEduVerifyApi } from '../api/edu-verify-api'
 import { errorMessage, formatTime } from '../types'
@@ -24,7 +24,7 @@ const enabled = ref(true)
 const source = ref('CUSTOM')
 
 const columns: TableColumn<DomainRecord>[] = [
-  { accessorKey: 'domain', header: '域名', minWidth: 220 },
+  { fixed: 'left', accessorKey: 'domain', header: '域名', minWidth: 220 },
   { accessorKey: 'chineseName', header: '中文校名', minWidth: 160 },
   { accessorKey: 'englishName', header: '英文校名', minWidth: 240, defaultHidden: true },
   { id: 'enabled', header: '启用', width: 90 },

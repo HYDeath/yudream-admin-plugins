@@ -1,10 +1,15 @@
 package online.yudream.base.plugin.wallet.api;
 
+import online.yudream.base.plugin.wallet.api.payment.PluginPaymentCreateResult;
+import online.yudream.base.plugin.wallet.api.payment.PluginWalletRechargeRequest;
 import java.util.List;
 import java.util.Optional;
 
 public interface PluginWalletService {
     String MONEY_ASSET_CODE = "CNY";
+    default PluginPaymentCreateResult createRecharge(PluginWalletRechargeRequest request) {
+        throw new UnsupportedOperationException("Current wallet plugin does not support recharge creation.");
+    }
     List<PluginWalletAsset> assets();
     Optional<PluginWalletAsset> findAsset(String assetCode);
     PluginWalletAsset ensureAsset(PluginWalletAsset asset);

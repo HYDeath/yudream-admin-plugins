@@ -2,9 +2,10 @@
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { ManifestFileEntry, PackDoc, PackVersionSummary } from '../types'
-import { YdButton, YdDrawer, YdIcon, YdInput, YdModal, YdPagination, YdResponsiveEnhancedTable, YdTag, YdTextarea, useYdModal, useYdToast } from '@yudream/components'
+import { YdButton, YdFilePicker, YdDrawer, YdIcon, YdInput, YdModal, YdPagination, YdResponsiveEnhancedTable, YdTag, YdTextarea, useYdModal, useYdToast } from '@yudream/components'
 import type { ActionMenuItem, TableColumn } from '@yudream/components'
 import { computed, onMounted, reactive, ref } from 'vue'
+import { createYmclApi } from '../api/ymcl-api'
 import FilePreviewDrawer from '../components/FilePreviewDrawer.vue'
 import JsonViewDrawer from '../components/JsonViewDrawer.vue'
 import { useYmclAdapter } from '../composables/useYmclAdapter'
@@ -31,20 +32,20 @@ const detailLoading = ref(false)
 const editForm = reactive({ packId: '', name: '', description: '', icon: '', defaultChannel: '' })
 
 const packColumns: TableColumn<PackDoc>[] = [
+  { fixed: 'left', accessorKey: 'name', header: '名称', minWidth: 160 },
   { accessorKey: 'packId', header: '整合包 ID', minWidth: 180 },
-  { accessorKey: 'name', header: '名称', minWidth: 160 },
   { id: 'versionCount', header: '版本数', width: 90 },
   { id: 'latest', header: '最新版本', minWidth: 140 },
 ]
 
 const versionColumns: TableColumn<PackVersionSummary>[] = [
-  { accessorKey: 'version', header: '版本', minWidth: 140 },
+  { fixed: 'left', accessorKey: 'version', header: '版本', minWidth: 140 },
   { accessorKey: 'channel', header: '渠道', width: 100 },
   { id: 'releasedAt', header: '发布时间', width: 180 },
 ]
 
 const fileColumns: TableColumn<ManifestFileEntry>[] = [
-  { accessorKey: 'path', header: '文件路径', minWidth: 240 },
+  { fixed: 'left', accessorKey: 'path', header: '文件路径', minWidth: 240 },
   { accessorKey: 'sha512', header: 'sha512', width: 130 },
   { accessorKey: 'size', header: '大小', width: 100 },
   { accessorKey: 'policy', header: '策略', width: 100 },
@@ -136,7 +137,33 @@ async function openVersions(row: PackDoc) {
   }
 }
 
+const deltaFile = ref<File>()
+const deltaPath = ref('')
+const deltaVersion = ref('')
+const publishing = ref(false)
+function selectDelta(files: File[]) {
+  deltaFile.value = files[0]
+  if (files[0]) deltaPath.value = files[0].name.endsWith('.jar') ? 'mods/' + files[0].name : files[0].name
+}
+async function publishFile() {
+  const base = activeVersion.value
+  if (!base || !deltaFile.value || publishing.value) return
+  publishing.value = true
+  try {
+    await createYmclApi(props.sdk).publishFile(base.packId, base.version, deltaVersion.value.trim(), deltaPath.value.trim(), deltaFile.value, activeVersions.value.find(row => row.version === base.version)?.channel || 'stable', versionFiles.value.find(row => row.path === deltaPath.value.trim()))
+    toast.success('新版本已保存')
+    manifestDrawer.value = false
+    if (activePack.value) await openVersions(activePack.value)
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '发布失败')
+  } finally {
+    publishing.value = false
+  }
+}
 async function openManifest(row: PackVersionSummary) {
+  deltaFile.value = undefined
+  deltaVersion.value = ''
+  deltaPath.value = ''
   if (!activePack.value) {
     return
   }
@@ -147,7 +174,7 @@ async function openManifest(row: PackVersionSummary) {
     const doc = await model.rawGet<Record<string, unknown>>(
       `/mip/api/packs/${encodeURIComponent(activePack.value.packId)}/manifest/${encodeURIComponent(row.version)}`,
     )
-    versionDetail.value = doc
+    versionDetail.value = doc.manifest ? doc : { manifest: doc }
   }
   catch (error) {
     versionDetail.value = null
@@ -229,6 +256,7 @@ const fileActions: ActionMenuItem<ManifestFileEntry>[] = [
           <template #cell-name="{ row }">
             <div class="ymcl-pack-name">
               <span>{{ row.original.name || '-' }}</span>
+              <YdTag v-if="row.original.testOnly" variant="secondary">测试客户端 · 需授权</YdTag>
               <span v-if="row.original.description" class="ymcl-muted">{{ row.original.description }}</span>
             </div>
           </template>
@@ -332,6 +360,12 @@ const fileActions: ActionMenuItem<ManifestFileEntry>[] = [
   >
     <YdLoadingOverlay :loading="detailLoading"><div class="ymcl-drawer-body">
       <template v-if="versionDetail">
+        <section v-if="model.canPublish" aria-label="单文件更新">
+          <YdFilePicker label="选择更新文件" @select="selectDelta" />
+          <YdInput v-model="deltaPath" placeholder="实例内目标路径，如 mods/example.jar" />
+          <YdInput v-model="deltaVersion" placeholder="新版本号" />
+          <YdButton :loading="publishing" :disabled="!deltaFile || !deltaPath.trim() || !deltaVersion.trim()" @click="publishFile">发布单文件更新</YdButton>
+        </section>
         <div class="ymcl-action-row">
           <YdTag variant="secondary">不可变版本</YdTag>
           <YdTag variant="outline">{{ fileCount() }} 个文件 · {{ formatSize(totalSize()) }}</YdTag>

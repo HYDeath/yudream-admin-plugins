@@ -5,6 +5,7 @@ import type { AlipayOrder } from '../types'
 import { onMounted, reactive, ref } from 'vue'
 import { YdLoadingOverlay, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout } from '@yudream/components'
 import { createAlipayApi } from '../api/alipay-api'
+import { formatTime } from '../utils/time'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createAlipayApi(props.sdk)
@@ -32,10 +33,6 @@ const orderStatusColumn: StatusColumn<AlipayOrder> = {
     PAID: { label: '已支付', variant: 'default', tone: 'success' },
     CLOSED: { label: '已关闭', variant: 'secondary', tone: 'neutral' },
   },
-}
-
-function formatTime(value?: number) {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-'
 }
 
 async function load() {

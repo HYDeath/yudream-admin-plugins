@@ -39,10 +39,10 @@ function applySearch() {
 }
 
 const columns: TableColumn<UnionJoinEvent>[] = [
-  { accessorKey: 'recordedAt', header: '时间', width: 170 },
+  { fixed: 'left', accessorKey: 'profileName', header: '角色', minWidth: 140 },
   { accessorKey: 'direction', header: '方向', width: 110 },
   { accessorKey: 'siteCode', header: '对端站点', minWidth: 140 },
-  { accessorKey: 'profileName', header: '角色', minWidth: 140 },
+  { accessorKey: 'recordedAt', header: '时间', width: 170 },
   { id: 'server', header: 'serverId', minWidth: 200, defaultHidden: true, enableSorting: false },
 ]
 

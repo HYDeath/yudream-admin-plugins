@@ -79,13 +79,12 @@ async function copyServer(pack: InteropPackEntry) {
 onMounted(load)
 
 const columns: TableColumn<InteropPackEntry>[] = [
-  { accessorKey: 'name', header: '名称', minWidth: 150 },
+  { accessorKey: 'name', header: '名称', minWidth: 150, fixed: 'left' },
   { accessorKey: 'id', header: 'ID', minWidth: 140 },
   { id: 'source', header: '来源', width: 110 },
   { id: 'version', header: '版本', width: 200 },
   { id: 'artifact', header: '整合包', width: 100 },
   { accessorKey: 'serverAddress', header: '服务器', minWidth: 180 },
-  { id: 'copy', header: '', width: 80 },
 ]
 </script>
 
@@ -101,9 +100,6 @@ const columns: TableColumn<InteropPackEntry>[] = [
       <YdButton variant="outline" :loading="pulling" class="mr-2" @click="pullPeers">
         手动拉取友站
       </YdButton>
-      <YdButton :loading="state.loading" @click="load">
-        刷新
-      </YdButton>
     </template>
     <template #table>
       <YdAlert v-if="state.error" class="mb-3" variant="destructive" title="加载失败" :description="state.error" />
@@ -111,6 +107,7 @@ const columns: TableColumn<InteropPackEntry>[] = [
         <YdResponsiveEnhancedTable
           :columns="columns"
           :data="state.packs"
+          :actions="[{ label: '复制服务器地址', icon: 'morph:copy', onClick: copyServer }]"
           row-key="id"
           table-root-class="rounded-lg overflow-hidden"
           table-class="min-w-[820px]"
@@ -139,11 +136,7 @@ const columns: TableColumn<InteropPackEntry>[] = [
           <template #cell-serverAddress="{ row }">
             <span class="text-sm">{{ serverAddress(row.original) }}</span>
           </template>
-          <template #cell-copy="{ row }">
-            <YdButton variant="outline" size="sm" @click="copyServer(row.original)">
-              {{ state.copied === row.original.id ? '已复制' : '复制' }}
-            </YdButton>
-          </template>
+
         </YdResponsiveEnhancedTable>
       </YdLoadingOverlay>
     </template>

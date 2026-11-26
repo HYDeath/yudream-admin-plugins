@@ -86,6 +86,7 @@ grep -q 'not a stable SemVer' ci/verify-plugin-release-selection.sh \
 grep -q 'plugin_release_jar_version' ci/verify-plugin-release-selection.sh \
   || fail "release selection validator must read per-plugin versions from plugin.yml"
 require_pattern '^package:plugins:$' "plugin CI must keep package:plugins job"
+require_pattern 'yudream-frontend/packages/plugin-\*-mobile/dist-mobile/' "frontend build artifacts must carry current mobile remotes into plugin packaging"
 require_pattern 'PACKAGE_MAVEN_REPO' "plugin CI package job must use a dedicated clean Maven local repository"
 require_pattern 'sh ci/verify-plugin-jar-assets.sh' "plugin CI package job must verify plugin jar assets"
 require_pattern 'copy_final_plugin_jars "\$PWD" "\$PWD/dist/plugins"' "plugin CI package job must flatten final plugin jars into dist/plugins"
@@ -139,6 +140,7 @@ if grep -Eq 'NEXUS_(USERNAME|PASSWORD)|publish-plugin|verify-published' ci/verif
 fi
 
 echo "[verify-plugin-publish-pipeline] checking self-hosted market publication"
+require_pattern 'YUDREAM_MARKET_URL: "https://www.yudream.online"' "plugin CI must default to the official self-hosted market"
 require_pattern '^publish:market:$' "plugin CI must keep publish:market job"
 require_pattern 'sh ci/publish-to-market.sh' "plugin CI market job must upload selected jars via publish-to-market.sh"
 require_pattern 'resource_group: yudream-plugin-market' "market publication must use a serial resource_group"
@@ -150,6 +152,8 @@ grep -q 'YUDREAM_MARKET_API_KEY' ci/publish-to-market.sh \
   || fail "market publish must require YUDREAM_MARKET_API_KEY"
 grep -q 'X-API-Key' ci/publish-to-market.sh \
   || fail "market publish must authenticate with X-API-Key"
+grep -q -- '--resolve "\$YUDREAM_MARKET_RESOLVE"' ci/publish-to-market.sh \
+  || fail "market publish must support an optional TLS-preserving address override for internal runners"
 if grep -q 'example-plugin-\*\.jar' .gitlab-ci.yml ci/publish-to-market.sh; then
   fail "market publish must not hard-code example-plugin-*.jar"
 fi

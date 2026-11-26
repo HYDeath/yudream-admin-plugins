@@ -34,7 +34,7 @@ const emit = defineEmits<{
 }>()
 
 const columns: TableColumn<MaterialItemView>[] = [
-  { accessorKey: 'name', header: '子物料', minWidth: 180 },
+  { fixed: 'left', accessorKey: 'name', header: '子物料', minWidth: 180 },
   { id: 'type', header: '类型', width: 96 },
   { id: 'fileName', header: '当前文件', minWidth: 160 },
   { id: 'currentVersion', header: '版本', width: 76 },

@@ -29,7 +29,7 @@ const detailOpen = ref(false)
 const drawRule = ref({ categoryId: '', tag: '', type: '', count: '10' })
 
 const columns: TableColumn<QuestionView>[] = [
-  { id: 'content', header: '题干', minWidth: 260 },
+  { fixed: 'left', id: 'content', header: '题干', minWidth: 260 },
   { id: 'type', header: '题型', width: 90 },
   { id: 'category', header: '分类', width: 110 },
   { id: 'tags', header: '标签', minWidth: 120 },

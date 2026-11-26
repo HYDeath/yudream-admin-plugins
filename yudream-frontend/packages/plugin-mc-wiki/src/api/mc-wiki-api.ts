@@ -41,6 +41,8 @@ export function createMcWikiApi(sdk: YuDreamPluginSdk) {
     // 管理端：共享渲染资产
     renders: () => sdk.http.get<WikiRenderMeta>('/admin/renders'),
     updateRenders: () => sdk.http.post<{ jobId: string, streamId: string }>('/admin/renders/update', {}),
+    // 公开端：只要版本号（/admin/renders 需要管理权限，公开页拿不到）
+    publicRenders: () => sdk.http.get<{ updated: boolean, updatedAt?: number | string }>('/public/renders'),
     // 管理端：导入任务
     jobs: (page = 1, size = 20) => sdk.http.get<WikiPage<WikiJob>>(`/admin/jobs${query({ page, size })}`),
     job: (jobId: string) => sdk.http.get<WikiJob>(`/admin/jobs/${id(jobId)}`),

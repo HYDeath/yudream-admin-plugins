@@ -18,8 +18,8 @@ const detail = ref<PushLogView | null>(null)
 const detailOpen = ref(false)
 
 const columns: TableColumn<PushLogView>[] = [
+  { fixed: 'left', id: 'title', header: '新闻', minWidth: 280 },
   { accessorKey: 'createdAtLabel', header: '时间', width: 150 },
-  { id: 'title', header: '新闻', minWidth: 280 },
   { accessorKey: 'sourceName', header: '来源', width: 160 },
   { id: 'result', header: '结果', width: 100 },
 ]

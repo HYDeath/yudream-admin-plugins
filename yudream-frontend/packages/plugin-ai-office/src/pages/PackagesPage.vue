@@ -23,8 +23,8 @@ const packageOptions = () => [
 ]
 
 const columns: TableColumn<PrecheckRow>[] = [
+  { fixed: 'left', id: 'targetLabel', header: '目标', minWidth: 200, enableSorting: false },
   { id: 'docTypeName', header: '文档类型', width: 180, enableSorting: false },
-  { id: 'targetLabel', header: '目标', minWidth: 200, enableSorting: false },
   { id: 'status', header: '状态', width: 110, enableSorting: false },
   { id: 'filename', header: '产物', minWidth: 220, enableSorting: false },
 ]

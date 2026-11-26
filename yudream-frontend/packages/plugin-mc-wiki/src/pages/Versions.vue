@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { ActionMenuItem, StatusColumn, TableColumn } from '@yudream/components'
 import type { McWikiPluginModel } from '../composables/useMcWikiPlugin'
 import type { WikiJob, WikiVersionRow } from '../types'
-import { YdButton, YdCard, YdIcon, YdInput, YdPagination, YdResponsiveEnhancedTable, YdSelect, YdTag, useYdModal, useYdToast } from '@yudream/components'
+import { YdButton, YdCard, YdIcon, YdInput, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdModal, useYdToast } from '@yudream/components'
 import { onMounted, ref, watch } from 'vue'
 import JobLogModal from '../components/JobLogModal.vue'
 
@@ -144,17 +145,19 @@ onMounted(() => {
 <template>
   <YdTablePageLayout title="百科版本">
     <template #actions>
-      <YdButton variant="outline" :loading="model.loading" @click="model.refreshVersions"><YdIcon name="i-ri:refresh-line" />刷新清单</YdButton>
+      <YdButton variant="outline" :loading="model.loading" @click="model.refreshVersions"><YdIcon name="i-ri:download-cloud-2-line" />同步官方版本清单</YdButton>
     </template>
     <template #search>
-      <div class="yd-filter-grid" style="--yd-filter-columns: 3">
-        <YdInput v-model="model.versionFilters.keyword" placeholder="搜索版本号，如 1.12.2" clearable class="w-full" @keydown.enter="model.applyVersionFilters" @clear="model.applyVersionFilters" />
-        <YdSelect v-model="model.versionFilters.type" :options="typeOptions" class="w-full" @change="model.applyVersionFilters" />
-        <YdSelect v-model="model.versionFilters.status" :options="statusOptions" class="w-full" @change="model.applyVersionFilters" />
-        <div class="flex items-center justify-end gap-2">
+      <YdListToolbar>
+        <template #search><YdInput v-model="model.versionFilters.keyword" placeholder="搜索版本号，如 1.12.2" clearable @keydown.enter="model.applyVersionFilters" @clear="model.applyVersionFilters" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.versionFilters.type" :options="typeOptions" @change="model.applyVersionFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.versionFilters.status" :options="statusOptions" @change="model.applyVersionFilters" />
+        </template>
+        <template #actions>
           <YdButton variant="outline" @click="model.applyVersionFilters">查询</YdButton>
-        </div>
-      </div>
+        </template>
+      </YdListToolbar>
     </template>
     <template #table>
       <div class="flex h-full min-h-0 flex-col gap-3">
@@ -163,6 +166,9 @@ onMounted(() => {
             <YdIcon name="i-ri:image-2-line" class="text-2xl text-secondary-foreground/60" />
             <div class="flex min-w-0 flex-1 flex-col gap-1">
               <strong class="text-sm">共享渲染资产</strong>
+              <span v-if="model.renderMeta?.updated && model.renderMeta.publishedItems" class="text-xs text-secondary-foreground/60">
+                已发布图鉴 {{ model.renderMeta.publishedItems }} 条，其中 {{ model.renderMeta.uncovered ?? 0 }} 条暂无渲染图（显示文字首字）；本次写入 {{ model.renderMeta.written ?? 0 }} 个渲染图，跳过 {{ model.renderMeta.skipped ?? 0 }} 个非渲染条目
+              </span>
               <span v-if="model.renderMeta?.updated" class="text-xs text-secondary-foreground/60">
                 来源 Owen1212055/mc-assets（{{ model.renderMeta.commit }}，Minecraft {{ model.renderMeta.gameVersion || '未知' }}）·
                 物品渲染 {{ model.renderMeta.items }} · 生物渲染 {{ model.renderMeta.entitiesIsometric }} · 更新于 {{ formatTimestamp(model.renderMeta.updatedAt) }}

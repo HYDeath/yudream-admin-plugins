@@ -27,6 +27,16 @@ import java.util.Map;
 
 public class MinecraftServerHttpFacade {
 
+    private static PluginHttpResponse response(Object value) {
+        return new PluginHttpResponse(200, Map.of("Cache-Control", "private, no-store", "Vary", "Authorization, Cookie"),
+                "application/json", value, true);
+    }
+
+    private static PluginHttpResponse hiddenServer() {
+        return new PluginHttpResponse(404, Map.of("Cache-Control", "private, no-store"), "application/json",
+                Map.of("error", "server_not_found", "message", "服务器不存在"), false);
+    }
+
     private final MinecraftServerAppService appService;
     private final MinecraftBridgeService bridge;
     private final MinecraftServerWebAssembler assembler = new MinecraftServerWebAssembler();
@@ -39,56 +49,60 @@ public class MinecraftServerHttpFacade {
     public PluginHttpResponse userList(PluginHttpRequest request) {
         boolean refresh = boolQuery(request, "refresh", false);
         boolean closed = boolQuery(request, "closed", false);
-        var page = closed ? appService.archivedServers(page(request), size(request)) : appService.pageServers(false, refresh, page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        var page = appService.visibleServers(closed, refresh, page(request), size(request), request.principal());
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse adminList(PluginHttpRequest request) {
         boolean refresh = boolQuery(request, "refresh", false);
         var page = appService.pageServers(true, refresh, page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse archivedList(PluginHttpRequest request) {
-        var page = appService.archivedServers(page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        var page = appService.visibleServers(true, false, page(request), size(request), request.principal());
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse archivedDetail(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(appService.archivedDetail(pathSegment(request.path(), 2))));
+        if (!appService.canViewServer(pathSegment(request.path(), 2), request.principal())) return hiddenServer();
+        return response(assembler.toRes(appService.archivedDetail(pathSegment(request.path(), 2), request.principal())));
     }
 
     public PluginHttpResponse userDetail(PluginHttpRequest request) {
+        if (!appService.canViewServer(pathSegment(request.path(), 1), request.principal())) return hiddenServer();
         boolean closed = boolQuery(request, "closed", false);
-        return PluginHttpResponse.ok(assembler.toRes(closed ? appService.archivedDetail(pathSegment(request.path(), 1)) : appService.userDetail(pathSegment(request.path(), 1), boolQuery(request, "refresh", false))));
+        return response(assembler.toRes(closed ? appService.archivedDetail(pathSegment(request.path(), 1), request.principal()) : appService.userDetail(pathSegment(request.path(), 1), boolQuery(request, "refresh", false), request.principal())));
     }
 
     public PluginHttpResponse adminDetail(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(appService.detail(pathSegment(request.path(), 2), boolQuery(request, "refresh", false))));
+        return response(assembler.toRes(appService.detail(pathSegment(request.path(), 2), boolQuery(request, "refresh", false))));
     }
 
     public PluginHttpResponse saveMap(PluginHttpRequest request) {
         MinecraftServerMapSaveRequest body = JsonSupport.read(request.body(), MinecraftServerMapSaveRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.saveMap(pathSegment(request.path(), 2), body.fileId())));
+        return response(assembler.toRes(appService.saveMap(pathSegment(request.path(), 2), body.fileId())));
     }
 
     public PluginHttpResponse saveMapLink(PluginHttpRequest request) {
         MinecraftServerMapLinkRequest body = JsonSupport.read(request.body(), MinecraftServerMapLinkRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.saveMapLink(pathSegment(request.path(), 2), body.url(), body.originalName())));
+        return response(assembler.toRes(appService.saveMapLink(pathSegment(request.path(), 2), body.url(), body.originalName())));
     }
 
     public PluginHttpResponse setMapPublicAccess(PluginHttpRequest request) {
         MinecraftServerMapPublicAccessRequest body = JsonSupport.read(request.body(), MinecraftServerMapPublicAccessRequest.class);
         if (body.publicAccess() == null) throw new IllegalArgumentException("公开状态不能为空");
-        return PluginHttpResponse.ok(assembler.toRes(appService.setMapPublicAccess(pathSegment(request.path(), 2), body.publicAccess())));
+        return response(assembler.toRes(appService.setMapPublicAccess(pathSegment(request.path(), 2), body.publicAccess())));
     }
 
     public PluginHttpResponse deleteMap(PluginHttpRequest request) {
         appService.deleteMap(pathSegment(request.path(), 2));
-        return PluginHttpResponse.ok(Map.of("deleted", true));
+        return response(Map.of("deleted", true));
     }
 
-    public PluginHttpResponse publicMapDownload(PluginHttpRequest request) { return mapResponse(appService.downloadMap(pathSegment(request.path(), 1), true, true)); }
+    public PluginHttpResponse publicMapDownload(PluginHttpRequest request) {
+        if (!appService.canDownloadServer(pathSegment(request.path(), 1), request.principal())) return hiddenServer();
+        return mapResponse(appService.downloadMap(pathSegment(request.path(), 1), true, true)); }
     public PluginHttpResponse adminMapDownload(PluginHttpRequest request) { return mapResponse(appService.downloadMap(pathSegment(request.path(), 2), false, true)); }
 
     private PluginHttpResponse mapResponse(online.yudream.base.plugin.spi.system.storage.PluginStoredFile file) {
@@ -99,36 +113,37 @@ public class MinecraftServerHttpFacade {
 
     public PluginHttpResponse save(PluginHttpRequest request) {
         MinecraftServerSaveRequest body = JsonSupport.read(request.body(), MinecraftServerSaveRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.saveServer(assembler.toCmd(body))));
+        return response(assembler.toRes(appService.saveServer(assembler.toCmd(body))));
     }
 
     public PluginHttpResponse delete(PluginHttpRequest request) {
         appService.deleteServer(pathSegment(request.path(), 2));
-        return PluginHttpResponse.ok(Map.of("deleted", true));
+        return response(Map.of("deleted", true));
     }
 
     public PluginHttpResponse refreshStatus(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(appService.detail(pathSegment(request.path(), 2), true)));
+        return response(assembler.toRes(appService.detail(pathSegment(request.path(), 2), true)));
     }
 
     public PluginHttpResponse statusHistory(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(appService.statusHistory(pathSegment(request.path(), 1), longQuery(request, "since"), intQuery(request, "limit", 0)).stream()
+        if (!appService.canViewServer(pathSegment(request.path(), 1), request.principal())) return hiddenServer();
+        return response(appService.statusHistory(pathSegment(request.path(), 1), longQuery(request, "since"), intQuery(request, "limit", 0)).stream()
                 .map(assembler::toRes)
                 .toList());
     }
 
     public PluginHttpResponse economyStatus() {
-        return PluginHttpResponse.ok(Map.of("walletEnabled", appService.walletEnabled()));
+        return response(Map.of("walletEnabled", appService.walletEnabled()));
     }
 
     public PluginHttpResponse previewOpenSeason(PluginHttpRequest request) {
         MinecraftSeasonOpenRequest body = JsonSupport.read(request.body(), MinecraftSeasonOpenRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.previewOpenSeason(pathSegment(request.path(), 2), assembler.toCmd(body), userId(request))));
+        return response(assembler.toRes(appService.previewOpenSeason(pathSegment(request.path(), 2), assembler.toCmd(body), userId(request))));
     }
 
     public PluginHttpResponse bindSeasonModpack(PluginHttpRequest request) {
         MinecraftSeasonBindingRequest body = JsonSupport.read(request.body(), MinecraftSeasonBindingRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.bindSeasonModpack(
+        return response(assembler.toRes(appService.bindSeasonModpack(
                 pathSegment(request.path(), 2),
                 pathSegment(request.path(), 4),
                 new online.yudream.base.plugin.minecraft.application.cmd.MinecraftServerSaveCmd.ModpackBinding(
@@ -139,52 +154,53 @@ public class MinecraftServerHttpFacade {
 
     public PluginHttpResponse openSeason(PluginHttpRequest request) {
         MinecraftSeasonOpenRequest body = JsonSupport.read(request.body(), MinecraftSeasonOpenRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.openSeason(pathSegment(request.path(), 2), assembler.toCmd(body), userId(request))));
+        return response(assembler.toRes(appService.openSeason(pathSegment(request.path(), 2), assembler.toCmd(body), userId(request))));
     }
 
     public PluginHttpResponse rollbackSeason(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(appService.rollbackSeasonOperation(pathSegment(request.path(), 2), userId(request))));
+        return response(assembler.toRes(appService.rollbackSeasonOperation(pathSegment(request.path(), 2), userId(request))));
     }
 
     public PluginHttpResponse operations(PluginHttpRequest request) {
         var page = appService.operations(pathSegment(request.path(), 2), page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse myRecords(PluginHttpRequest request) {
+        if (!appService.canViewServer(pathSegment(request.path(), 2), request.principal())) return hiddenServer();
         var page = appService.userRecords(pathSegment(request.path(), 2), userId(request), page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse playerActivities(PluginHttpRequest request) {
         var page = appService.playerActivities(pathSegment(request.path(), 2), page(request), size(request));
-        return PluginHttpResponse.ok(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse playerJoin(PluginHttpRequest request) {
         MinecraftPlayerEventRequest body = JsonSupport.read(request.body(), MinecraftPlayerEventRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.recordJoin(reportServerId(request), assembler.toCmd(body))));
+        return response(assembler.toRes(appService.recordJoin(reportServerId(request), assembler.toCmd(body))));
     }
 
     public PluginHttpResponse playerQuit(PluginHttpRequest request) {
         MinecraftPlayerEventRequest body = JsonSupport.read(request.body(), MinecraftPlayerEventRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.recordQuit(reportServerId(request), assembler.toCmd(body))));
+        return response(assembler.toRes(appService.recordQuit(reportServerId(request), assembler.toCmd(body))));
     }
 
     public PluginHttpResponse playerAfkStart(PluginHttpRequest request) {
         MinecraftPlayerEventRequest body = JsonSupport.read(request.body(), MinecraftPlayerEventRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.recordAfkStart(reportServerId(request), assembler.toCmd(body))));
+        return response(assembler.toRes(appService.recordAfkStart(reportServerId(request), assembler.toCmd(body))));
     }
 
     public PluginHttpResponse playerAfkEnd(PluginHttpRequest request) {
         MinecraftPlayerEventRequest body = JsonSupport.read(request.body(), MinecraftPlayerEventRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.recordAfkEnd(reportServerId(request), assembler.toCmd(body))));
+        return response(assembler.toRes(appService.recordAfkEnd(reportServerId(request), assembler.toCmd(body))));
     }
 
     public PluginHttpResponse playerSnapshot(PluginHttpRequest request) {
         MinecraftPlayerSnapshotRequest body = JsonSupport.read(request.body(), MinecraftPlayerSnapshotRequest.class);
         int onlinePlayers = appService.reconcilePlayerSnapshot(reportServerId(request), assembler.toCmd(body));
-        return PluginHttpResponse.ok(Map.of("onlinePlayers", onlinePlayers));
+        return response(Map.of("onlinePlayers", onlinePlayers));
     }
 
     /**
@@ -194,7 +210,7 @@ public class MinecraftServerHttpFacade {
      */
     public PluginHttpResponse reportTopology(PluginHttpRequest request) {
         MinecraftServerTopologyRequest body = JsonSupport.read(request.body(), MinecraftServerTopologyRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(appService.recordTopology(reportServerId(request), assembler.toCmd(body))));
+        return response(assembler.toRes(appService.recordTopology(reportServerId(request), assembler.toCmd(body))));
     }
 
     /**
@@ -208,7 +224,7 @@ public class MinecraftServerHttpFacade {
     public PluginHttpResponse reportTopologyByAddress(PluginHttpRequest request) {
         MinecraftServerTopologyRequest body = JsonSupport.read(request.body(), MinecraftServerTopologyRequest.class);
         return appService.recordTopologyByAddress(body.addresses(), assembler.toCmd(body))
-                .<PluginHttpResponse>map(topology -> PluginHttpResponse.ok(assembler.toRes(topology)))
+                .<PluginHttpResponse>map(topology -> response(assembler.toRes(topology)))
                 .orElseGet(() -> PluginHttpResponse.json(404, Map.of("message",
                         "没有服务器匹配上报的地址 " + (body.addresses() == null ? "[]" : body.addresses())
                                 + "；请确认代理地址与该服务器的线路地址一致。")));
@@ -216,26 +232,26 @@ public class MinecraftServerHttpFacade {
 
     /** 一键解析群组服：返回已挂在该服务器上的子服表，或说明为什么还没有。 */
     public PluginHttpResponse resolveTopology(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(appService.resolveTopology(pathSegment(request.path(), 2))));
+        return response(assembler.toRes(appService.resolveTopology(pathSegment(request.path(), 2))));
     }
 
     // ---------------------------------------------------------------- 群服互联
 
     public PluginHttpResponse bridgeSettings(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(assembler.toRes(bridge.settings(pathSegment(request.path(), 2))));
+        return response(assembler.toRes(bridge.settings(pathSegment(request.path(), 2))));
     }
 
     public PluginHttpResponse saveBridgeSettings(PluginHttpRequest request) {
         MinecraftBridgeSettingsSaveRequest body = JsonSupport.read(request.body(), MinecraftBridgeSettingsSaveRequest.class);
-        return PluginHttpResponse.ok(assembler.toRes(bridge.saveSettings(assembler.toCmd(pathSegment(request.path(), 2), body))));
+        return response(assembler.toRes(bridge.saveSettings(assembler.toCmd(pathSegment(request.path(), 2), body))));
     }
 
     public PluginHttpResponse bridgeConnectionOptions() {
-        return PluginHttpResponse.ok(bridge.connectionOptions());
+        return response(bridge.connectionOptions());
     }
 
     public PluginHttpResponse bridgeGroupOptions(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(bridge.groupOptions(stringQuery(request, "connectionId")));
+        return response(bridge.groupOptions(stringQuery(request, "connectionId")));
     }
 
     public PluginHttpResponse gameChat(PluginHttpRequest request) { return gameEvent(request, MinecraftBridgeListener.GameEventKind.CHAT); }
@@ -247,7 +263,7 @@ public class MinecraftServerHttpFacade {
     private PluginHttpResponse gameEvent(PluginHttpRequest request, MinecraftBridgeListener.GameEventKind kind) {
         MinecraftGameEventRequest body = JsonSupport.read(request.body(), MinecraftGameEventRequest.class);
         appService.recordGameEvent(reportServerId(request), assembler.toCmd(body), kind);
-        return PluginHttpResponse.ok(Map.of("accepted", true));
+        return response(Map.of("accepted", true));
     }
 
     /** MC 端桥接轮询群消息：afterSeq 之后的增量 + 当前游标。 */
@@ -266,7 +282,7 @@ public class MinecraftServerHttpFacade {
         Map<String, Object> response = new java.util.LinkedHashMap<>();
         response.put("latest", batch.latest());
         response.put("messages", messages);
-        return PluginHttpResponse.ok(response);
+        return response(response);
     }
 
     /** 群消息 SSE 实时推送：连接即重放 after 之后的缓冲增量，此后随队列实时下发。 */

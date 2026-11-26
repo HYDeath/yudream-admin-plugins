@@ -25,7 +25,8 @@ const error = ref('')
 
 const activeSchema = computed(() => schemas.value.find(schema => schema.code === schemaCode.value))
 const columns = computed<TableColumn<DatasetRecord>[]>(() => [
-  ...(activeSchema.value?.fields.filter(field => field.type !== 'attachments').map(field => ({
+  ...(activeSchema.value?.fields.filter(field => field.type !== 'attachments').map((field, index) => ({
+    fixed: index === 0 ? 'left' as const : undefined,
     id: field.key,
     header: field.label,
     minWidth: 140,

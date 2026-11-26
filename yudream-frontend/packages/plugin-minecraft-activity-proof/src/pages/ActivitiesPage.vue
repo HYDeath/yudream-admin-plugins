@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { Activity } from '../types'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import { YdButton, YdIcon, YdInput, YdPagination, YdSelect, YdTag, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdIcon, YdInput, YdPagination, YdTag, YdResponsiveEnhancedTable } from '@yudream/components'
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAdminActivities } from '../composables/useAdminActivities'
@@ -90,22 +91,24 @@ const rowActions: ActionMenuItem<unknown>[] = [
       </YdButton>
     </template>
     <template #search>
-      <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-        <YdInput v-model="filters.keyword" placeholder="搜索活动标题" clearable class="w-full" @keyup.enter="model.search" />
-        <YdSelect v-model="filters.status" :options="statusOptions" placeholder="状态" class="w-full" />
-        <div class="flex items-center justify-end gap-2">
+      <YdListToolbar>
+        <template #search><YdInput v-model="filters.keyword" placeholder="搜索活动标题" clearable @keyup.enter="model.search" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.status" :options="statusOptions" placeholder="状态" />
+        </template>
+        <template #actions>
           <YdButton variant="outline" @click="model.resetFilters">重置</YdButton>
           <YdButton :loading="loading" @click="model.search">
             <YdIcon name="i-ri:search-line" />查询
           </YdButton>
-        </div>
-      </div>
+        </template>
+      </YdListToolbar>
     </template>
     <template #table>
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
           :actions="rowActions"
-        
-        
+
+
         row-key="id"
         table-root-class="proof-table-scroll"
         table-class="proof-table-w1740"

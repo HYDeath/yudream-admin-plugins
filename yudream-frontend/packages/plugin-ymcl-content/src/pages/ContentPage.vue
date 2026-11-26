@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { ActionMenuItem, TableColumn } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
@@ -20,7 +21,9 @@ import {
 import { onMounted, reactive, ref } from 'vue'
 import MarkdownEditor from '../components/MarkdownEditor.vue'
 import {
+  CONTENT_CATEGORY_OPTIONS,
   CONTENT_KIND_OPTIONS,
+  contentCategoryLabel,
   createContentApi,
   type ContentKind,
   type ContentRecord,
@@ -40,13 +43,25 @@ const editorOpen = ref(false)
 const editorMode = ref<'create' | 'edit'>('create')
 
 const pagination = reactive({ page: 1, size: 10 })
-const filters = reactive<{ kind: '' | ContentKind }>({ kind: '' })
+const filters = reactive<{ kind: '' | ContentKind, category: string }>({ kind: '', category: '' })
 
-const kindSelectOptions = [{ label: '全部分类', value: '' }, ...CONTENT_KIND_OPTIONS.map(item => ({ ...item }))]
+const kindSelectOptions = [{ label: '全部内容类型', value: '' }, ...CONTENT_KIND_OPTIONS.map(item => ({ ...item }))]
+
+/** 留空 = 未分类；「全部」只用于筛选，不参与保存。 */
+const categorySelectOptions = [{ label: '未分类', value: '' }, ...CONTENT_CATEGORY_OPTIONS.map(item => ({ ...item }))]
+/** 筛选的空串表示「不过滤」，所以「只看未分类」用保留串，与后端 UNCATEGORIZED_FILTER 对齐。 */
+const CATEGORY_FILTER_UNCATEGORIZED = '__none__'
+const categoryFilterOptions = [
+  { label: '全部分类', value: '' },
+  { label: '未分类（只看）', value: CATEGORY_FILTER_UNCATEGORIZED },
+  ...CONTENT_CATEGORY_OPTIONS.map(item => ({ ...item })),
+]
 
 const form = reactive({
   id: '',
   kind: 'updates' as ContentKind,
+  /** 空串 = 未分类，与后端一致 */
+  category: '',
   title: '',
   summary: '',
   body: '',
@@ -59,7 +74,8 @@ const form = reactive({
 
 const columns = ref<TableColumn<ContentRecord>[]>([
   { accessorKey: 'title', header: '标题', minWidth: 200 },
-  { accessorKey: 'kind', header: '分类', width: 130 },
+  { accessorKey: 'kind', header: '内容类型', width: 130 },
+  { accessorKey: 'category', header: '公告分类', width: 110 },
   { accessorKey: 'summary', header: '摘要', minWidth: 220 },
   { accessorKey: 'sort', header: '排序', width: 80 },
   { id: 'status', header: '状态', width: 90 },
@@ -87,7 +103,12 @@ function formatTime(raw?: string): string {
 async function reload() {
   loading.value = true
   try {
-    const res = await api.list({ kind: filters.kind || undefined, page: pagination.page, size: pagination.size })
+    const res = await api.list({
+      kind: filters.kind || undefined,
+      category: filters.category || undefined,
+      page: pagination.page,
+      size: pagination.size,
+    })
     records.value = res.records ?? []
     total.value = res.total ?? 0
   }
@@ -106,6 +127,7 @@ function applyFilters() {
 
 function resetFilters() {
   filters.kind = ''
+  filters.category = ''
   applyFilters()
 }
 
@@ -113,6 +135,7 @@ function openCreate() {
   editorMode.value = 'create'
   form.id = ''
   form.kind = 'updates'
+  form.category = ''
   form.title = ''
   form.summary = ''
   form.body = ''
@@ -128,6 +151,7 @@ function openEdit(row: ContentRecord) {
   editorMode.value = 'edit'
   form.id = row.id
   form.kind = (row.kind as ContentKind) || 'updates'
+  form.category = row.category || ''
   form.title = row.title || ''
   form.summary = row.summary || ''
   form.body = row.body || ''
@@ -149,6 +173,8 @@ async function submitRecord() {
     await api.save({
       id: form.id || undefined,
       kind: form.kind,
+      // 空串是有效值（未分类），必须显式提交；省略则后端保留原分类
+      category: form.category || '',
       title: form.title.trim(),
       summary: form.summary.trim() || undefined,
       body: form.body || undefined,
@@ -226,11 +252,13 @@ const rowActions: ActionMenuItem<ContentRecord>[] = [
     </template>
 
     <template #search>
-      <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(220px,1fr)_auto]">
-        <div class="min-w-0">
-          <YdSelect v-model="filters.kind" :options="kindSelectOptions" class="w-full" @update:model-value="applyFilters" />
-        </div>
-        <div class="flex items-center gap-2 md:justify-end">
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.kind" :options="kindSelectOptions" @update:model-value="applyFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.category" :options="categoryFilterOptions" @update:model-value="applyFilters" />
+        </template>
+        <template #actions>
           <YdButton size="sm" variant="outline" @click="applyFilters">
             <YdIcon name="i-ri:search-line" />
             查询
@@ -238,8 +266,8 @@ const rowActions: ActionMenuItem<ContentRecord>[] = [
           <YdButton size="sm" variant="ghost" @click="resetFilters">
             重置
           </YdButton>
-        </div>
-      </div>
+        </template>
+      </YdListToolbar>
     </template>
 
     <template #actions>
@@ -279,6 +307,11 @@ const rowActions: ActionMenuItem<ContentRecord>[] = [
               {{ kindLabels[row.original.kind] || row.original.kind }}
             </YdTag>
           </template>
+          <template #cell-category="{ row }">
+            <YdTag variant="secondary">
+              {{ row.original.category ? (row.original.categoryLabel || contentCategoryLabel(row.original.category)) : '未分类' }}
+            </YdTag>
+          </template>
           <template #cell-summary="{ row }">
             <span class="ymcl-break">{{ row.original.summary || '-' }}</span>
           </template>
@@ -295,7 +328,7 @@ const rowActions: ActionMenuItem<ContentRecord>[] = [
                   <strong class="break-all">{{ row.title }}</strong>
                   <YdTag :variant="row.enabled !== false ? 'default' : 'outline'">{{ row.enabled !== false ? '已启用' : '已停用' }}</YdTag>
                 </div>
-                <p class="ymcl-break">{{ kindLabels[row.kind] || row.kind }} · {{ row.summary || '-' }}</p>
+                <p class="ymcl-break">{{ kindLabels[row.kind] || row.kind }} · {{ row.category ? contentCategoryLabel(row.category) : '未分类' }} · {{ row.summary || '-' }}</p>
                 <p class="ymcl-muted">排序 {{ row.sort }} · 更新于 {{ formatTime(row.updatedAt) }}</p>
                 <div class="ymcl-row-actions">
                   <YdButton size="sm" variant="outline" @click="openEdit(row)">编辑</YdButton>
@@ -330,8 +363,12 @@ const rowActions: ActionMenuItem<ContentRecord>[] = [
   >
     <form class="ymcl-form" @submit.prevent>
       <div class="ymcl-form-row">
-        <label class="ymcl-label">分类</label>
+        <label class="ymcl-label">内容类型</label>
         <YdSelect v-model="form.kind" :options="CONTENT_KIND_OPTIONS.map(item => ({ ...item }))" />
+      </div>
+      <div class="ymcl-form-row">
+        <label class="ymcl-label">公告分类（留空 = 未分类）</label>
+        <YdSelect v-model="form.category" :options="categorySelectOptions" />
       </div>
       <div class="ymcl-form-row">
         <label class="ymcl-label">标题（必填）</label>

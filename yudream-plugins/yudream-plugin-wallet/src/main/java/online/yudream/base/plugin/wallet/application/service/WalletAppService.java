@@ -12,6 +12,7 @@ import online.yudream.base.plugin.wallet.api.payment.PluginPaymentChannel;
 import online.yudream.base.plugin.wallet.api.payment.PluginPaymentChannelInfo;
 import online.yudream.base.plugin.wallet.api.payment.PluginPaymentCreateRequest;
 import online.yudream.base.plugin.wallet.api.payment.PluginPaymentCreateResult;
+import online.yudream.base.plugin.wallet.api.payment.PluginWalletRechargeRequest;
 import online.yudream.base.plugin.wallet.application.assembler.WalletAppAssembler;
 import online.yudream.base.plugin.wallet.application.cmd.WalletAssetSaveCmd;
 import online.yudream.base.plugin.wallet.application.cmd.WalletChangeCmd;
@@ -41,6 +42,7 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/** Mutation methods serialize one plugin instance; the document SPI does not provide a multi-document transaction. */
 public class WalletAppService implements PluginWalletService {
 
     private static final int SCAN_PAGE_SIZE = 200;
@@ -54,7 +56,7 @@ public class WalletAppService implements PluginWalletService {
         this.context = context;
     }
 
-    public void initializeDefaults() {
+    public synchronized void initializeDefaults() {
         if (repository.defaultsInitialized()) {
             return;
         }
@@ -242,6 +244,14 @@ public class WalletAppService implements PluginWalletService {
     }
 
     @Override
+    public PluginPaymentCreateResult createRecharge(PluginWalletRechargeRequest request) {
+        WalletRechargeCreateDTO dto = createRecharge(new WalletRechargeCreateCmd(request.userId(), request.assetCode(),
+                request.channelCode(), request.payAmount(), request.productType(), request.remark()));
+        return new PluginPaymentCreateResult(dto.channelCode(), dto.channelName(), dto.outTradeNo(), dto.assetCode(),
+                dto.payAmount(), dto.walletAmount(), dto.productType(), dto.status(), dto.payloadType(), dto.payPayload(), dto.createdAt());
+    }
+
+    @Override
     public List<PluginWalletBalance> balances(String userId) {
         initializeDefaults();
         String owner = requireText(userId, "用户不能为空");
@@ -357,11 +367,12 @@ public class WalletAppService implements PluginWalletService {
         ));
     }
 
-    public PluginWalletTransaction credit(WalletChangeCmd cmd) {
+    public synchronized PluginWalletTransaction credit(WalletChangeCmd cmd) {
         initializeDefaults();
         String businessNo = normalizeBusinessNo(cmd.businessNo());
         Optional<WalletTransaction> existing = findExisting(businessNo);
         if (existing.isPresent()) {
+            verifyReplay(existing.get(), WalletTransactionType.CREDIT, cmd.assetCode(), null, cmd.userId(), cmd.amount());
             return assembler.toSpi(existing.get());
         }
         WalletAsset asset = requireAsset(cmd.assetCode()).requireEnabled();
@@ -398,11 +409,12 @@ public class WalletAppService implements PluginWalletService {
         ));
     }
 
-    public PluginWalletTransaction debit(WalletChangeCmd cmd) {
+    public synchronized PluginWalletTransaction debit(WalletChangeCmd cmd) {
         initializeDefaults();
         String businessNo = normalizeBusinessNo(cmd.businessNo());
         Optional<WalletTransaction> existing = findExisting(businessNo);
         if (existing.isPresent()) {
+            verifyReplay(existing.get(), WalletTransactionType.DEBIT, cmd.assetCode(), cmd.userId(), null, cmd.amount());
             return assembler.toSpi(existing.get());
         }
         WalletAsset asset = requireAsset(cmd.assetCode()).requireEnabled();
@@ -440,11 +452,12 @@ public class WalletAppService implements PluginWalletService {
         ));
     }
 
-    public PluginWalletTransaction transfer(WalletTransferCmd cmd) {
+    public synchronized PluginWalletTransaction transfer(WalletTransferCmd cmd) {
         initializeDefaults();
         String businessNo = normalizeBusinessNo(cmd.businessNo());
         Optional<WalletTransaction> existing = findExisting(businessNo);
         if (existing.isPresent()) {
+            verifyReplay(existing.get(), WalletTransactionType.TRANSFER, cmd.assetCode(), cmd.fromUserId(), cmd.toUserId(), cmd.amount());
             return assembler.toSpi(existing.get());
         }
         String fromUserId = requireText(cmd.fromUserId(), "转出用户不能为空");
@@ -484,6 +497,16 @@ public class WalletAppService implements PluginWalletService {
     @Override
     public Optional<PluginWalletTransaction> findTransactionByBusinessNo(String businessNo) {
         return repository.findTransactionByBusinessNo(businessNo).map(assembler::toSpi);
+    }
+
+    private void verifyReplay(WalletTransaction transaction, WalletTransactionType type, String assetCode,
+                              String fromUserId, String toUserId, BigDecimal amount) {
+        if (transaction.type() != type || !transaction.assetCode().equalsIgnoreCase(assetCode == null ? "" : assetCode.trim())
+                || !java.util.Objects.equals(transaction.fromUserId(), trimToNull(fromUserId))
+                || !java.util.Objects.equals(transaction.toUserId(), trimToNull(toUserId))
+                || amount == null || transaction.amount().compareTo(amount) != 0) {
+            throw new IllegalArgumentException("业务流水号已被不同的钱包操作使用");
+        }
     }
 
     private Optional<WalletTransaction> findExisting(String businessNo) {

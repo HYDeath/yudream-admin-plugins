@@ -39,6 +39,31 @@ class McpanelInstanceAppServiceTest {
     private final AtomicInteger createCalls = new AtomicInteger();
     private final Map<String, Object> createdPayload = new java.util.concurrent.ConcurrentHashMap<>();
 
+    @Test
+    void encryptedUnzipRequiresAdvertisedNodeSupportAndPreservesPassword() {
+        McpanelNode node = onlineNode();
+        instances.save(spec("unzip-test", "paper"));
+        var service = service((method, payload) -> {
+            assertEquals("file.unzip", method);
+            createdPayload.putAll(payload);
+            return Map.of("files", 2);
+        });
+        var error = assertThrows(McpanelBusinessException.class, () -> service.files("user:1", "unzip-test", "unzip",
+                Map.of("path", "protected.zip", "password", " secret ")));
+        assertEquals("node.capability.unsupported", error.code());
+        assertTrue(createdPayload.isEmpty());
+        nodes.save(node.withRuntime(online.yudream.base.plugin.mcpanel.domain.enumerate.NodeStatus.ONLINE,
+                "0.8.0", "h", "session", List.of("file.unzip", "file.unzip.password"), "v", null, 1L, 1L));
+        service.files("user:1", "unzip-test", "unzip", Map.of("path", "protected.zip", "password", " secret "));
+        assertEquals(" secret ", createdPayload.get("password"));
+        assertEquals("unzip-test", createdPayload.get("instanceId"));
+        createdPayload.clear();
+        service.files("user:1", "unzip-test", "unzip", Map.of("path", "plain.zip", "password", ""));
+        assertTrue(!createdPayload.containsKey("password"));
+        assertThrows(McpanelBusinessException.class, () -> service.files("user:1", "unzip-test", "unzip",
+                Map.of("path", "protected.zip", "password", 1234)));
+    }
+
     private McpanelInstanceAppService service(java.util.function.BiFunction<String, Map<String, Object>, Map<String, Object>> callBehavior) {
         return new McpanelInstanceAppService(instances, nodes, ports,
                 (nodeId, method, payload) -> {

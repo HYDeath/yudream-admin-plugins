@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { TableColumn, YdFilePickerInstance, ActionMenuItem } from '@yudream/components'
 import type { QuestionBankPluginModel } from '../composables/useQuestionBankPlugin'
 import type { ImportResult, QuestionPayload, QuestionView } from '../types'
-import { YdButton, YdCard, YdCheckbox, YdIcon, YdInput, YdModal, YdPagination, YdSelect, YdTag, YdTextarea, YdFilePicker, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdCard, YdCheckbox, YdIcon, YdInput, YdModal, YdPagination, YdTag, YdTextarea, YdFilePicker, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { onMounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { saveBlob } from '../api/questionbank-api'
@@ -310,20 +311,21 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <template>
   <YdTablePageLayout title="题目管理">
     <template #search>
-      <!-- 筛选与受控批量删除收进搜索卡：桌面表格与移动端卡片共用同一套 -->
-      <div class="yd-filter-grid" style="--yd-filter-columns: 5">
-        <YdInput v-model="model.adminFilters.keyword" placeholder="搜索题干或标签" clearable @keydown.enter="model.applyAdminFilters" @clear="model.applyAdminFilters" />
-        <CategorySelect v-model="model.adminFilters.categoryId" :categories="model.adminCategories" empty-label="全部分类" @update:model-value="model.applyAdminFilters" />
-        <YdSelect v-model="model.adminFilters.tag" :options="tagOptions" @change="model.applyAdminFilters" />
-        <YdSelect v-model="model.adminFilters.type" :options="typeOptions" @change="model.applyAdminFilters" />
-        <YdSelect v-model="model.adminFilters.status" :options="statusOptions" @change="model.applyAdminFilters" />
-        <div class="flex flex-wrap items-center justify-end gap-2">
+      <YdListToolbar>
+        <template #search><YdInput v-model="model.adminFilters.keyword" placeholder="搜索题干或标签" clearable @keydown.enter="model.applyAdminFilters" @clear="model.applyAdminFilters" /></template>
+        <template #filters>
+          <CategorySelect v-model="model.adminFilters.categoryId" :categories="model.adminCategories" empty-label="全部分类" @update:model-value="model.applyAdminFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminFilters.tag" :options="tagOptions" @change="model.applyAdminFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminFilters.type" :options="typeOptions" @change="model.applyAdminFilters" />
+          <YdFilterSelect width="100%" :min-width="0" v-model="model.adminFilters.status" :options="statusOptions" @change="model.applyAdminFilters" />
+        </template>
+        <template #actions>
           <YdButton variant="outline" @click="model.applyAdminFilters"><YdIcon name="i-ri:search-line" />查询</YdButton>
           <YdButton variant="destructive" :disabled="!selectedRows.length" @click="confirmBatchDelete">
             批量删除{{ selectedRows.length ? `（${selectedRows.length}）` : '' }}
           </YdButton>
-        </div>
-      </div>
+        </template>
+      </YdListToolbar>
     </template>
     <template #actions>
       <YdButton variant="outline" :disabled="importing" @click="openImport"><YdIcon name="i-ri:upload-2-line" />导入</YdButton>
@@ -336,7 +338,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <YdLoadingOverlay :loading="model.loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
  v-model:row-selection="rowSelection"
-        
+
         :columns="columns"
         :data="model.adminQuestions"
         row-key="id"

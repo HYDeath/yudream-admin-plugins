@@ -22,7 +22,7 @@ const open = ref(false)
 const saving = ref(false)
 const toggling = ref('')
 const form = ref<CrawlJob>(empty())
-const columns: TableColumn<CrawlJob>[] = [{ accessorKey: 'sourceUrl', header: '采集入口', minWidth: 300 }, { accessorKey: 'sourceType', header: '类型', width: 100 }, { accessorKey: 'intervalMinutes', header: '周期/分钟', width: 120 }, { accessorKey: 'initialItemCount', header: '首次条数', width: 100 }, { id: 'nextRunAt', header: '下次运行', width: 180 }, { id: 'enabled', header: '状态', width: 110 }]
+const columns: TableColumn<CrawlJob>[] = [{ fixed: 'left', accessorKey: 'sourceUrl', header: '采集入口', minWidth: 300 }, { accessorKey: 'sourceType', header: '类型', width: 100 }, { accessorKey: 'intervalMinutes', header: '周期/分钟', width: 120 }, { accessorKey: 'initialItemCount', header: '首次条数', width: 100 }, { id: 'nextRunAt', header: '下次运行', width: 180 }, { id: 'enabled', header: '状态', width: 110 }]
 function empty(): CrawlJob { return { id: uid(), siteId: '', sourceUrl: '', sourceType: 'RSS', enabled: true, intervalMinutes: 30, initialItemCount: 3, nextRunAt: Date.now(), initialized: false, createdAt: 0, updatedAt: 0 } }
 async function load() { loading.value = true; error.value = ''; try { const [result, sitePage] = await Promise.all([api.jobs(page.value, size.value), api.sites(1, 200)]); rows.value = result.records; total.value = result.total; sites.value = sitePage.records } catch (cause) { error.value = errorText(cause, '加载定时任务失败') } finally { loading.value = false } }
 function create() { form.value = empty(); open.value = true }

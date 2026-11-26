@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { ShopProductDetail, ShopProductSummary } from '../types'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { RouteLocationNormalizedLoaded } from 'vue-router'
-import { YdButton, YdIcon, YdInput, YdModal, YdPagination, YdSelect, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdIcon, YdInput, YdModal, YdPagination, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { createShopApi } from '../api/shop-api'
@@ -180,27 +181,29 @@ const rowActions: ActionMenuItem<unknown>[] = [
   <div class="h-full min-h-0">
     <YdTablePageLayout title="商品管理">
       <template #search>
-        <div class="shop-filter-grid shop-product-filters">
-              <YdInput
-                v-model="filters.keyword"
-                placeholder="搜索商品标题或简介，回车查询"
-                clearable
-                @keyup.enter="applyFilters"
-                @clear="applyFilters"
-              />
-              <YdInput
-                v-model="filters.ownerId"
-                placeholder="卖家用户 ID"
-                clearable
-                @keyup.enter="applyFilters"
-                @clear="applyFilters"
-              />
-              <YdSelect v-model="filters.status" class="shop-select" :options="statusOptions" placeholder="全部状态" />
-              <div class="flex justify-end gap-2">
-                <YdButton variant="outline" @click="resetFilters">重置</YdButton>
-                <YdButton :loading="loading" @click="applyFilters">查询</YdButton>
-              </div>
-            </div>
+        <YdListToolbar>
+          <template #search><YdInput
+              v-model="filters.keyword"
+              placeholder="搜索商品标题或简介，回车查询"
+              clearable
+              @keyup.enter="applyFilters"
+              @clear="applyFilters"
+            /></template>
+          <template #filters>
+            <YdInput
+              v-model="filters.ownerId"
+              placeholder="卖家用户 ID"
+              clearable
+              @keyup.enter="applyFilters"
+              @clear="applyFilters"
+            />
+            <YdFilterSelect width="100%" :min-width="0" v-model="filters.status" :options="statusOptions" placeholder="全部状态" />
+          </template>
+          <template #actions>
+            <YdButton variant="outline" @click="resetFilters">重置</YdButton>
+            <YdButton :loading="loading" @click="applyFilters">查询</YdButton>
+          </template>
+        </YdListToolbar>
       </template>
     <template #actions>
       <div class="flex flex-wrap justify-end gap-2">
@@ -214,7 +217,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-        
+
         row-key="id"
         table-root-class="rounded-lg overflow-hidden"
         table-class="min-w-[1100px]"

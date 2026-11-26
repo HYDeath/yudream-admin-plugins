@@ -2,26 +2,13 @@
 import { YdLoadingOverlay } from '@yudream/components'
 import {computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { YdAction, YdAvatar, YdButton, YdInput, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdToast, type TableColumn } from '@yudream/components'
+import { YdAction, YdAvatar, YdEmpty, YdProgress, YdButton, YdInput, YdPageHeader, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdToast, type TableColumn } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { createAiChatbotApi } from '../api/ai-chatbot-api'
-import type { ActivityEvent, ActivityFilters, ActivityTimelinePoint, MemoryProfile, ProfileObservation } from '../types'
+import type { ActivityEvent, ActivityFilters, ActivityTimelinePoint, MemoryProfile, ProfileObservation, ProfileAnalysisStatus } from '../types'
 import { formatDateTime, formatPercent } from '../utils/format'
 
 const FACT_LABELS: Record<string, string> = { preference: '偏好', interest: '兴趣', identity: '身份', note: '备注', habit: '习惯', topic: '话题', emotion: '情绪', recent_message: '最近消息' }
-interface FactTone { text: string; border: string }
-const PRIMARY_TONE: FactTone = { text: 'var(--color-text-1)', border: 'color-mix(in srgb, var(--color-text-1) 45%, transparent)' }
-const FACT_TONES: Record<string, FactTone> = {
-  preference: PRIMARY_TONE,
-  interest: { text: 'rgb(var(--success-6))', border: 'rgb(var(--success-6) / 0.45)' },
-  identity: { text: 'rgb(var(--warning-6))', border: 'rgb(var(--warning-6) / 0.45)' },
-  note: { text: 'var(--color-text-2)', border: 'var(--color-border-3)' },
-  habit: { text: 'rgb(var(--warning-6))', border: 'rgb(var(--warning-6) / 0.45)' },
-  topic: PRIMARY_TONE,
-  emotion: { text: 'rgb(var(--danger-6))', border: 'rgb(var(--danger-6) / 0.45)' },
-  recent_message: { text: 'var(--color-text-3)', border: 'var(--color-border-2)' },
-}
-const DEFAULT_FACT_TONE: FactTone = { text: 'var(--color-text-2)', border: 'var(--color-border-3)' }
 const HEAT_COLORS = ['var(--color-fill-2)', 'color-mix(in srgb, var(--color-text-1) 25%, transparent)', 'color-mix(in srgb, var(--color-text-1) 50%, transparent)', 'color-mix(in srgb, var(--color-text-1) 75%, transparent)', 'var(--color-text-1)']
 const CALENDAR_WEEKS = 15
 
@@ -39,6 +26,8 @@ const selectedId = ref('')
 const profile = ref<MemoryProfile | null>(null)
 const timeline = ref<ActivityTimelinePoint[]>([])
 const events = ref<ActivityEvent[]>([])
+const analysisStatus = ref<ProfileAnalysisStatus | null>(null)
+const analysisLabels = { DISABLED: '已关闭', WAITING: '等待检查', RUNNING: '分析中', COMPLETED: '已完成', FAILED: '等待重试' }
 const observations = ref<ProfileObservation[]>([])
 const detailLoading = ref(false)
 const analyzing = ref(false)
@@ -96,7 +85,6 @@ function toIsoDate(date: Date) {
 }
 function displayName(user: MemoryProfile) { return user.nickname || `用户 ${user.platformUserId || user.userId || ''}`.trim() || '未命名用户' }
 function initial(user: MemoryProfile) { return displayName(user).slice(0, 1).toUpperCase() }
-function factTone(key: string): FactTone { return FACT_TONES[key] || DEFAULT_FACT_TONE }
 function goMemoryProfiles() { router.push('/platform/plugins/ai-chatbot/admin/memory-profiles') }
 function heatColor(count: number) {
   if (count <= 0) return HEAT_COLORS[0]
@@ -140,6 +128,7 @@ async function select(user: MemoryProfile) {
   timeline.value = []
   events.value = []
   observations.value = []
+  analysisStatus.value = null
   eventPager.page = 1
   eventPager.total = 0
   detailLoading.value = true
@@ -149,11 +138,13 @@ async function select(user: MemoryProfile) {
       api.activityTimeline(activityFilters()),
       api.activityEvents(activityFilters(), eventPager.page, eventPager.size),
       api.profileObservations(user.id),
+      api.profileAnalysisStatus(user.id),
     ])
-    const [timelineResult, eventsResult, observationsResult] = results
+    const [timelineResult, eventsResult, observationsResult, statusResult] = results
     if (timelineResult.status === 'fulfilled') timeline.value = timelineResult.value
     if (eventsResult.status === 'fulfilled') { events.value = eventsResult.value.items; eventPager.total = eventsResult.value.total }
     if (observationsResult.status === 'fulfilled') observations.value = observationsResult.value
+    if (statusResult.status === 'fulfilled') analysisStatus.value = statusResult.value
     if (results.some(result => result.status === 'rejected')) toast.error('部分互动数据加载失败，已显示可用数据')
   }
   catch { toast.error('加载用户画像失败') }
@@ -183,14 +174,14 @@ onMounted(() => loadUsers())
     <YdPageHeader title="用户画像工作台" description="面向单个用户的画像审阅：AI 人格分析、标签、事实、发言证据与活跃趋势。">
       <YdButton variant="outline" :loading="usersLoading" @click="loadUsers(1)">刷新</YdButton>
     </YdPageHeader>
-    <YdPageMain>
+    <div class="upw-content">
       <div class="upw-layout">
         <aside class="upw-users">
           <div class="upw-search">
-            <YdInput v-model="keyword" placeholder="搜索昵称 / QQ / 用户标识" class="w-full" />
+            <YdInput v-model="keyword" placeholder="筛选已加载画像：昵称 / QQ / 标识" class="w-full" />
           </div>
           <div class="upw-user-list">
-            <YdAction v-for="user in filteredUsers" :key="user.id" type="button" class="upw-user-card" :class="{ active: user.id === selectedId }" @click="select(user)">
+            <YdAction v-for="user in filteredUsers" :key="user.id" type="button" class="upw-user-card" :class="{ active: user.id === selectedId }" :aria-pressed="user.id === selectedId" @click="select(user)">
               <YdAvatar :src="user.avatar || ''" :fallback="initial(user)" class="upw-avatar" />
               <span class="upw-user-main">
                 <span class="upw-user-name">
@@ -228,7 +219,7 @@ onMounted(() => loadUsers())
                 <span>失败 <strong>{{ profile.replyFailedCount ?? 0 }}</strong></span>
                 <span class="upw-rate">
                   回复完成率 <strong>{{ formatPercent(profile.replyCompletedCount, profile.replyTriggeredCount) }}</strong>
-                  <i class="upw-rate-bar"><i :style="{ width: formatPercent(profile.replyCompletedCount, profile.replyTriggeredCount) === '—' ? '0%' : formatPercent(profile.replyCompletedCount, profile.replyTriggeredCount) }" /></i>
+                  <YdProgress class="w-24" :model-value="profile.replyTriggeredCount ? Math.min(100, (profile.replyCompletedCount ?? 0) / profile.replyTriggeredCount * 100) : 0" aria-label="回复完成率" />
                 </span>
               </div>
             </div>
@@ -290,10 +281,10 @@ onMounted(() => loadUsers())
             <div class="upw-card-head"><h3>事实档案</h3><span class="upw-hint">已批准 {{ approvedFacts.length }} 条 · 待审阅 {{ pendingFacts.length }} 条</span></div>
             <div v-if="approvedFacts.length" class="upw-facts">
               <div v-for="(fact, index) in approvedFacts" :key="index" class="upw-fact">
-                <span class="upw-fact-type" :style="{ color: factTone(fact.key).text, borderColor: factTone(fact.key).border }">{{ FACT_LABELS[fact.key] || fact.key }}</span>
+                <YdTag variant="secondary">{{ FACT_LABELS[fact.key] || fact.key }}</YdTag>
                 <span class="upw-fact-value">{{ fact.value }}</span>
                 <span class="upw-fact-meta">
-                  <i class="upw-confidence"><i :style="{ width: `${Math.round((fact.confidence ?? 1) * 100)}%` }" /></i>
+                  <YdProgress class="w-16" :model-value="Math.round((fact.confidence ?? 1) * 100)" aria-label="事实置信度" />
                   {{ Math.round((fact.confidence ?? 1) * 100) }}% · {{ formatDateTime(fact.updatedAt) }}
                 </span>
               </div>
@@ -302,7 +293,7 @@ onMounted(() => loadUsers())
               <h4>待审阅（AI 建议）</h4>
               <div class="upw-facts">
                 <div v-for="(fact, index) in pendingFacts" :key="index" class="upw-fact pending">
-                  <span class="upw-fact-type" :style="{ color: factTone(fact.key).text, borderColor: factTone(fact.key).border }">{{ FACT_LABELS[fact.key] || fact.key }}</span>
+                  <YdTag variant="secondary">{{ FACT_LABELS[fact.key] || fact.key }}</YdTag>
                   <span class="upw-fact-value">{{ fact.value }}</span>
                   <span class="upw-fact-meta">{{ Math.round((fact.confidence ?? 1) * 100) }}%</span>
                 </div>
@@ -312,6 +303,13 @@ onMounted(() => loadUsers())
             <p v-if="!approvedFacts.length && !pendingFacts.length" class="upw-empty small">暂无事实档案</p>
           </section>
 
+          <section v-if="analysisStatus" class="upw-card">
+            <div class="upw-card-head"><h3>自动画像</h3><YdTag>{{ analysisLabels[analysisStatus.status] }}</YdTag></div>
+            <p class="upw-hint">{{ analysisStatus.reason }}<template v-if="analysisStatus.enabled"> · 新发言 {{ analysisStatus.evidenceCount ?? 0 }}/{{ analysisStatus.requiredMessages }} 条 · 间隔 {{ analysisStatus.intervalMinutes }} 分钟</template></p>
+            <p class="upw-hint">上次尝试：{{ formatDateTime(analysisStatus.lastAttemptAt) }}<template v-if="analysisStatus.nextAttemptAt"> · 下次重试：{{ formatDateTime(analysisStatus.nextAttemptAt) }}</template></p>
+            <p v-if="analysisStatus.error" class="upw-hint">{{ analysisStatus.error }}</p>
+            <p class="upw-hint">按群配置的间隔与新增发言门槛检查，仅分析已绑定成员。</p>
+          </section>
           <section class="upw-card">
             <div class="upw-card-head"><h3>发言证据</h3><span class="upw-hint">该用户最近被截断保存的发言样本，用于画像分析</span></div>
             <div v-if="observations.length" class="upw-quotes">
@@ -327,15 +325,15 @@ onMounted(() => loadUsers())
             <div class="upw-card-head"><h3>最近互动事件</h3><span class="upw-hint">仅元数据，不含消息正文</span></div>
             <YdResponsiveEnhancedTable row-key="id" table-root-class="overflow-x-auto" table-class="min-w-[560px]" :columns="eventColumns" :data="events" empty-text="暂无互动事件">
               <template #cell-occurredAt="{ row }">{{ formatDateTime(row.original.occurredAt) }}</template>
-              <template #cell-mode="{ row }">{{ row.original.mode === 'MENTION' ? '@触发' : (row.original.mode === 'RANDOM' ? '随机' : '—') }}</template>
+              <template #cell-mode="{ row }">{{ row.original.mode === 'MENTION' ? '@触发' : (row.original.mode === 'CHAT' ? '自然参与' : row.original.mode === 'RANDOM' ? '概率' : '—') }}</template>
               <template #cell-result="{ row }"><YdTag :variant="row.original.success ? 'default' : 'destructive'">{{ row.original.success ? '成功' : '失败' }}</YdTag></template>
             </YdResponsiveEnhancedTable>
             <YdPagination v-model:page="eventPager.page" v-model:size="eventPager.size" :total="eventPager.total" class="mt-3" @page-change="loadEvents" @size-change="loadEvents" />
           </section>
         </div></YdLoadingOverlay>
-        <div v-else class="upw-placeholder">{{ detailLoading ? '加载中…' : '从左侧选择一位用户查看画像分析' }}</div>
+        <YdLoadingOverlay v-else :loading="detailLoading"><YdEmpty title="选择用户画像" description="从用户列表选择一位用户，查看画像分析与发言证据。" /></YdLoadingOverlay>
       </div>
-    </YdPageMain>
+    </div>
   </section>
 </template>
 

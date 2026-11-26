@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head><meta charset="UTF-8"><style>
+body { margin: 0; font-family: sans-serif; background: #f6f7f9; color: #20242b; }
+#epic-card { box-sizing: border-box; width: 760px; padding: 36px; }
+h1 { margin: 0 0 8px; font-size: 30px; } .meta { font-size: 13px; color: #616977; overflow-wrap: anywhere; }
+article { background: #fff; border: 1px solid #dfe2e7; padding: 20px; border-radius: 14px; margin-top: 18px; }
+h2 { margin: 8px 0; font-size: 23px; } p { line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
+.status { font-size: 13px; font-weight: 600; } .url { font-size: 12px; color: #616977; }
+</style></head>
+<body><main id="epic-card">
+<h1>Epic 免费游戏</h1><div class="meta" th:text="${country + ' · ' + queriedAt}"></div>
+<p th:if="${#lists.isEmpty(games)}">当前没有可确认的限时免费游戏。</p>
+<article th:each="game : ${games}">
+<div class="status" th:text="${game.status == 'current' ? '正在免费' : '即将免费'}"></div>
+<h2 th:text="${game.title}"></h2><p th:text="${game.description}"></p>
+<p class="meta" th:text="${game.start + ' 至 ' + game.end}"></p><p class="url" th:text="${game.url}"></p>
+</article><p class="meta">来源：Epic Games Store。地区可用性和领取结果以商店页面为准。</p>
+</main></body></html>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { YdListToolbar } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { PublishQualification, ShopProductSummary } from '../types'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
@@ -137,20 +138,20 @@ const rowActions: ActionMenuItem<unknown>[] = [
 
 <template>
   <YdTablePageLayout title="我的商品">
-      <template #search>
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(220px,1fr)_auto]">
-              <YdInput
-                v-model="filters.keyword"
-                placeholder="搜索商品标题或简介，回车查询"
-                clearable
-                @keyup.enter="applyFilters"
-                @clear="applyFilters"
-              />
-              <div class="flex justify-end gap-2">
-                <YdButton variant="outline" :loading="loading" @click="applyFilters">查询</YdButton>
-              </div>
-            </div>
-      </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search><YdInput
+            v-model="filters.keyword"
+            placeholder="搜索商品标题或简介，回车查询"
+            clearable
+            @keyup.enter="applyFilters"
+            @clear="applyFilters"
+          /></template>
+        <template #actions>
+          <YdButton variant="outline" :loading="loading" @click="applyFilters">查询</YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
     <template #actions>
       <YdButton :disabled="publishBlocked" @click="openCreate">
         <YdIcon name="i-ri:add-line" />
@@ -166,7 +167,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-        
+
         row-key="id"
         table-root-class="rounded-lg overflow-hidden"
         table-class="min-w-[960px]"

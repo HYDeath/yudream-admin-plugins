@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import { YdButton, YdPagination, YdResponsiveEnhancedTable, YdSelect, useYdToast, type ActionMenuItem, type StatusColumn } from '@yudream/components'
+import { YdButton, YdPagination, YdResponsiveEnhancedTable, useYdToast, type ActionMenuItem, type StatusColumn } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import { createForumApi } from '../api/forum-api'
 import type { Post } from '../api/forum-api'
 const props=defineProps<{sdk:YuDreamPluginSdk}>(); const api=createForumApi(props.sdk); const toast=useYdToast(); const rows=ref<Post[]>([]); const total=ref(0); const page=ref(1); const size=ref(10); const status=ref('pending'); const loading=ref(false)
-const columns=[{id:'title',header:'标题',accessorKey:'title'},{id:'authorId',header:'作者',accessorKey:'authorId'},{id:'createdAt',header:'创建时间',accessorKey:'createdAt'}]
+const columns=[{ fixed: 'left' as const,id:'title',header:'标题',accessorKey:'title'},{id:'authorId',header:'作者',accessorKey:'authorId'},{id:'createdAt',header:'创建时间',accessorKey:'createdAt'}]
 
 /** 帖子状态：语义色胶囊 */
 const postStatusColumn: StatusColumn<Post> = {
@@ -34,11 +35,14 @@ async function flag(id:string,key:'pinned'|'featured'){try{const post=rows.value
 onMounted(load)
 </script>
 <template><YdTablePageLayout title="帖子审核">
-            <template #search>
-              <div class="yd-filter-grid" style="--yd-filter-columns: 1">
-                <YdSelect v-model="status" class="w-full" :options="[{label:'待审核',value:'pending'},{label:'已发布',value:'published'},{label:'已拒绝',value:'rejected'},{label:'全部',value:''}]" @update:model-value="page=1;load()"/>
-              </div>
-            </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="status" :options="[{label:'待审核',value:'pending'},{label:'已发布',value:'published'},{label:'已拒绝',value:'rejected'},{label:'全部',value:''}]" @update:model-value="page=1;load()"/>
+        </template>
+      </YdListToolbar>
+    </template>
             <template #table>
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable row-key="id" :columns="columns" :data="rows" border stripe column-visibility :status-column="postStatusColumn" :actions="rowActions" table-root-class="rounded-lg overflow-hidden" table-class="min-w-[760px]" empty-text="暂无帖子"></YdResponsiveEnhancedTable></YdLoadingOverlay>
             </template>

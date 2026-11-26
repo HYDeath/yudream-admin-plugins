@@ -2,7 +2,7 @@
 import type { ActionMenuItem, SearchConfig, SearchFieldConfig, SearchOptionsSource, TableColumn } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { MaterialItem, VerificationRecord } from '../types'
-import { YdAlert, YdButton, YdDrawer, YdIcon, YdInput, YdLabel, YdLoadingOverlay, YdModal, YdDynamicSearchForm, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout, YdTag, YdTextarea, useYdToast } from '@yudream/components'
+import { YdAlert, YdButton, YdDrawer, YdInput, YdLabel, YdLoadingOverlay, YdModal, YdDynamicSearchForm, YdPagination, YdResponsiveEnhancedTable, YdTablePageLayout, YdTag, YdTextarea, useYdToast } from '@yudream/components'
 import { computed, onMounted, ref } from 'vue'
 import { createEduVerifyApi } from '../api/edu-verify-api'
 import { channelLabel, errorMessage, formatSize, formatTime, isImageMaterial, kindLabel, statusLabel, statusVariant } from '../types'
@@ -49,7 +49,7 @@ const channelOptions = [
   { label: '人工审核', value: 'MANUAL' },
 ]
 const columns: TableColumn<VerificationRecord>[] = [
-  { id: 'email', header: '申请人', minWidth: 220 },
+  { fixed: 'left', id: 'email', header: '申请人', minWidth: 220 },
   { accessorKey: 'channel', header: '渠道', width: 110 },
   { accessorKey: 'realName', header: '姓名', width: 110 },
   { accessorKey: 'schoolName', header: '学校', minWidth: 160 },

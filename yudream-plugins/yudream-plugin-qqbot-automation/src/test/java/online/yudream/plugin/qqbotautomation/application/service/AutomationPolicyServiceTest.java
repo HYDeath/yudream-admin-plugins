@@ -124,6 +124,32 @@ class AutomationPolicyServiceTest {
         assertEquals("alert-group", saved.riskAlertGroupChannelId());
     }
 
+    @Test void muteLevelsPersistInheritAndRestoreAfterDeletingOverride() {
+        var documents = new InMemoryDocuments();
+        var service = new AutomationPolicyService(documents);
+        var policy = AutomationPolicy.defaults("connection-a", "");
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        @SuppressWarnings("unchecked") var fields = (Map<String, Object>) mapper.convertValue(policy, Map.class);
+        fields.put("muteCommandEnabled", true);
+        fields.put("muteCommandLevels", List.of(Map.of("level", 1, "minSeconds", 5, "maxSeconds", 9)));
+        service.saveDefaults(mapper.convertValue(fields, AutomationPolicy.class));
+        assertTrue(service.resolve("connection-a", "group-a").muteCommandEnabled());
+        assertEquals(9, service.resolve("connection-a", "group-a").muteCommandLevels().getFirst().maxSeconds());
+        var override = mapper.convertValue(Map.of("connectionId", "connection-a", "channelId", "group-a",
+                "muteCommandLevels", List.of(Map.of("level", 1, "minSeconds", 10, "maxSeconds", 20))), AutomationPolicyOverride.class);
+        service.saveOverride(override);
+        assertTrue(service.resolve("connection-a", "group-a").muteCommandEnabled());
+        assertEquals(20, service.resolve("connection-a", "group-a").muteCommandLevels().getFirst().maxSeconds());
+        service.deleteOverride("connection-a", "group-a");
+        assertEquals(9, service.resolve("connection-a", "group-a").muteCommandLevels().getFirst().maxSeconds());
+        fields.put("muteCommandLevels", List.of());
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.saveDefaults(mapper.convertValue(fields, AutomationPolicy.class)));
+        fields.put("muteCommandLevels", List.of(Map.of("level", 2, "minSeconds", 10, "maxSeconds", 20)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.saveDefaults(mapper.convertValue(fields, AutomationPolicy.class)));
+        fields.put("muteCommandLevels", List.of(Map.of("level", 1, "minSeconds", 10, "maxSeconds", 20), Map.of("level", 1, "minSeconds", 20, "maxSeconds", 30)));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> service.saveDefaults(mapper.convertValue(fields, AutomationPolicy.class)));
+    }
+
     private AutomationPolicy defaults(String connectionId) {
         return new AutomationPolicy(connectionId, "", true, true, "http://localhost:8080/parser", true,
                 List.of("allow"), List.of("deny"), true, false, "provider-a", "model-a");

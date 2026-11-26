@@ -4,6 +4,7 @@ import online.yudream.base.plugin.mcpanel.acceptance.InMemoryDocumentStore;
 import online.yudream.base.plugin.mcpanel.application.service.McpanelInstanceAppService;
 import online.yudream.base.plugin.mcpanel.application.service.ServerConfigService;
 import online.yudream.base.plugin.mcpanel.domain.aggregate.McpanelInstance;
+import online.yudream.base.plugin.mcpanel.domain.McpanelBusinessException;
 import online.yudream.base.plugin.mcpanel.domain.aggregate.McpanelNode;
 import online.yudream.base.plugin.mcpanel.domain.repo.McpanelInstanceRepository;
 import online.yudream.base.plugin.mcpanel.domain.repo.McpanelNodeRepository;
@@ -69,7 +70,8 @@ class McpanelMcpToolsTest {
             if ("instance.update".equals(method)) {
                 return Map.of("state", "created");
             }
-            if ("file.read".equals(method)) {
+            if ("file.upload.begin".equals(method)) return Map.of("uploadId", "upload-1");
+            if ("file.read".equals(method) || "file.download.chunk".equals(method)) {
                 return Map.of("content", Base64.getEncoder().encodeToString("gamemode=survival\n".getBytes()));
             }
             return Map.of();
@@ -133,7 +135,8 @@ class McpanelMcpToolsTest {
             assertTrue(descriptor.allowedTriggers().contains("MCP"), descriptor.name());
             assertTrue(descriptor.allowedTriggers().contains("MENTION"), descriptor.name());
             assertTrue("plugin:mcpanel:view".equals(descriptor.permissionCode())
-                    || "plugin:mcpanel:manage".equals(descriptor.permissionCode()), descriptor.name());
+                    || "plugin:mcpanel:manage".equals(descriptor.permissionCode())
+                    || "plugin:mcpanel:use".equals(descriptor.permissionCode()), descriptor.name());
             assertEquals(false, descriptor.requiresConfirmation());
             assertNotNull(descriptor.inputSchema().get("type"), descriptor.name());
         }
@@ -222,5 +225,54 @@ class McpanelMcpToolsTest {
         Map<String, Object> payload = nodeCalls.get("instance.start");
         assertNotNull(payload);
         assertEquals("inst-a", payload.get("instanceId"));
+    }
+
+    @Test
+    void usePermissionAllowsLifecycleAndCommandsWithoutManagePermission() {
+        var user = new PluginAiExecutionContext(5L, "5", null, null, null, "MCP", null,
+                List.of("plugin:mcpanel:use"));
+        for (String action : List.of("start", "stop", "restart", "kill")) {
+            PluginAiTool tool = tool("mcpanel_instance_" + action);
+            assertEquals("plugin:mcpanel:use", tool.descriptor().permissionCode());
+            assertEquals("ok", tool.execute(user, new PluginAiToolCall(tool.descriptor().name(),
+                    Map.of("instanceId", "inst-a"))).action());
+        }
+        assertEquals("plugin:mcpanel:use", tool("mcpanel_instance_command").descriptor().permissionCode());
+        assertThrows(McpanelBusinessException.class, () -> tool("mcpanel_file_write").execute(user,
+                new PluginAiToolCall("mcpanel_file_write", Map.of("instanceId", "inst-a", "path", "x", "content", "y"))));
+    }
+
+    @Test
+    void readOnlyOrUnauthenticatedContextsCannotMutate() {
+        var viewer = new PluginAiExecutionContext(5L, "5", null, null, null, "MCP", null,
+                List.of("plugin:mcpanel:view"));
+        var anonymous = new PluginAiExecutionContext(null, "5", null, null, null, "MCP", null, List.of("*"));
+        assertThrows(McpanelBusinessException.class, () -> tool("mcpanel_instance_start").execute(viewer,
+                new PluginAiToolCall("mcpanel_instance_start", Map.of("instanceId", "inst-a"))));
+        assertThrows(McpanelBusinessException.class, () -> tool("mcpanel_instance_detail").execute(anonymous,
+                new PluginAiToolCall("mcpanel_instance_detail", Map.of("instanceId", "inst-a"))));
+        assertTrue(nodeCalls.isEmpty());
+    }
+
+    @Test
+    void emptyFilesAndBinaryDataAreWritableWithoutManualUpload() {
+        run("mcpanel_file_write", Map.of("instanceId", "inst-a", "path", "empty.txt", "content", ""));
+        assertEquals("", nodeCalls.get("file.write").get("content"));
+        byte[] bytes = new byte[]{0, (byte) 255, 17};
+        String encoded = Base64.getEncoder().encodeToString(bytes);
+        run("mcpanel_file_write", Map.of("instanceId", "inst-a", "path", "binary.bin", "content", encoded, "encoding", "base64"));
+        assertEquals(encoded, nodeCalls.get("file.write").get("content"));
+    }
+
+    @Test
+    void largerInlineWritesUseNodeUploadFramesAndReadsRespectRequestedRange() {
+        run("mcpanel_file_write", Map.of("instanceId", "inst-a", "path", "large.txt", "content", "x".repeat(100_000)));
+        assertNotNull(nodeCalls.get("file.upload.begin"));
+        assertEquals(100_000, nodeCalls.get("file.upload.begin").get("size"));
+        assertEquals(98304L, nodeCalls.get("file.upload.chunk").get("offset"));
+        assertNotNull(nodeCalls.get("file.upload.commit"));
+        run("mcpanel_file_read", Map.of("instanceId", "inst-a", "path", "large.txt", "offset", 50, "maxBytes", 10));
+        assertEquals(50L, nodeCalls.get("file.download.chunk").get("offset"));
+        assertEquals(10L, nodeCalls.get("file.download.chunk").get("length"));
     }
 }

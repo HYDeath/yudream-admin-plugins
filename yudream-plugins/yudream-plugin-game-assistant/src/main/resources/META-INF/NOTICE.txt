@@ -1,0 +1,18 @@
+游戏助手参考项目
+
+本插件使用 Java 与 YuDream 已发布 SPI 重新实现以下项目的游戏查询思路、数据结构和交互方式。相关 MIT 许可证随 JAR 保留在 META-INF/licenses/。
+
+- penguin-madagascar/astrbot_plugin_steam_price_heybox
+  https://github.com/penguin-madagascar/astrbot_plugin_steam_price_heybox
+  参考提交：4bffb3d1b3a957d5c249d69394be815aae175a9f
+  Copyright (c) 2026 Jason Jiang
+- xiaoruange39/astrbot_plugin_steaminfo_xiaoheihe
+  https://github.com/xiaoruange39/astrbot_plugin_steaminfo_xiaoheihe
+  参考提交：ffb2b80b2cf5069778160d85ebf45411ad618665
+  Copyright (c) 2026 xiaoruange39
+- xiaoruange39/astrbot_plugin_epic_freegame
+  https://github.com/xiaoruange39/astrbot_plugin_epic_freegame
+  参考提交：b9ee609190b558be27b32df994a70d3d09767e3e
+  Copyright (c) 2026 xiaoruange39
+
+Steam、小黑盒与 Epic Games Store 的名称、游戏内容和外部数据归对应权利人所有。

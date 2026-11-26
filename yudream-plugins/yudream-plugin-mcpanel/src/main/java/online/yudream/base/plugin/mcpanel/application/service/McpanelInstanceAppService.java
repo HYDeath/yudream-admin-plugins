@@ -1355,6 +1355,21 @@ public class McpanelInstanceAppService {
             McpanelInstance instance = findAccessible(scopeKey, id);
             McpanelNode node = requireNode(instance.nodeId());
             Map<String, Object> payload = new LinkedHashMap<>(args);
+            if ("unzip".equals(operation) && payload.containsKey("password")) {
+                Object password = payload.get("password");
+                if (password != null && !(password instanceof String)) {
+                    throw McpanelBusinessException.invalid("解压密码必须为字符串");
+                }
+                if (password instanceof String value && !value.isEmpty()) {
+                    if (value.length() > 2048) throw McpanelBusinessException.invalid("解压密码过长");
+                    if (!nodeSupports(node.id(), "file.unzip.password")) {
+                        throw new McpanelBusinessException("node.capability.unsupported", 409,
+                                "此节点尚不支持密码解压，请升级到 mcpanel-node 0.8.0 或更高版本");
+                    }
+                } else {
+                    payload.remove("password");
+                }
+            }
             payload.put("instanceId", id);
             String method = switch (operation) {
                 case "list" -> "file.list";

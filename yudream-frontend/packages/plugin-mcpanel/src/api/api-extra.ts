@@ -280,8 +280,8 @@ export function createMcPanelApi(sdk: YuDreamPluginSdk) {
       sdk.http.post(`admin/instances/${encodeURIComponent(id)}/files/zip`, { path, dest }),
     zipFiles: (id: string, paths: string[], dest: string) =>
       sdk.http.post(`admin/instances/${encodeURIComponent(id)}/files/zip`, { paths, dest }),
-    unzipFile: (id: string, path: string, dest?: string) =>
-      sdk.http.post(`admin/instances/${encodeURIComponent(id)}/files/unzip`, { path, dest }),
+    unzipFile: (id: string, path: string, dest?: string, password?: string) =>
+      sdk.http.post(`admin/instances/${encodeURIComponent(id)}/files/unzip`, { path, dest, password }),
     /** Modrinth 模组/插件（对标 MCSM ModManager）。 */
     searchModrinth: (q: string, type: string, page = 1, size = 12) => {
       const search = new URLSearchParams()

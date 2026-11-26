@@ -10,27 +10,28 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.*;
 
-public class JoinVerificationService {
-    private static final Set<String> DECIDED = ConcurrentHashMap.newKeySet();
-    private static final Set<String> IN_FLIGHT = ConcurrentHashMap.newKeySet();
+public class JoinVerificationService implements AutoCloseable {
+    private final Map<String, Long> decided = new ConcurrentHashMap<>();
+    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
     private static final PluginLogger LOG = PluginLogger.of(JoinVerificationService.class);
     private final AutomationPolicyService policies;
     private final FrameworkServices framework;
     private final GroupModerationService moderation;
-    private final java.util.function.Predicate<PluginEvent> websiteAdmission;
+    private final java.util.function.Function<PluginEvent, Decision> websiteAdmission;
 
     public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation) {
-        this(policies, framework, moderation, event -> false);
+        this(policies, framework, moderation, event -> Decision.UNDECIDED);
     }
 
-    public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation,
-                                   java.util.function.Predicate<PluginEvent> websiteAdmission) {
+    public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation, java.util.function.Function<PluginEvent, Decision> websiteAdmission) {
         this.policies = policies;
         this.framework = framework;
         this.moderation = moderation;
-        this.websiteAdmission = websiteAdmission;
+        this.websiteAdmission = websiteAdmission == null ? event -> Decision.UNDECIDED : websiteAdmission;
     }
 
     /** 兼容旧调用方：未提供群管理原语时按 Milky 行为运行（官方判定视为非官方）。 */
@@ -38,7 +39,8 @@ public class JoinVerificationService {
         this(policies, framework, new GroupModerationService(framework));
     }
 
-    public void handle(PluginEvent event) {
+    public synchronized void handle(PluginEvent event) {
+        if (closed) return;
         String nativeKind = nativeEventKind(event);
         if (isRobotMembershipEvent(nativeKind)) {
             LOG.info(PluginLogger.JOIN, "忽略机器人入群/退群事件，不是成员入群申请"
@@ -77,19 +79,21 @@ public class JoinVerificationService {
             return;
         }
         String key = event.connectionId() + ":" + event.channelId() + ":" + requestId;
-        if (DECIDED.contains(key)) {
+        long now = System.currentTimeMillis();
+        decided.entrySet().removeIf(item -> now - item.getValue() > TimeUnit.HOURS.toMillis(24));
+        if (decided.containsKey(key)) {
             LOG.info(PluginLogger.JOIN, "该申请已处理过，跳过" + context(event) + ", requestId=" + requestId);
             return;
         }
-        if (!IN_FLIGHT.add(key)) {
+        if (inFlight.size() >= 128 || !inFlight.add(key)) {
             LOG.info(PluginLogger.JOIN, "该申请正在处理，跳过重复事件" + context(event) + ", requestId=" + requestId);
             return;
         }
         try {
             if (policy.websiteApprovalRequired()) {
-                boolean approved = websiteAdmission.test(event);
-                LOG.info(PluginLogger.JOIN, "官网准入结果=" + approved + context(event));
-                decide(event, key, requestId, comment, approved ? Decision.APPROVE : Decision.UNDECIDED);
+                Decision decision = websiteAdmission.apply(event);
+                if (decision != Decision.UNDECIDED) decide(event, key, requestId, comment, decision);
+                else inFlight.remove(key);
                 return;
             }
             Decision decision = ruleDecision(comment, policy);
@@ -99,17 +103,19 @@ public class JoinVerificationService {
                     + ", comment=" + preview(comment));
             if (decision == Decision.UNDECIDED && policy.aiFallbackEnabled()) {
                 LOG.info(PluginLogger.JOIN, "规则未命中，请求 AI 兜底" + context(event) + ", requestId=" + requestId);
-                framework.ai().chat(new PluginAiChatRequest("只输出 ALLOW 或 REJECT。根据入群验证文本判断是否可通过，无法确认时输出 REJECT。", comment,
+                track(framework.ai().chat(new PluginAiChatRequest("只输出 ALLOW 或 REJECT。根据入群验证文本判断是否可通过，无法确认时输出 REJECT。", comment,
                         blank(policy.providerCode()), blank(policy.modelCode()), List.of(),
-                        new PluginAiExecutionContext(null, event.userId(), event.connectionId(), event.channelId(), event.messageId(), "GROUP_JOIN_VERIFICATION", requestId, List.of(), List.of()), false))
+                        new PluginAiExecutionContext(null, event.userId(), event.connectionId(), event.channelId(), event.messageId(), "GROUP_JOIN_VERIFICATION", requestId, List.of(), List.of()), false)), 30)
                         .whenComplete((result, error) -> {
+                            if (closed) return;
                             if (error != null) {
                                 LOG.warn(PluginLogger.JOIN, "AI 兜底失败" + context(event) + ", requestId=" + requestId, error);
                             }
                             String reply = error == null && result != null ? result.content() : "";
-                            Decision aiDecision = error == null && "ALLOW".equalsIgnoreCase(reply == null ? "" : reply.trim())
-                                    ? Decision.APPROVE
-                                    : policy.failClosed() ? Decision.REJECT : Decision.UNDECIDED;
+                            String answer = reply == null ? "" : reply.trim();
+                            Decision aiDecision = error == null && "ALLOW".equalsIgnoreCase(answer) ? Decision.APPROVE
+                                    : error == null && "REJECT".equalsIgnoreCase(answer) ? Decision.REJECT
+                                    : policy.failClosed() ? Decision.REJECT : Decision.APPROVE;
                             LOG.info(PluginLogger.JOIN, "AI 兜底结果=" + aiDecision
                                     + context(event)
                                     + ", requestId=" + requestId
@@ -118,20 +124,28 @@ public class JoinVerificationService {
                         });
                 return;
             }
-            Decision finalDecision = decision == Decision.UNDECIDED && policy.failClosed() ? Decision.REJECT : decision;
+            Decision finalDecision = decision == Decision.UNDECIDED ? (policy.failClosed() ? Decision.REJECT : Decision.APPROVE) : decision;
             if (decision == Decision.UNDECIDED && policy.failClosed()) {
                 LOG.info(PluginLogger.JOIN, "规则未命中且未开 AI 兜底，按失败关闭拒绝" + context(event) + ", requestId=" + requestId);
             }
             decide(event, key, requestId, comment, finalDecision);
         } catch (RuntimeException error) {
-            IN_FLIGHT.remove(key);
+            inFlight.remove(key);
             LOG.error(PluginLogger.JOIN, "入群审核处理异常" + context(event) + ", requestId=" + requestId, error);
         }
     }
 
-    private void decide(PluginEvent event, String key, String requestId, String comment, Decision decision) {
+    private synchronized void decide(PluginEvent event, String key, String requestId, String comment, Decision proposed) {
+        if (closed) { inFlight.remove(key); return; }
+        AutomationPolicy current;
+        try { current = policies.resolve(event.connectionId(), event.channelId()); }
+        catch (RuntimeException error) {
+            inFlight.remove(key); LOG.error(PluginLogger.JOIN, "审批前读取策略失败" + context(event), error); return;
+        }
+        if (!current.enabled() || !current.joinVerificationEnabled()) { inFlight.remove(key); return; }
+        Decision decision = current.websiteApprovalRequired() ? websiteAdmission.apply(event) : proposed;
         if (decision == Decision.UNDECIDED) {
-            IN_FLIGHT.remove(key);
+            inFlight.remove(key);
             LOG.info(PluginLogger.JOIN, "未做出通过/拒绝（规则未命中且未失败关闭），留给群主手动处理"
                     + context(event) + ", requestId=" + requestId + ", comment=" + preview(comment));
             return;
@@ -143,36 +157,61 @@ public class JoinVerificationService {
                 + context(event)
                 + ", requestId=" + requestId
                 + ", comment=" + preview(comment));
-        var action = official
-                ? moderation.approveJoin(event.connectionId(), event.channelId(), event.userId(), approve, requestId)
-                : framework.messagingRaw().invoke(event.connectionId(), approve ? "accept_group_request" : "reject_group_request",
-                        groupRequestPayload(event, requestId));
-        action.whenComplete((ignored, error) -> {
-            IN_FLIGHT.remove(key);
-            if (error != null) {
-                LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision
-                        + context(event) + ", requestId=" + requestId, error);
-                return;
-            }
-            DECIDED.add(key);
-            LOG.info(PluginLogger.JOIN, "审批已发送: decision=" + decision
-                    + context(event) + ", requestId=" + requestId);
+        try {
+            var action = official
+                    ? moderation.approveJoin(event.connectionId(), event.channelId(), event.userId(), approve, requestId)
+                    : framework.messagingRaw().invoke(event.connectionId(), approve ? "accept_group_request" : "reject_group_request",
+                            groupRequestPayload(event, requestId));
+            track(action, 15).whenComplete((ignored, error) -> {
+                synchronized (this) {
+                    inFlight.remove(key);
+                    if (closed) return;
+                    if (error == null) {
+                        if (decided.size() >= 4096) decided.entrySet().stream().min(Map.Entry.comparingByValue()).ifPresent(e -> decided.remove(e.getKey()));
+                        decided.put(key, System.currentTimeMillis());
+                        LOG.info(PluginLogger.JOIN, "审批已发送: decision=" + decision + context(event) + ", requestId=" + requestId);
+                    } else LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision + context(event) + ", requestId=" + requestId, error);
+                    audit(event, key, requestId, comment, decision, error);
+                }
+            });
+        } catch (RuntimeException error) {
+            inFlight.remove(key);
+            audit(event, key, requestId, comment, decision, error);
+            LOG.error(PluginLogger.JOIN, "审批接口调用失败" + context(event), error);
+        }
+    }
+
+    private void audit(PluginEvent event, String key, String requestId, String comment, Decision decision, Throwable error) {
+        try {
             framework.documents("qqbot-automation").save("join-verification-audit", key, Map.of(
                     "connectionId", event.connectionId(), "channelId", event.channelId(), "userId", event.userId(),
-                    "requestId", requestId, "decision", approve ? "APPROVE" : "REJECT",
+                    "requestId", requestId, "decision", decision.name(), "status", error == null ? "SENT" : "FAILED",
+                    "error", error == null ? "" : error.getClass().getSimpleName(),
                     "comment", comment == null ? "" : comment, "createdAt", System.currentTimeMillis()));
-        });
+        } catch (RuntimeException errorSaving) { LOG.warn(PluginLogger.JOIN, "保存审批审计失败" + context(event), errorSaving); }
+    }
+    private synchronized <T> CompletableFuture<T> track(CompletionStage<T> stage, int seconds) {
+        var future = stage.toCompletableFuture();
+        if (closed) { future.cancel(true); throw new CancellationException("插件已停用"); }
+        pending.add(future);
+        future.orTimeout(seconds, TimeUnit.SECONDS).whenComplete((ignored, error) -> pending.remove(future));
+        return future;
+    }
+    @Override public synchronized void close() {
+        closed = true;
+        for (var future : pending) future.cancel(true);
+        pending.clear(); inFlight.clear(); decided.clear();
     }
 
     private Map<String, Object> groupRequestPayload(PluginEvent event, String requestId) {
         Map<String, Object> payload = new LinkedHashMap<>();
-        if (event.nativeData() instanceof Map<?, ?> nativeData) {
-            nativeData.forEach((key, value) -> payload.put(String.valueOf(key), value));
-        }
-        // Milky 的 notification_seq 是数值；仅 Milky 分支会走到这里
-        payload.putIfAbsent("notification_seq", Long.parseLong(requestId));
-        payload.putIfAbsent("notification_type", "group_invited_join_request".equals(event.nativeType())
-                ? "invited_join_request" : "join_request");
+        Object nativeSeq = nativeValue(event, "notification_seq");
+        payload.put("notification_seq", Long.parseLong(nativeSeq == null ? requestId : String.valueOf(nativeSeq)));
+        payload.put("group_id", Long.parseLong(event.channelId()));
+        String notificationType = nativeText(event, "notification_type");
+        if (notificationType.isBlank()) notificationType = "group_invited_join_request".equals(nativeEventKind(event)) ? "invited_join_request" : "join_request";
+        payload.put("notification_type", notificationType);
+        payload.put("is_filtered", Boolean.TRUE.equals(nativeValue(event, "is_filtered")));
         return payload;
     }
 
@@ -348,5 +387,5 @@ public class JoinVerificationService {
                 + ", user=" + event.userId();
     }
 
-    private enum Decision { APPROVE, REJECT, UNDECIDED }
+    public enum Decision { APPROVE, REJECT, UNDECIDED }
 }

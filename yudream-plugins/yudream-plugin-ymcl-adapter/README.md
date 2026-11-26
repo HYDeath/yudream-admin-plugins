@@ -8,7 +8,7 @@ YMCL 启动器域适配协议（**YAP — YMCL Adapter Protocol v1**）的 yda �
 - **命名约定**：应用标识/协议/新增文件统一 `ymcl`；OAuth 公开客户端 id 固定 `ymcl`；
   启动器深链为 `ymcl://add-site?url={origin}`（一键唤起 / 拖拽加域）
 
-## 已实现端点（0.2.0）
+## 已实现端点（0.22.0）
 
 > 0.2.0 起域外观管理端（chrome/domain、chrome/home、chrome/navigation、
 > admin/packs、admin/bundles）输出宿主 wrapped 信封；协议端点
@@ -45,7 +45,9 @@ server 动作认领/时长打卡 + `my-stats` 统计数据源）。
 任一侧改字段名该测试即失败。
 
 | `POST /api/plugins/ymcl-adapter/mip/api/packs/{packId}/ingest` | `plugin:ymcl-adapter:publish` | 初始包（base64 JSON 通道） |
-| `POST .../mip/api/packs/{packId}/ingest/delta` | `plugin:ymcl-adapter:publish` | 增量包（base+变更集合成标准 manifest；`bind` 一键绑定） |
+| `GET .../mip/api/packs/{packId}/ingest/objects` | `plugin:ymcl-adapter:publish` | 分批上传能力探测：返回 `{"chunkBytes": 8388608}`（启动器要求必须等于 8 MiB） |
+| `POST .../mip/api/packs/{packId}/ingest/objects` | `plugin:ymcl-adapter:publish` | 分批对象上传：part `objects` = `[{sha512,size,chunk}]`，二进制 part `file0..fileN` 同序；逐块校验长度（`size_mismatch`），凑齐后按序拼接、流式重算 sha512（`hash_mismatch`），入 `cas/{sha512}`（已存在跳过但仍计入 `accepted`） |
+| `POST .../mip/api/packs/{packId}/ingest/delta` | `plugin:ymcl-adapter:publish` | 增量包（base+变更集合成标准 manifest；`bind` 一键绑定）。条目可只带 `sha512`/`size`，二进制已在 CAS 时直接建 manifest；part 与 CAS 皆无返回 `missing_object` |
 | `GET /api/plugins/ymcl-adapter/mip/api/packs/{packId}/versions` | view | 版本列表（MIP §4：releasedAt 倒序，`?channel=` 过滤，yanked 不出现） |
 | `POST .../mip/api/packs/{packId}/versions/{version}/yank` | publish | 撤销发布（MIP §4）：列表隐藏 + 标记 yanked，清单保留，已安装实例不受影响 |
 | `GET .../mip/api/packs/{packId}/manifest/{version}` | view | 不可变 manifest |
@@ -93,3 +95,18 @@ server 动作认领/时长打卡 + `my-stats` 统计数据源）。
 - [ ] 启动器「加入域」成功，域列表显示 display name（当前为 origin，待 domain.name 配置化）
 - [ ] 「启用」后导航为个人域内置树（manifest 端点未实现，预期降级）
 - [ ] 域账号区显示「使用浏览器登录」（oauth-web）与「用户名/密码」两种方式
+
+## 单文件整合包更新
+
+在管理后台打开「整合包」并进入已有版本的版本清单。选择更新文件，确认实例内目标路径和新版本号，然后点击「发布单文件更新」。替换已有 JAR 时填写它在实例中的原路径，新增文件时填写新路径。发布后，在服务器的整合包绑定中检查固定版本或频道。固定版本的服务器需要将绑定切换到新版本。
+
+后台默认使用现有 CAS 网关。启用 FTP 分发时，可在宿主容器的工作目录下配置 `config/ymcl-distribution.properties`，或设置同名环境变量。环境变量优先。下面是配置示例。
+
+```properties
+YMCL_FTP_ROOT=ftp://distribution.internal/packs/
+YMCL_FTP_USER=publisher
+YMCL_FTP_PASSWORD=<专用上传账号的密码>
+YMCL_DOWNLOAD_ROOT=https://downloads.example.org/packs/
+```
+
+FTP 目录和下载 URL 需映射到同一目录。为后台放通 FTP 控制连接及分发机的被动数据端口，并授予专用账号写入和删除发布对象的权限。玩家只需访问下载 URL。后台会读取下载节点的完整文件并校验大小和 SHA-512，再保存版本。受限整合包继续使用其授权网关。已发布版本保留其原下载地址，替换节点时应保留旧地址直到旧版本退役。

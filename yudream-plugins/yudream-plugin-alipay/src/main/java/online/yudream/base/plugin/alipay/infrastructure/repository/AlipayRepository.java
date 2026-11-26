@@ -68,6 +68,7 @@ public class AlipayRepository {
     private Map<String, Object> configDocument(AlipayConfig config) {
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("appId", config.appId());
+        document.put("sellerId", config.sellerId());
         document.put("privateKey", config.privateKey());
         document.put("alipayPublicKey", config.alipayPublicKey());
         document.put("gatewayUrl", config.gatewayUrl());
@@ -96,12 +97,15 @@ public class AlipayRepository {
         document.put("createdAt", order.createdAt());
         document.put("updatedAt", order.updatedAt());
         document.put("paidAt", order.paidAt());
+        document.put("appId", order.appId());
+        document.put("sellerId", order.sellerId());
         return document;
     }
 
     private AlipayConfig toConfig(Map<String, Object> document) {
         return new AlipayConfig(
                 string(document, "appId"),
+                string(document, "sellerId"),
                 string(document, "privateKey"),
                 string(document, "alipayPublicKey"),
                 string(document, "gatewayUrl"),
@@ -129,7 +133,9 @@ public class AlipayRepository {
                 string(document, "walletTransactionId"),
                 number(document, "createdAt", 0L),
                 number(document, "updatedAt", 0L),
-                number(document, "paidAt", 0L)
+                number(document, "paidAt", 0L),
+                string(document, "appId"),
+                string(document, "sellerId")
         );
     }
 

@@ -42,7 +42,7 @@ const boundCount = computed(() => items.value.filter(row => row.binding?.bound).
 const bindingQueryable = computed(() => items.value.some(row => row.binding?.available))
 
 const columns: TableColumn<StudentProfile>[] = [
-  { accessorKey: 'socialUid', header: '学工号', width: 140 },
+  { fixed: 'left', accessorKey: 'socialUid', header: '学工号', width: 140 },
   { id: 'binding', header: '绑定账号', width: 150, enableSorting: false },
   { accessorKey: 'name', header: '姓名', width: 110 },
   { id: 'college', header: '学院', minWidth: 180, enableSorting: false },

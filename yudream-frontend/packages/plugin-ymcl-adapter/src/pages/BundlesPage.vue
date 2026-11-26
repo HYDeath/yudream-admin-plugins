@@ -17,7 +17,7 @@ const selectedFile = ref<File | null>(null)
 const fileInput = ref<YdFilePickerInstance | null>(null)
 
 const bundleColumns: TableColumn<BundleDoc>[] = [
-  { accessorKey: 'bundleId', header: '包 ID', minWidth: 180 },
+  { fixed: 'left', accessorKey: 'bundleId', header: '包 ID', minWidth: 180 },
   { accessorKey: 'version', header: '版本', width: 120 },
   { id: 'sha256', header: 'sha256', width: 130 },
   { id: 'size', header: '大小', width: 100 },
@@ -118,7 +118,7 @@ const rowActions: ActionMenuItem<BundleDoc>[] = [
               :actions="rowActions"
 
             table-root-class="max-w-full rounded-lg" table-class="min-w-[700px]"
-            
+
             :columns="bundleColumns"
             :data="model.bundles"
             row-key="bundleId"

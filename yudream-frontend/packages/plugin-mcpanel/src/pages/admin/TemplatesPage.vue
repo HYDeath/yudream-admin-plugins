@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { YdListToolbar, YdFilterSelect } from '@yudream/components'
 import { YdLoadingOverlay, YdTablePageLayout } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TableColumn, ActionMenuItem } from '@yudream/components'
-import { YdButton, YdIcon, YdInput, YdPagination, YdSelect, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
+import { YdButton, YdIcon, YdInput, YdPagination, YdTag, useYdModal, useYdToast, YdResponsiveEnhancedTable } from '@yudream/components'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { createMcPanelExtra } from '../../api/api-extra'
 import { MCPANEL_PERMISSION, accountHasPermission } from '../../composables/permissions'
@@ -100,7 +101,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
 </script>
 
 <template>
-  
+
   <YdTablePageLayout title="服务端模板">
             <template #actions>
       <YdButton v-if="canManage" @click="editing = null; formOpen = true">
@@ -108,28 +109,28 @@ const rowActions: ActionMenuItem<unknown>[] = [
       新建模板
     </YdButton>
             </template>
-            <template #search>
-              <div class="flex flex-wrap items-center gap-2">
-                <div class="yd-filter-grid" style="--yd-filter-columns: 2">
-            <YdInput v-model="filters.keyword" clearable placeholder="Key / 名称" class="w-full" @keydown.enter="search" @clear="search" />
-            <YdSelect v-model="filters.kind" :options="KIND_OPTIONS" class="w-full" @change="search" />
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              <YdButton variant="outline" @click="() => { filters.keyword = ''; filters.kind = 'all'; search() }">
-                重置
-              </YdButton>
-              <YdButton @click="search">
-                <YdIcon name="i-ri:search-line" />
-                查询
-              </YdButton>
-            </div>
-          </div>
-              </div>
-            </template>
+    <template #search>
+      <YdListToolbar>
+        <template #search><YdInput v-model="filters.keyword" clearable placeholder="Key / 名称" @keydown.enter="search" @clear="search" /></template>
+        <template #filters>
+          <YdFilterSelect width="100%" :min-width="0" v-model="filters.kind" :options="KIND_OPTIONS" @change="search" />
+        </template>
+        <template #actions>
+          <YdButton variant="outline" @click="() => { filters.keyword = ''; filters.kind = 'all'; search() }">
+            重置
+          </YdButton>
+          <YdButton @click="search">
+            <YdIcon name="i-ri:search-line" />
+            查询
+          </YdButton>
+        </template>
+      </YdListToolbar>
+    </template>
             <template #table>
 <YdLoadingOverlay :loading="loading"><YdResponsiveEnhancedTable
         :actions="rowActions"
 
-      
+
       :columns="columns"
       :data="rows"
       row-key="key"
@@ -140,7 +141,7 @@ const rowActions: ActionMenuItem<unknown>[] = [
       column-visibility
       empty-text="暂无模板，点击右上角「新建模板」创建"
     >
-      
+
       <template #cell-kind="{ row }">
         <YdTag :variant="row.original.kind === 'image' ? 'secondary' : 'default'">
           {{ row.original.kind === 'image' ? '镜像' : '服务端' }}

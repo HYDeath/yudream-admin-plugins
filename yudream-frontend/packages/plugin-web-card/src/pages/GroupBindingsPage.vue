@@ -25,7 +25,7 @@ const saving = ref(false)
 const toggling = ref('')
 const extraGroupId = ref('')
 const form = ref<GroupBinding>(empty())
-const columns: TableColumn<GroupBinding>[] = [{ accessorKey: 'siteId', header: '站点', minWidth: 180 }, { accessorKey: 'connectionId', header: '连接', minWidth: 150 }, { accessorKey: 'channelId', header: '目标群', minWidth: 180 }, { id: 'enabled', header: '状态', width: 110 }, { accessorKey: 'cooldownSeconds', header: '冷却/秒', width: 100 }]
+const columns: TableColumn<GroupBinding>[] = [{ fixed: 'left', accessorKey: 'siteId', header: '站点', minWidth: 180 }, { accessorKey: 'connectionId', header: '连接', minWidth: 150 }, { accessorKey: 'channelId', header: '目标群', minWidth: 180 }, { id: 'enabled', header: '状态', width: 110 }, { accessorKey: 'cooldownSeconds', header: '冷却/秒', width: 100 }]
 
 function protocolLabel(item: Option) {
   if (item.protocol === 'official') return '官方 QQ'
