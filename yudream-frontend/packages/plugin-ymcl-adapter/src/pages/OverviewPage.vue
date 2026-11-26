@@ -8,6 +8,7 @@ import { YdAction,
   YdInput,
   YdPageHeader,
   YdPageMain,
+  YdSwitch,
   useYdToast,
 } from '@yudream/components'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -243,6 +244,15 @@ function domainFormValid() {
                   :after-upload="afterUpload"
                 />
               </div>
+              <div class="ymcl-form-row">
+                <label class="ymcl-label" for="ymcl-domain-password-login">启动器账号密码登录</label>
+                <YdSwitch
+                  id="ymcl-domain-password-login"
+                  :model-value="model.domainForm.password_login"
+                  @update:model-value="model.domainForm.password_login = $event ?? false"
+                />
+              </div>
+              <p class="ymcl-muted">关闭后启动器只提供 QQ、微软等第三方登录与网页授权登录；官网自身的登录方式不受影响。</p>
               <div class="ymcl-action-row">
                 <YdButton size="sm" :loading="model.saving" @click="saveDomain">
                   保存
@@ -261,6 +271,10 @@ function domainFormValid() {
                 <div>
                   <dt>简介</dt>
                   <dd>{{ model.domainForm.description || '-' }}</dd>
+                </div>
+                <div>
+                  <dt>启动器账号密码登录</dt>
+                  <dd>{{ model.domainForm.password_login ? '开启' : '已关闭' }}</dd>
                 </div>
                 <div>
                   <dt>Logo</dt>

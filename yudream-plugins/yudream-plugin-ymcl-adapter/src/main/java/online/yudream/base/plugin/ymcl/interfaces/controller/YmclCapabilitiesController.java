@@ -70,7 +70,10 @@ public class YmclCapabilitiesController {
         Map<String, Object> domain = domainSection(origin);
 
         List<Map<String, Object>> methods = new ArrayList<>();
-        methods.add(passwordMethod(origin));
+        // 管理员可在「概览 → 域身份」关闭启动器账号密码登录；此时只宣告网页授权与第三方登录。
+        if (passwordLoginEnabled(documents.findById(DOMAIN_CONFIG_COLLECTION, DOMAIN_CONFIG_DOC).orElse(null))) {
+            methods.add(passwordMethod(origin));
+        }
         methods.add(oauthWebMethod(origin));
         methods.add(externalMethod(origin));
 
@@ -155,6 +158,11 @@ public class YmclCapabilitiesController {
         domain.put("description", config.map(doc -> str(doc.get("description"))).orElse(null));
         domain.put("logo_url", config.map(doc -> str(doc.get("logo_url"))).orElse(null));
         return domain;
+    }
+
+    /** 未配置或非显式 false 时视为开启（兼容旧配置与旧管理端）。 */
+    static boolean passwordLoginEnabled(Map<String, Object> config) {
+        return config == null || !Boolean.FALSE.equals(config.get("password_login"));
     }
 
     private static String str(Object value) {

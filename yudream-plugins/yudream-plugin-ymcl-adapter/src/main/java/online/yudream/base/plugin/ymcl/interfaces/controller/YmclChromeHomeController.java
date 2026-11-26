@@ -112,6 +112,7 @@ public class YmclChromeHomeController {
         payload.put("name", strOrNull(config.get("name")));
         payload.put("description", strOrNull(config.get("description")));
         payload.put("logo_url", strOrNull(config.get("logo_url")));
+        payload.put("password_login", YmclCapabilitiesController.passwordLoginEnabled(config));
         payload.put("updatedAt", strOrNull(config.get("updatedAt")));
         return PluginHttpResponse.json(200, payload);
     }
@@ -131,6 +132,8 @@ public class YmclChromeHomeController {
         config.put("name", blankToNull(body.get("name")));
         config.put("description", blankToNull(body.get("description")));
         config.put("logo_url", blankToNull(body.get("logo_url")));
+        // 未携带该字段的旧管理端保存时保持开启，避免意外关掉账号密码登录。
+        config.put("password_login", !Boolean.FALSE.equals(body.get("password_login")));
         config.put("updatedAt", String.valueOf(System.currentTimeMillis()));
         documents.save(DOMAIN_CONFIG_COLLECTION, DOMAIN_CONFIG_DOC, config);
 

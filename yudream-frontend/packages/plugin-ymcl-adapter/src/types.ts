@@ -4,6 +4,8 @@ export interface DomainConfig {
   name?: string | null
   description?: string | null
   logo_url?: string | null
+  /** 启动器是否允许账号密码登录（默认开启）。 */
+  password_login?: boolean
   updatedAt?: string | null
 }
 
