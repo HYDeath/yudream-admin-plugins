@@ -22,7 +22,7 @@ import online.yudream.plugin.websitecontent.interfaces.controller.PublicContentC
         module = "官网内容", description = "查看并导入公开内容（导入不覆盖已有记录），撰写、编辑、发布和删除更新日志"))
 public final class WebsiteContentPlugin implements YuDreamPlugin {
     public static final String CODE = "website-content";
-    public static final String VERSION = "0.3.3";
+    public static final String VERSION = "0.3.4";
     public static final String MANAGE = "plugin:website-content:manage";
 
     @Override

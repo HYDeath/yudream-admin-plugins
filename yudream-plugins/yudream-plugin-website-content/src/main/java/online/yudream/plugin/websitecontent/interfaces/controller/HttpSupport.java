@@ -19,11 +19,27 @@ final class HttpSupport {
             error.put("code", e.code());
             error.put("message", e.getMessage());
             error.put("details", e.details());
-            return PluginHttpResponse.json(e.status(), error);
+            return error(e.status(), e.getMessage(), error);
         } catch (RuntimeException e) {
-            return PluginHttpResponse.json(503, Map.of("code", "STORAGE_UNAVAILABLE",
-                    "message", "文档存储暂不可用，请稍后重试"));
+            String message = "文档存储暂不可用，请稍后重试";
+            Map<String, Object> error = new LinkedHashMap<>();
+            error.put("code", "STORAGE_UNAVAILABLE");
+            error.put("message", message);
+            return error(503, message, error);
         }
+    }
+
+    /**
+     * 宿主错误信封：外层 code 与 HTTP 状态一致、message 为错误文本，业务错误码保留在 data.code。
+     * 使用 rawJson 避免宿主把错误再包成 {code:200,message:"操作成功"}。
+     */
+    static PluginHttpResponse error(int status, String message, Map<String, Object> data) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("code", status);
+        envelope.put("message", message);
+        envelope.put("data", data);
+        envelope.put("timestamp", String.valueOf(System.currentTimeMillis()));
+        return PluginHttpResponse.rawJson(status, envelope);
     }
 
     static String segment(PluginHttpRequest request, String prefix) {

@@ -346,7 +346,8 @@ public final class LotteryService {
                     q.setString(1,id);q.setString(2,owner);
                     try(var r=q.executeQuery()){
                         if(!r.next() || !claim.equals(r.getString(2)) || !status.equals(r.getString(1)))
-                            throw invalid("发奖状态已变化");
+                            // 回执与当前发奖状态冲突：409，data.code 保持 INVALID 兼容既有发奖插件。
+                            throw new ContentException(409,"INVALID","发奖状态已变化");
                     }
                 }
             }

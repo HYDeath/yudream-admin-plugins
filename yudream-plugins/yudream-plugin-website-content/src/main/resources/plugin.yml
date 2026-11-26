@@ -1,6 +1,6 @@
 name: website-content
 displayName: 官网内容
-version: 0.3.3
+version: 0.3.4
 softdepend:
   - minecraft-server
   - ymcl-adapter

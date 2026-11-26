@@ -9,7 +9,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>yudream-plugin-website-content</artifactId>
-    <version>0.3.3</version>
+    <version>0.3.4</version>
     <name>YuDream Plugin - Website Content</name>
     <description>Backend-only, explicitly published website content import and public read API.</description>
     <dependencies>
