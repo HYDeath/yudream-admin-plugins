@@ -24,6 +24,7 @@ import online.yudream.base.plugin.spi.core.PluginContext;
  * 这样题库可以独立公开发布，注册审核也不会复制题目判分逻辑。</p>
  */
 public final class ReviewService implements RegistrationReviewApi {
+    static final String REVOKE_PREFIX = "审核已撤销：";
     private final PluginContext context;
     private final ReviewApplicationRepository repository;
     private final SettingsService settings;
@@ -149,7 +150,8 @@ public final class ReviewService implements RegistrationReviewApi {
     public synchronized ReviewApplication approve(String id, String reviewerId) {
         requireEnabled();
         ReviewApplication application = refresh(require(id));
-        if (application.status() != ReviewStatus.PASSED) {
+        // 被撤销的申请允许管理员恢复通过；普通拒绝仍需重新申请，避免绕过及格线。
+        if (application.status() != ReviewStatus.PASSED && !revoked(application)) {
             throw new IllegalStateException("请先完成判分并达到及格线，再批准申请");
         }
         ReviewApplication updated = withReview(application, ReviewStatus.APPROVED, "审核已通过", reviewerId);
@@ -159,13 +161,40 @@ public final class ReviewService implements RegistrationReviewApi {
 
     public synchronized ReviewApplication reject(String id, String reviewerId, String reason) {
         ReviewApplication application = require(id);
-        if (application.status() == ReviewStatus.APPROVED || application.status() == ReviewStatus.REJECTED) {
+        if (application.status() == ReviewStatus.APPROVED) {
+            return revoke(id, reviewerId, reason);
+        }
+        if (application.status() == ReviewStatus.REJECTED) {
             throw new IllegalStateException("该申请已经处理过");
         }
         String message = reason == null || reason.isBlank() ? "未通过审核" : reason.trim();
         ReviewApplication updated = withReview(application, ReviewStatus.REJECTED, message, reviewerId);
         repository.save(updated);
         return updated;
+    }
+
+    /**
+     * 撤销已通过的审核：APPROVED → REJECTED。reviewedAt 刷新为当前时间，
+     * 准入查询按最新审核结论返回 rejected，官网主号随即失去进服准入。
+     */
+    public synchronized ReviewApplication revoke(String id, String reviewerId, String reason) {
+        ReviewApplication application = require(id);
+        if (application.status() != ReviewStatus.APPROVED) {
+            throw new IllegalStateException(application.status() == ReviewStatus.REJECTED
+                    ? "该申请已经处理过" : "只能撤销已通过的申请");
+        }
+        String detail = reason == null ? "" : reason.trim();
+        if (detail.startsWith(REVOKE_PREFIX)) {
+            detail = detail.substring(REVOKE_PREFIX.length()).trim();
+        }
+        String message = REVOKE_PREFIX + (detail.isEmpty() ? "管理员撤销了此前的通过结论" : detail);
+        ReviewApplication updated = withReview(application, ReviewStatus.REJECTED, message, reviewerId);
+        repository.save(updated);
+        return updated;
+    }
+
+    static boolean revoked(ReviewApplication application) {
+        return application.status() == ReviewStatus.REJECTED && application.message().startsWith(REVOKE_PREFIX);
     }
 
     public ReviewApplication require(String id) {

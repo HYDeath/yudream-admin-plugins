@@ -350,26 +350,26 @@ public class BridgeHub {
             try {
                 allowed = websiteBinding.initialBinding(player, uuid, serverId).isPresent();
             } catch (QqRobotException exception) {
-                websiteHint = "\n&c" + exception.getMessage();
+                websiteHint = "\n§c" + exception.getMessage();
             } catch (RuntimeException exception) {
-                websiteHint = "\n&c官网身份暂不可查询，请稍后重试。";
+                websiteHint = "\n§c官网身份暂不可查询，请稍后重试。";
             }
         }
         String message = "";
         if (!allowed) {
             BindSettings current = settings.bindSettings();
             if (uuid.isBlank()) {
-                message = "&c服务器暂时无法验证游戏身份，请联系管理员。";
+                message = "§c服务器暂时无法验证游戏身份，请联系管理员。";
             } else {
                 message = renderMessage(current.unboundKickMessage(), "", player).replace("#code", "")
-                        + "\n&f新玩家请在官网完成注册和 QQ 验证。";
+                        + "\n§f新玩家请在官网完成注册和 QQ 验证。";
                 if (BindSettings.MODE_DUAL.equals(current.bindMode())) {
                     try {
                         var code = codes.forAdmission(player, uuid, serverId, current);
                         message = redeemInstruction(current, code.code(), player)
-                                + "\n&f新玩家也可在官网完成注册和 QQ 验证。";
+                                + "\n§f新玩家也可在官网完成注册和 QQ 验证。";
                     } catch (QqRobotException exception) {
-                        message += "\n&c" + exception.getMessage();
+                        message += "\n§c" + exception.getMessage();
                     }
                 }
             }

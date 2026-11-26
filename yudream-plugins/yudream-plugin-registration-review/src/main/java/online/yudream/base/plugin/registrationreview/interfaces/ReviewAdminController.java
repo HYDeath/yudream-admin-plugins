@@ -62,6 +62,17 @@ public final class ReviewAdminController {
         });
     }
 
+    @PluginHttpEndpoint(method = "POST", path = "/admin/applications/{id}/revoke", permission = RegistrationReviewPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse revoke(PluginHttpRequest request) {
+        return ReviewMeController.guard(() -> {
+            String id = segmentAfter(request.path(), "applications");
+            JsonNode body = json.readTree(request.body());
+            String reason = body.path("reason").asText("");
+            ReviewApplication application = reviews.revoke(id, reviewer(request), reason);
+            return PluginHttpResponse.ok(Map.of("success", true, "application", ReviewViews.application(application)));
+        });
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/admin/settings/schema", permission = RegistrationReviewPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse schema(PluginHttpRequest request) {
         return ReviewMeController.guard(() -> PluginHttpResponse.ok(settings.schema()));

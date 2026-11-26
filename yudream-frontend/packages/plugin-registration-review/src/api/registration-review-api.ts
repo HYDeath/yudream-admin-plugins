@@ -22,6 +22,7 @@ export function createRegistrationReviewApi(sdk: YuDreamPluginSdk) {
       http.get<Page<ReviewApplication>>(`/admin/applications${query({ status, keyword, page, size })}`),
     approve: (id: string) => http.post<{ success: boolean, application: ReviewApplication }>(`/admin/applications/${encodeURIComponent(id)}/approve`, {}),
     reject: (id: string, reason: string) => http.post<{ success: boolean, application: ReviewApplication }>(`/admin/applications/${encodeURIComponent(id)}/reject`, { reason }),
+    revoke: (id: string, reason: string) => http.post<{ success: boolean, application: ReviewApplication }>(`/admin/applications/${encodeURIComponent(id)}/revoke`, { reason }),
     settingSchema: () => http.get<SettingSchema>('/admin/settings/schema'),
     settings: () => http.get<{ values: SettingValues }>('/admin/settings').then(body => body.values ?? {}),
     saveSettings: (values: SettingValues) => http.request<{ values: SettingValues }>('/admin/settings', { method: 'PUT', data: values }).then(body => body.values ?? {}),

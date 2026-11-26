@@ -1,0 +1,72 @@
+package online.yudream.base.plugin.registrationprovision.application;
+
+import java.lang.reflect.Proxy;
+import java.util.*;
+import online.yudream.base.plugin.registrationprovision.infrastructure.ProvisionRepository;
+import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
+import online.yudream.base.plugin.skin.api.PluginSkinProfile;
+import online.yudream.base.plugin.skin.api.PluginSkinService;
+import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Synthetic in-process contracts only (BUG-011): no real user, skin store or YGLogin database. */
+class ProvisionNameClaimTest {
+    final Map<String, Map<String, Object>> docs = new HashMap<>();
+    final PluginDocumentStore store = (PluginDocumentStore) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginDocumentStore.class}, (p, m, a) -> switch (m.getName()) {
+                case "save" -> { var copy = new LinkedHashMap<>((Map<String, Object>) a[2]); docs.put(a[0] + ":" + a[1], copy); yield copy; }
+                case "findById" -> Optional.ofNullable(docs.get(a[0] + ":" + a[1]));
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+    final Map<String, PluginSkinProfile> skins = new LinkedHashMap<>();
+    final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
+                case "findProfileByName" -> Optional.ofNullable(skins.get(((String) a[0]).toLowerCase(Locale.ROOT)));
+                case "createPlayerForOwner" -> {
+                    var created = new PluginSkinProfile(UUID.randomUUID().toString().replace("-", ""), (String) a[1], (String) a[0], null, null, 0L);
+                    skins.put(created.name().toLowerCase(Locale.ROOT), created);
+                    yield created;
+                }
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+    final RegistrationReviewApi review = userId -> Optional.of(new RegistrationReviewApi.Admission(userId, "approved", true, true, "triple", 1L));
+    final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
+                case "service" -> switch ((String) a[0]) {
+                    case "registration-review" -> Optional.of(review);
+                    case "yudream-skin" -> Optional.of(skin);
+                    default -> Optional.empty();
+                };
+                case "dependencyAvailable" -> true;
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+    final Set<String> yglogin = new HashSet<>(Set.of("s1oldplayer"));
+    ProvisionService service() {
+        return new ProvisionService(context, new ProvisionRepository(store), new ProvisionSettings(store),
+                name -> yglogin.contains(name.toLowerCase(Locale.ROOT)));
+    }
+
+    @Test void oldPlayerNameIsRefusedWithoutCreatingSkinProfile() {
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1OldPlayer", "synthetic-pass-1"));
+        assertEquals("游戏档案已存在，请使用老玩家关联流程", ex.getMessage());
+        assertTrue(skins.isEmpty(), "no skin profile may be created for an existing game profile");
+        assertThrows(IllegalStateException.class, () -> service().provision("1001", "S1OldPlayer"));
+        assertTrue(skins.isEmpty());
+    }
+
+    @Test void freshNameStillCreatesOwnedSkinProfile() {
+        var record = service().provision("1001", "S1FreshName");
+        assertEquals("S1FreshName", record.get("profileName"));
+        assertEquals("1001", skins.get("s1freshname").ownerId());
+    }
+
+    @Test void ownExistingSkinProfileIsReusedOnRetry() {
+        service().provision("1001", "S1Retry");
+        yglogin.add("s1retry"); // e.g. YGLogin row written by an earlier, partially completed attempt
+        var record = service().provision("1001", "S1Retry");
+        assertEquals(skins.get("s1retry").uuid(), record.get("profileUuid"));
+        assertEquals(1, skins.size());
+    }
+}

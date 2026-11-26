@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { RegistrationReviewApi } from '../api/registration-review-api'
 import type { ReviewApplication } from '../types'
-import { YdButton, YdDrawer, YdInput, YdLoadingOverlay, YdPageHeader, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdToast, type ActionMenuItem, type TableColumn } from '@yudream/components'
+import { YdButton, YdDrawer, YdInput, YdLoadingOverlay, YdPageHeader, YdPagination, YdResponsiveEnhancedTable, YdTag, useYdModal, useYdToast, type ActionMenuItem, type TableColumn } from '@yudream/components'
 import { onMounted, ref, watch } from 'vue'
 
 const props = defineProps<{ model: { api: RegistrationReviewApi } }>()
 const api = props.model.api
 const toast = useYdToast()
+const modal = useYdModal()
 const loading = ref(false)
 const status = ref('')
 const keyword = ref('')
@@ -17,6 +18,10 @@ const total = ref(0)
 const rejecting = ref<ReviewApplication | null>(null)
 const rejectOpen = ref(false)
 const rejectReason = ref('')
+const revoking = ref<ReviewApplication | null>(null)
+const revokeOpen = ref(false)
+const revokeReason = ref('')
+const REVOKE_PREFIX = '审核已撤销：'
 const saving = ref(false)
 let request = 0
 const columns: TableColumn<ReviewApplication>[] = [
@@ -28,12 +33,15 @@ const columns: TableColumn<ReviewApplication>[] = [
 ]
 const actions: ActionMenuItem<ReviewApplication>[] = [
   { label: '通过', visible: row => row.status === 'passed', disabled: () => saving.value, onClick: approve },
+  { label: '恢复通过', visible: row => isRevoked(row), disabled: () => saving.value, onClick: confirmRestore },
   { label: '先完成题库判分', visible: row => row.status === 'questionnaire_pending_review', onClick: () => { window.location.assign('/platform/plugins/questionbank/admin/review') } },
   { label: '拒绝', danger: true, visible: row => ['passed', 'questionnaire_pending_review'].includes(row.status), disabled: () => saving.value, onClick: row => { rejecting.value = row; rejectReason.value = ''; rejectOpen.value = true } },
+  { label: '撤销', danger: true, visible: row => row.status === 'approved', disabled: () => saving.value, onClick: row => { revoking.value = row; revokeReason.value = ''; revokeOpen.value = true } },
 ]
 
 function statusLabel(value: string) { return ({ questionnaire_ongoing: '答题中', questionnaire_pending_review: '待判分', passed: '待确认', failed: '未通过', approved: '已通过', rejected: '已拒绝' } as Record<string, string>)[value] ?? value }
 function statusVariant(value: string) { return ['passed', 'approved'].includes(value) ? 'default' : ['failed', 'rejected'].includes(value) ? 'secondary' : 'outline' }
+function isRevoked(row: ReviewApplication) { return row.status === 'rejected' && (row.message ?? '').startsWith(REVOKE_PREFIX) }
 function formatTime(value: number) { return value ? new Date(Number(value)).toLocaleString() : '' }
 
 async function load() {
@@ -62,6 +70,29 @@ async function reject() {
   catch (error) { toast.error(String((error as Error)?.message ?? '拒绝失败')) }
   finally { saving.value = false }
 }
+function confirmRevoke() {
+  const target = revoking.value
+  if (!target || saving.value) return
+  modal.confirm({
+    title: '确认撤销审核',
+    description: `撤销后「${target.userLabel || target.userId}」的官网主号将立即失去进服准入，需管理员恢复通过或重新申请。`,
+    confirmButtonText: '确认撤销',
+    onConfirm: async () => {
+      saving.value = true
+      try { await api.revoke(target.id, revokeReason.value); revokeOpen.value = false; toast.success('审核已撤销'); await load() }
+      catch (error) { toast.error(String((error as Error)?.message ?? '撤销失败')) }
+      finally { saving.value = false }
+    },
+  })
+}
+function confirmRestore(application: ReviewApplication) {
+  modal.confirm({
+    title: '恢复通过',
+    description: `恢复后「${application.userLabel || application.userId}」将重新获得进服准入。`,
+    confirmButtonText: '恢复通过',
+    onConfirm: () => approve(application),
+  })
+}
 watch([status, keyword, size], () => { if (page.value !== 1) page.value = 1; else void load() })
 watch(page, () => { void load() })
 onMounted(load)
@@ -87,6 +118,11 @@ onMounted(load)
       <p class="mb-4">申请人：{{ rejecting?.userLabel || rejecting?.userId }}</p>
       <YdInput v-model="rejectReason" placeholder="填写拒绝原因" aria-label="拒绝原因" />
       <template #footer><YdButton variant="outline" :disabled="saving" @click="rejectOpen = false">取消</YdButton><YdButton :loading="saving" @click="reject">确认拒绝</YdButton></template>
+    </YdDrawer>
+    <YdDrawer v-model="revokeOpen" title="撤销审核">
+      <p class="mb-4">申请人：{{ revoking?.userLabel || revoking?.userId }}</p>
+      <YdInput v-model="revokeReason" placeholder="填写撤销原因（记录为「审核已撤销：原因」）" aria-label="撤销原因" />
+      <template #footer><YdButton variant="outline" :disabled="saving" @click="revokeOpen = false">取消</YdButton><YdButton variant="destructive" :loading="saving" @click="confirmRevoke">撤销</YdButton></template>
     </YdDrawer>
   </div>
 </template>

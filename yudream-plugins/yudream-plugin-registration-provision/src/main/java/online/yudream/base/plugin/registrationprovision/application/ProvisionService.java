@@ -15,11 +15,20 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     private final PluginContext context;
     private final ProvisionRepository repository;
     private final ProvisionSettings settings;
+    private final java.util.function.Predicate<String> gameNameTaken;
 
     public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings) {
+        this(context, repository, settings,
+                new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()::nameTaken);
+    }
+
+    /** gameNameTaken 查询共享登录库是否已有同名游戏档案（测试可替换）。 */
+    public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings,
+                            java.util.function.Predicate<String> gameNameTaken) {
         this.context = context;
         this.repository = repository;
         this.settings = settings;
+        this.gameNameTaken = gameNameTaken;
     }
 
     public synchronized Map<String, Object> provision(String userId, String playerName) {
@@ -56,8 +65,13 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (settings.autoCreateSkinProfile() && profileUuid.isBlank() && playerName != null && !playerName.isBlank()) {
             PluginSkinService skin = context.service("yudream-skin", PluginSkinService.class).orElse(null);
             if (skin != null) {
-                PluginSkinProfile profile = skin.findProfileByName(playerName.trim())
-                        .orElseGet(() -> skin.createPlayerForOwner(owner, playerName.trim()));
+                String name = playerName.trim();
+                // 先核对共享登录库：老玩家尚无官网皮肤角色时，不能把其角色名建到申请人名下。
+                // 只在本次需要新建皮肤角色时检查；本人已有的皮肤角色（含重试）照常沿用。
+                PluginSkinProfile profile = skin.findProfileByName(name).orElseGet(() -> {
+                    if (gameNameTaken.test(name)) throw new IllegalStateException("游戏档案已存在，请使用老玩家关联流程");
+                    return skin.createPlayerForOwner(owner, name);
+                });
                 if (!owner.equals(profile.ownerId())) throw new IllegalStateException("角色名已被占用");
                 profileUuid = profile.uuid();
                 current.put("profileUuid", profileUuid);

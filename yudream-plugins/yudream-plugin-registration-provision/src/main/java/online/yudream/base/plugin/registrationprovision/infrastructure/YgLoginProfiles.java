@@ -43,6 +43,18 @@ public final class YgLoginProfiles {
             AND p.lastNickname=m.player_name
             """;
 
+    /** 共享登录库是否已有该角色名的游戏档案；无法核对时 fail-closed。 */
+    public boolean nameTaken(String name) {
+        try (var db = connect(); var q = db.prepareStatement("SELECT 1 FROM user_profiles WHERE lastNickname=? LIMIT 1")) {
+            q.setString(1, name);
+            try (var rows = q.executeQuery()) {
+                return rows.next();
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
     public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {}
 
     public java.util.List<GameRole> roles(String owner) {

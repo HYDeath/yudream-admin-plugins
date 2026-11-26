@@ -115,4 +115,36 @@ class ReviewFlowTest {
         reviews=service("triple");
         assertEquals(ReviewStatus.APPROVED,reviews.start("44","Newcomer","triple").status());
     }
+
+    @Test void adminCanRevokeApprovalAndRestoreIt() {
+        var reviews = service("triple");
+        var app = reviews.start("42", "Synthetic", "triple");
+        reviews.approve(app.id(), "99");
+        assertTrue(reviews.admission("42").orElseThrow().approved());
+        var revoked = reviews.revoke(app.id(), "99", "身份信息不一致");
+        assertEquals(ReviewStatus.REJECTED, revoked.status());
+        assertEquals("审核已撤销：身份信息不一致", revoked.message());
+        var admission = reviews.admission("42").orElseThrow();
+        assertEquals("rejected", admission.status());assertFalse(admission.approved());assertFalse(admission.passed());
+        var ex = assertThrows(IllegalStateException.class, () -> reviews.revoke(app.id(), "99", "again"));
+        assertEquals("该申请已经处理过", ex.getMessage());
+        assertThrows(IllegalStateException.class, () -> reviews.reject(app.id(), "99", "again"));
+        assertEquals(ReviewStatus.APPROVED, reviews.approve(app.id(), "99").status());
+        assertTrue(reviews.admission("42").orElseThrow().approved());
+        // 旧接口：对已通过申请调 reject 等价于撤销
+        var viaReject = reviews.reject(app.id(), "99", "");
+        assertEquals("审核已撤销：管理员撤销了此前的通过结论", viaReject.message());
+        assertFalse(reviews.admission("42").orElseThrow().approved());
+    }
+
+    @Test void plainRejectionCannotBeApprovedOrRevoked() {
+        var reviews = service("triple");
+        var app = reviews.start("42", "Synthetic", "triple");
+        reviews.reject(app.id(), "99", "人工复核");
+        assertThrows(IllegalStateException.class, () -> reviews.approve(app.id(), "99"));
+        assertThrows(IllegalStateException.class, () -> reviews.revoke(app.id(), "99", "x"));
+        var passed = service("triple").start("43", "Synthetic", "triple");
+        var ex = assertThrows(IllegalStateException.class, () -> reviews.revoke(passed.id(), "99", "x"));
+        assertEquals("只能撤销已通过的申请", ex.getMessage());
+    }
 }
