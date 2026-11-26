@@ -81,7 +81,7 @@ class WebsiteContentTest {
     void metadataPermissionsAndAnonymousAnnotations() {
         PluginSpec spec = WebsiteContentPlugin.class.getAnnotation(PluginSpec.class);
         assertEquals("website-content", spec.code());
-        assertEquals("0.3.2", spec.version());
+        assertEquals("0.3.3", spec.version());
         var permissions = WebsiteContentPlugin.class.getAnnotation(PluginPermissions.class).value();
         assertEquals(1, permissions.length);
         assertEquals("plugin:website-content:manage", permissions[0].code());
@@ -112,19 +112,25 @@ class WebsiteContentTest {
     @Test
     void onEnableOnlyRegistersControllersWithoutStorageIo() {
         List<Object> controllers = new ArrayList<>();
+        List<Object> extensions = new ArrayList<>();
         List<AutoCloseable> hooks = new ArrayList<>();
         PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[]{PluginContext.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "documents" -> store;
                     case "onDispose" -> { hooks.add((AutoCloseable) args[0]); yield null; }
                     case "registerHttpController" -> { controllers.add(args[0]); yield null; }
+                    case "registerExtension" -> { extensions.add(args[1]); yield null; }
                     default -> throw new AssertionError("Unexpected host capability: " + method.getName());
                 });
         new WebsiteContentPlugin().onEnable(context);
-        assertEquals(3, controllers.size());
+        assertEquals(4, controllers.size());
         assertInstanceOf(PublicContentController.class, controllers.getFirst());
         assertInstanceOf(AdminContentController.class, controllers.get(1));
+        assertInstanceOf(online.yudream.plugin.websitecontent.interfaces.controller.ChangelogAdminController.class, controllers.get(2));
         assertInstanceOf(online.yudream.plugin.websitecontent.interfaces.controller.LotteryController.class, controllers.getLast());
+        assertEquals(1, extensions.size());
+        assertInstanceOf(online.yudream.plugin.websitecontent.infrastructure.launcher.WebsiteContentYmclContributionProvider.class,
+                extensions.getFirst());
         assertEquals(1, hooks.size());
         assertDoesNotThrow(() -> hooks.getFirst().close());
         assertEquals(0, store.reads);
