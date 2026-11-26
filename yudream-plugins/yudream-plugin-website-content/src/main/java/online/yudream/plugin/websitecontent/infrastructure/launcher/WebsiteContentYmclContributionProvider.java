@@ -49,7 +49,8 @@ public final class WebsiteContentYmclContributionProvider implements YmclContrib
 
 	@Override
 	public List<YmclPageDescriptor> pages() {
-		return List.of();
+		return List.of(new YmclPageDescriptor(CHANGELOGS, "changelog", "更新日志", "i-ri:history-line",
+				providerCode + "." + CHANGELOGS, 40, null, Map.of(), null));
 	}
 
 	@Override
@@ -111,6 +112,7 @@ public final class WebsiteContentYmclContributionProvider implements YmclContrib
 		row.put("body", content);
 		row.put("pinned", "1".equals(text(news.get("is_pinned"))));
 		row.put("tagColor", text(news.get("tag_color")));
+		row.put("date", text(news.get("date")));
 		row.put("publishedAt", text(news.get("date")));
 		row.put("url", link("/news?id=" + text(news.get("id"))));
 		return row;
@@ -122,10 +124,15 @@ public final class WebsiteContentYmclContributionProvider implements YmclContrib
 			body.append("\n· [").append(text(item.get("type"))).append("] ").append(text(item.get("text")));
 		}
 		Map<String, Object> row = new LinkedHashMap<>();
+		String version = text(log.get("version"));
 		row.put("id", text(log.get("id")));
-		row.put("title", text(log.get("version")) + " " + text(log.get("title")));
+		row.put("title", (version.isEmpty() ? "" : version + " ") + text(log.get("title")));
+		row.put("version", version);
 		row.put("summary", shorten(text(log.get("summary"))));
 		row.put("body", body.toString().strip());
+		row.put("date", text(log.get("log_date")));
+		row.put("pinned", "1".equals(text(log.get("is_pinned"))));
+		row.put("tagColor", text(log.get("tag_color")));
 		row.put("publishedAt", text(log.get("log_date")));
 		row.put("url", "");
 		return row;

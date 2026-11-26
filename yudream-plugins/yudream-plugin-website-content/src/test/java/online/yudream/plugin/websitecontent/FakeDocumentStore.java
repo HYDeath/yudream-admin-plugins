@@ -62,8 +62,12 @@ final class FakeDocumentStore implements PluginDocumentStore {
         return collections.getOrDefault(collection, new LinkedHashMap<>()).size();
     }
 
+    /** Import tests keep this false so any delete fails; changelog authoring tests opt in. */
+    boolean allowDelete;
+
     @Override
     public void delete(String collection, String id) {
-        throw new AssertionError("import must never delete or roll back");
+        if (!allowDelete) throw new AssertionError("import must never delete or roll back");
+        collections.getOrDefault(collection, new LinkedHashMap<>()).remove(id);
     }
 }

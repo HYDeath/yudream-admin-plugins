@@ -1,6 +1,7 @@
 import { defineYuDreamPlugin } from '@yudream/plugin-sdk'
 import 'virtual:uno.css'
+import Changelogs from './Changelogs.vue'
 import Lotteries from './Lotteries.vue'
-export { Lotteries }
-export const routes = { Lotteries, 'website-content/Lotteries': Lotteries }
+export { Changelogs, Lotteries }
+export const routes = { Lotteries, Changelogs, 'website-content/Lotteries': Lotteries, 'website-content/Changelogs': Changelogs }
 export default defineYuDreamPlugin({ routes, default: Lotteries })

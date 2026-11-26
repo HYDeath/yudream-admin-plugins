@@ -12,12 +12,14 @@ import online.yudream.plugin.websitecontent.interfaces.controller.AdminContentCo
 import online.yudream.plugin.websitecontent.interfaces.controller.PublicContentController;
 
 @online.yudream.base.plugin.spi.annotation.PluginFrontend(moduleName="website-content",menuTitle="官网活动",menuIcon="i-ri:gift-line",menuSort=78,
-        styles={"style.css"},routes=@online.yudream.base.plugin.spi.annotation.PluginRoute(path="/platform/plugins/website-content/lotteries",
-        name="website-content-lotteries",title="抽奖管理",component="website-content/Lotteries",permission=WebsiteContentPlugin.MANAGE,sort=10))
+        styles={"style.css"},routes={@online.yudream.base.plugin.spi.annotation.PluginRoute(path="/platform/plugins/website-content/lotteries",
+        name="website-content-lotteries",title="抽奖管理",component="website-content/Lotteries",permission=WebsiteContentPlugin.MANAGE,sort=10),
+        @online.yudream.base.plugin.spi.annotation.PluginRoute(path="/platform/plugins/website-content/changelogs",
+        name="website-content-changelogs",title="更新日志",component="website-content/Changelogs",permission=WebsiteContentPlugin.MANAGE,sort=20)})
 @PluginSpec(code = WebsiteContentPlugin.CODE, name = "官网内容", version = WebsiteContentPlugin.VERSION,
-        description = "官网新闻、更新日志、里程碑与路线图的公开读取及显式发布导入")
+        description = "官网新闻、更新日志、里程碑与路线图的公开读取、更新日志撰写发布及显式发布导入")
 @PluginPermissions(@PluginPermission(code = WebsiteContentPlugin.MANAGE, name = "管理官网内容",
-        module = "官网内容", description = "查看内容并导入公开记录，不允许覆盖已有内容"))
+        module = "官网内容", description = "查看并导入公开内容（导入不覆盖已有记录），撰写、编辑、发布和删除更新日志"))
 public final class WebsiteContentPlugin implements YuDreamPlugin {
     public static final String CODE = "website-content";
     public static final String VERSION = "0.3.3";
@@ -30,6 +32,9 @@ public final class WebsiteContentPlugin implements YuDreamPlugin {
         ContentService service = new ContentService(new ContentRepository(context.documents()), schema);
         context.registerHttpController(new PublicContentController(service));
         context.registerHttpController(new AdminContentController(service));
+        context.registerHttpController(new online.yudream.plugin.websitecontent.interfaces.controller.ChangelogAdminController(
+                new online.yudream.plugin.websitecontent.application.ChangelogService(
+                        new ContentRepository(context.documents()), java.time.LocalDateTime::now)));
         var lotteries=new online.yudream.plugin.websitecontent.application.LotteryService((server, uuid, from, to) ->
                 context.service("minecraft-server", online.yudream.base.plugin.minecraft.api.PluginMinecraftService.class)
                         .orElseThrow(() -> new online.yudream.plugin.websitecontent.domain.ContentException(503,"PLAYTIME_UNAVAILABLE","在线统计暂不可用，请稍后重试"))

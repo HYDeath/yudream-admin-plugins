@@ -41,6 +41,18 @@ class WebsiteContentYmclContributionProviderTest {
 	}
 
 	@Test
+	void contributesPublicChangelogPage() {
+		var page = provider("").pages().getFirst();
+		assertEquals("changelogs", page.id());
+		assertEquals("changelog", page.renderer());
+		assertEquals("website-content.changelogs", page.dataSource());
+		assertEquals(null, page.requiredPermission());
+		var row = records(provider("").fetchData("changelogs", new YmclDataContext(1, 1, null))).getFirst();
+		assertEquals("S70", row.get("version"));
+		assertEquals("2026-11-01", row.get("date"));
+	}
+
+	@Test
 	void activitiesCarryStatusPrizesAndSiteLinks() {
 		var rows = records(provider("https://site.example/").fetchData("activities", new YmclDataContext(1, 10, null)));
 		assertEquals(List.of("进行中", "已开奖", "即将开始"), rows.stream().map(row -> row.get("status")).toList());

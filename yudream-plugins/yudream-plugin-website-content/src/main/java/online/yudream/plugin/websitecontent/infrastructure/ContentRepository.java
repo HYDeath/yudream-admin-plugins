@@ -24,6 +24,10 @@ public final class ContentRepository {
         documents.save(kind.collection(), id, record);
     }
 
+    public void delete(ContentKind kind, String id) {
+        documents.delete(kind.collection(), id);
+    }
+
     public List<Map<String, Object>> page(ContentKind kind, int page, int size) {
         return documents.findAll(kind.collection(), page, size);
     }

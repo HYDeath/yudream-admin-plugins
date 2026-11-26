@@ -19,7 +19,9 @@ public final class ContentService {
     }
 
     public synchronized List<Map<String, Object>> publicList(ContentKind kind) {
-        return repository.all(kind).stream().map(record -> kind.project(record, true))
+        return repository.all(kind).stream()
+                .filter(record -> kind != ContentKind.CHANGELOGS || ChangelogService.isPublished(record))
+                .map(record -> kind.project(record, true))
                 .sorted(kind.publicOrder()).toList();
     }
 
