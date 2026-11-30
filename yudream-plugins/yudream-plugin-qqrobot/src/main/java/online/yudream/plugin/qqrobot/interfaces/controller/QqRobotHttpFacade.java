@@ -651,7 +651,7 @@ public class QqRobotHttpFacade {
     /** 不带草稿的预览（GET），给浏览器/外部工具直接取图。 */
     public PluginHttpResponse renderTemplatePreview(PluginHttpRequest request) {
         return handle(() -> {
-            var image = templates.render(pathVar(request, "id"), Map.of());
+            var image = templates.preview(pathVar(request, "id"));
             return new PluginHttpResponse(200, Map.of("Cache-Control", "no-store"),
                     "image/png", image.content(), false);
         });

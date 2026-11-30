@@ -30,6 +30,7 @@ public record CommandSettings(
 ) {
     /** 可用的动作。新增动作时在这里登记，前端据此渲染配置卡片。 */
     public static final String ACTION_BIND = "bind";
+    public static final String ACTION_SITE_BIND = "site_bind";
     public static final String ACTION_UNBIND = "unbind";
     public static final String ACTION_INVENTORY = "inventory";
     public static final String ACTION_ENDER_CHEST = "ender_chest";
@@ -40,13 +41,15 @@ public record CommandSettings(
     public static final String ACTION_REGISTRATION = "registration";
 
     public static final List<String> ACTIONS = List.of(
-            ACTION_BIND, ACTION_UNBIND, ACTION_INVENTORY, ACTION_ENDER_CHEST,
+            ACTION_BIND, ACTION_SITE_BIND, ACTION_UNBIND, ACTION_INVENTORY, ACTION_ENDER_CHEST,
             ACTION_SHULKER, ACTION_ONLINE, "performance", "statistics", ACTION_PLAYER, ACTION_REGISTRATION, ACTION_PASSWORD);
 
     public static CommandSettings defaults() {
         return new CommandSettings(false, List.of(), true, List.of(
                 new CommandBinding(ACTION_BIND, "绑定", List.of("绑定", "bind"), true,
                         List.of("private", "group", "game"), "正在为你生成绑定码…"),
+                new CommandBinding(ACTION_SITE_BIND, "站点绑定", List.of("站点绑定"), true,
+                        List.of("private", "group"), "请发送「站点绑定 六位官网绑定码」。"),
                 new CommandBinding(ACTION_UNBIND, "解绑", List.of("解绑", "unbind"), true,
                         List.of("private", "group", "game"), "已处理你的解绑请求。"),
                 new CommandBinding(ACTION_INVENTORY, "背包", List.of("背包", "我的背包", "bag", "inventory"), true,

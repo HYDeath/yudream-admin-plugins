@@ -189,6 +189,7 @@ public class QqBotService {
         Result reply = message(content, event.userId(), scope, platform, channel, identity);
         if (reply == null || (reply.text().isBlank() && !reply.hasImage())) {
             if (bridge != null && "group".equals(scope) && (event.command() == null || event.command().isBlank())
+                    && !content.matches("\\d{6}") && bridge.pendingCode(content).isEmpty()
                     && (registration == null || registration.groupGate(identity).isEmpty())) {
                 String sender = currentCard(event);
                 bridge.relayFromGroup(channel, event.connectionId(), sender.isBlank() ? "群成员" : sender, content);
@@ -294,7 +295,7 @@ public class QqBotService {
                 String prefix = bind.commonPrefix().isBlank() ? "" : "（前缀 " + bind.commonPrefix() + "）";
                 String keyword = settings.commandSettings().command(CommandSettings.ACTION_BIND).label();
                 String reply = bot.replyToFriendAdd() ? bot.friendAddMessage() : "";
-                if (reply.isBlank()) {
+                if (bot.replyToFriendAdd() && reply.isBlank()) {
                     reply = "欢迎添加机器人" + prefix + "。进入服务器时会被拦下并显示验证码，"
                             + "把验证码发到这里即可完成绑定。";
                 }
@@ -439,6 +440,7 @@ public class QqBotService {
 		}
         CommandSettings commands = settings.commandSettings();
         if (content.equals("添加小号") || content.startsWith("添加小号 ")) {
+            if (!active(commands, CommandSettings.ACTION_BIND, scope)) return Result.empty();
             return addWebsiteProfile(content.substring("添加小号".length()).strip(), identity, scope, groupId);
         }
         String choiceKey = (identity == null ? platform : identity.connectionId()) + ":" + scope + ":" + groupId + ":" + openid;
@@ -457,6 +459,8 @@ public class QqBotService {
         }
         CommandMatcher.Match match = new CommandMatcher(commands).match(content, scope);
         if (match == null) {
+            String action = content.matches("\\d{6}") ? CommandSettings.ACTION_SITE_BIND : CommandSettings.ACTION_BIND;
+            if (!settings.bindSettings().noKeywordMode() || !active(commands, action, scope)) return Result.empty();
             // 没有命中任何指令时，仍要把「服务端发下来、玩家贴到群里」的验证码兑掉。
             // 这是进服拦截的主路径：玩家被挡在门外，看到的就是这串码。
             Result redeemed = redeemBindCode(content, openid, scope, groupId, identity);
@@ -465,8 +469,14 @@ public class QqBotService {
             }
             return Result.empty();
         }
+        if (CommandSettings.ACTION_SITE_BIND.equals(match.action())) {
+            return match.args().matches("\\d{6}") ? redeemBindCode(match.args(), openid, scope, groupId, identity)
+                    : Result.text(match.command().replyHint());
+        }
         // 「绑定 <码>」与直接发码等价；两种写法都接受，玩家不用记格式。
         if (CommandSettings.ACTION_BIND.equals(match.action())) {
+            if (match.args().matches("\\d{6}") && !active(commands, CommandSettings.ACTION_SITE_BIND, scope))
+                return Result.text("此处未开启站点身份绑定。");
             Result redeemed = redeemBindCode(match.args(), openid, scope, groupId, identity);
             if (redeemed != null) {
                 return redeemed;
@@ -508,12 +518,19 @@ public class QqBotService {
                 yield player.isBlank() ? Result.text("请发送「玩家统计 游戏ID」，或先绑定角色。")
                         : templateImage(EasyBotImageTemplates.STATISTICS, Map.of("player", player));
             }
-            case CommandSettings.ACTION_PLAYER -> resolvePlayer(match.args(), identity).isBlank()
-                    ? Result.text(BindingService.UNBOUND_ID + "。先发送「绑定 游戏ID」完成绑定，或发送「"
+            case CommandSettings.ACTION_PLAYER -> {
+                String player = resolvePlayer(match.args(), identity);
+                yield player.isBlank() ? Result.text(BindingService.UNBOUND_ID + "。先发送「绑定 游戏ID」完成绑定，或发送「"
                             + match.label() + " 玩家ID」查询指定玩家。")
-                    : Result.text(match.command().replyHint());
+                    : templateImage("builtin-player-card", Map.of("player", player));
+            }
             default -> Result.text(match.command().replyHint());
         };
+    }
+
+    private static boolean active(CommandSettings commands, String action, String scope) {
+        var command = commands.command(action);
+        return command.enabled() && command.supports(scope);
     }
 
     private Result templateImage(String id, Map<String,Object> variables) {
@@ -867,11 +884,18 @@ public class QqBotService {
 	}
 
     private static String openid(JsonNode event) {
+        JsonNode data = event.path("d").isObject() ? event.path("d") : event;
+        String type = event.path("t").asText(event.path("event").asText(""));
+        if (GROUP_AT_MESSAGE_CREATE.equals(type) || C2C_MESSAGE_CREATE.equals(type)) {
+            String scoped = data.path("author").path(GROUP_AT_MESSAGE_CREATE.equals(type)
+                    ? "member_openid" : "user_openid").asText("");
+            if (!scoped.isBlank()) return scoped;
+            return data.path("openid").asText("");
+        }
         String direct = event.path("openid").asText("");
         if (!direct.isBlank()) {
             return direct;
         }
-        JsonNode data = event.path("d").isObject() ? event.path("d") : event;
         String nested = data.path("openid").asText("");
         if (!nested.isBlank()) {
             return nested;

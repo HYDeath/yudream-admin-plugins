@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import online.yudream.base.plugin.spi.system.messaging.PluginEvent;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.plugin.qqrobot.domain.BindSettings;
+import online.yudream.plugin.qqrobot.domain.CommandSettings;
 import online.yudream.plugin.qqrobot.domain.QqBotSettings;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +32,26 @@ class QqBotServiceTest {
         settings.saveBotSettings(new QqBotSettings(true, "102000000", defaults.appSecretRef(),
                 defaults.webhookPath(), defaults.apiBase(), true, true, true,
                 defaults.friendAddMessage(), defaults.groupAddMessage(), true));
+    }
+
+    @Test
+    void siteCodesRespectKeywordAndIndependentAction() throws Exception {
+        settings.saveBindSettings(BindSettings.fromDocument(Map.of("noKeywordMode", false)));
+        assertEquals("", privateReply("123456"));
+        assertTrue(privateReply("站点绑定 123456").contains("站点身份绑定服务"));
+        assertTrue(privateReply("绑定 123456").contains("站点身份绑定服务"));
+        settings.saveCommandSettings(new CommandSettings(false, List.of(), true, List.of(
+                new CommandSettings.CommandBinding(CommandSettings.ACTION_SITE_BIND, "站点绑定",
+                        List.of("站点绑定"), false, List.of("private", "group"), ""))));
+        settings.saveBindSettings(BindSettings.defaults());
+        assertEquals("", privateReply("123456"));
+        assertTrue(privateReply("绑定 123456").contains("未开启站点身份绑定"));
+        assertTrue(privateReply("绑定 Steve").contains("验证码"));
+    }
+
+    private String privateReply(String content) throws Exception {
+        return String.valueOf(bot.handle(mapper.valueToTree(Map.of("t", "C2C_MESSAGE_CREATE",
+                "openid", "TEST-IDENTITY", "content", content))).get("reply"));
     }
 
     @Test
@@ -102,7 +123,7 @@ class QqBotServiceTest {
         Map<String, Object> result = bot.handle(mapper.readTree("""
                 {"t":"GROUP_AT_MESSAGE_CREATE","d":{
                   "id":"msg-2","content":" 在线","group_openid":"GROUP-1",
-                  "author":{"member_openid":"MEMBER-1"}}}
+                  "author":{"union_openid":"UNION-OTHER","member_openid":"MEMBER-1"}}}
                 """));
         assertEquals("MEMBER-1", result.get("openid"));
         assertFalse(String.valueOf(result.get("reply")).isBlank());
@@ -304,7 +325,9 @@ class QqBotServiceTest {
         bound.bind("far-member", "User", "Alex", "survival");
         templates.render("builtin-player-card", Map.of("player", "alex"));
         assertTrue(htmls.getLast().contains("已绑定 QQ"), "超过首页的绑定也应正确显示");
+        assertTrue(templates.cachedPreview("builtin-player-card").isEmpty());
         templates.preview("builtin-player-card");
+        assertTrue(templates.cachedPreview("builtin-player-card").isPresent());
         assertTrue(htmls.getLast().contains("Steve"));
         assertTrue(htmls.getLast().contains("已绑定 QQ"));
     }

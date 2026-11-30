@@ -450,10 +450,14 @@ public class BridgeHub {
     private String redeemInstruction(BindSettings bind, String code, String player) {
         String template = bind.unboundKickMessage() == null ? "" : bind.unboundKickMessage();
         String rendered = renderMessage(template, "", player).replace("#code", code);
-        if (template.contains("#code")) {
+        if (template.contains("#code") && bind.noKeywordMode()) {
             return rendered;
         }
-        String hint = "&8[&a!&8] &f请加入 QQ 群并发送验证码：&a" + code
+        var commands = settings.commandSettings();
+        var triggers = commands.command(online.yudream.plugin.qqrobot.domain.CommandSettings.ACTION_BIND).triggers();
+        String prefix = commands.prefixRequired() ? commands.prefixes().stream().findFirst().orElse("") : "";
+        String message = bind.noKeywordMode() ? code : prefix + triggers.stream().findFirst().orElse(bind.bindKeyword()) + " " + code;
+        String hint = "&8[&a!&8] &f请加入 QQ 群并发送：&a" + message
                 + "\n&8[&a!&8] &7" + bind.codeTtlMinutes() + " 分钟内有效，发送后重新进入服务器即可。";
         return rendered + (rendered.isBlank() ? "" : "\n") + hint.replace('&', '§');
     }

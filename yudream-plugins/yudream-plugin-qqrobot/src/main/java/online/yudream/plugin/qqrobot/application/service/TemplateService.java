@@ -289,7 +289,6 @@ public class TemplateService {
         if (EasyBotImageTemplates.STATISTICS.equals(id)) scope = EasyBotImageTemplates.statistics(scope);
         String html = apply(template.html(), scope);
         PluginRenderedImage image = render.html(html, "#template-root", "图片模板");
-        cachePreview(template.id(), image);
         return image;
     }
 
@@ -493,7 +492,7 @@ public class TemplateService {
                     continue;
                 }
                 try {
-                    render(template.id(), Map.of());
+                    preview(template.id());
                 } catch (RuntimeException ignored) {
                     // 渲染能力未启用时保持空白封面，不阻塞插件启动。
                 }
@@ -540,7 +539,9 @@ public class TemplateService {
 
     /** 用内置示例变量出图，模板列表的缩略图就用它。 */
     public PluginRenderedImage preview(String id) {
-        return render(id, Map.of());
+        PluginRenderedImage image = render(id, Map.of());
+        cachePreview(id, image);
+        return image;
     }
 
     public Optional<byte[]> cachedPreview(String id) {
@@ -549,7 +550,7 @@ public class TemplateService {
             return Optional.of(memory);
         }
         try {
-            PluginStoredFile file = files.get(COVER_PREFIX + id + "-preview.png");
+            PluginStoredFile file = files.get(COVER_PREFIX + id + "-sample-preview.png");
             if (file == null || file.inputStream() == null) {
                 return Optional.empty();
             }
@@ -563,7 +564,7 @@ public class TemplateService {
     private void cachePreview(String id, PluginRenderedImage image) {
         memoryCovers.put(id, image.content());
         try {
-            files.put(COVER_PREFIX + id + "-preview.png", new ByteArrayInputStream(image.content()),
+            files.put(COVER_PREFIX + id + "-sample-preview.png", new ByteArrayInputStream(image.content()),
                     image.content().length, "image/png");
         } catch (RuntimeException ignored) {
             // 缓存失败不影响本次返回。
