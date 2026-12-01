@@ -348,7 +348,7 @@ public class BridgeHub {
     }
 
     private synchronized void handleBindRequest(BridgeSession session, String requestId, JsonNode data) {
-		String player = BindingService.normalizePlayer(text(data, "player"), settings.bindSettings().forbidChinese());
+		String player = BindingService.normalizePlayer(text(data, "player"), settings.bindSettings().restrictChineseNames());
 		if (playerBinding(data).isPresent()) {
 			handleQuery(session, requestId, data);
 			return;

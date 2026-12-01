@@ -197,7 +197,7 @@ onMounted(load)
           </header>
           <div class="qqrobot-simulate">
             <div class="qqrobot-simulate-input">
-              <YdInput v-model="simulateText" placeholder="输入玩家可能发送的一句话，例如「绑定 Steve」" @keyup.enter="simulate" />
+              <YdInput v-model="simulateText" placeholder="输入玩家可能发送的一句话，例如「绑定 1234」" @keyup.enter="simulate" />
               <YdSelect v-model="simulateScope" aria-label="模拟消息范围" :options="Object.entries(scopeLabels).map(([value, label]) => ({ value, label }))" />
               <YdButton :loading="simulating" @click="simulate">模拟</YdButton>
             </div>

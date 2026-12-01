@@ -66,7 +66,7 @@ public class BindingService {
         }
         socialId = socialId.trim();
         BindSettings current = settings.bindSettings();
-        playerName = normalizePlayer(playerName, current.forbidChinese());
+        playerName = normalizePlayer(playerName, current.restrictChineseNames());
         PluginMessagingIdentity identity = messagingIdentity(socialId, protocol, connectionId, groupId);
         Long owner = verifiedOwner(identity);
         for (int pageNumber = 1; ; pageNumber++) {
@@ -124,6 +124,58 @@ public class BindingService {
             throw QqRobotException.badRequest("不允许绑定中文玩家名");
         }
         return player;
+    }
+
+    public record LegacyPlayer(String name, String uuid) {}
+
+    public synchronized Map<String, Integer> migrateEasyBot(String mode, String batch, String qq, List<LegacyPlayer> players) {
+        if (!List.of("plan", "apply", "rollback").contains(mode) || !batch.matches("[a-f0-9]{64}")
+                || !qq.matches("[1-9][0-9]{4,19}") || players.isEmpty() || players.size() > 20) {
+            throw QqRobotException.badRequest("无效的迁移参数");
+        }
+        var pending = new java.util.ArrayList<BindingRecord>();
+        var matches = new java.util.ArrayList<BindingRecord>();
+        var names = new java.util.HashSet<String>();
+        var uuids = new java.util.HashSet<String>();
+        for (LegacyPlayer player : players) {
+            String name = normalizePlayer(player.name(), false);
+            String uuid = canonicalUuid(player.uuid());
+            if (uuid.isEmpty() || !uuids.add(uuid) || !names.add(name.toLowerCase(java.util.Locale.ROOT))) {
+                throw QqRobotException.badRequest("角色名称或 UUID 异常");
+            }
+            String id = "easybot:" + batch + ":" + uuid;
+            var candidate = new BindingRecord(id, qq, "", name, "", "", "", clock.instant(), "milky", uuid);
+            var byUuid = findByPlayerUuid(uuid);
+            var byName = findByPlayer(name);
+            if (byName.isPresent() || byUuid.isPresent()) {
+                if (!byName.equals(byUuid) || byName.isEmpty()) return Map.of("conflict", players.size());
+                var existing = byName.get();
+                if (!existing.ownedBy(qq, "milky", "", "") || !existing.playerName().equals(name))
+                    return Map.of("conflict", players.size());
+                if (existing.id().equals(id) && existing.protocol().equals("milky")
+                        && existing.serverId().isEmpty() && existing.connectionId().isEmpty() && existing.groupId().isEmpty())
+                    matches.add(existing);
+            } else if (!mode.equals("rollback")) {
+                if (documents.findById(REVOKED_PROFILES, uuid).isPresent() || documents.findById(COLLECTION, id).isPresent())
+                    return Map.of("conflict", players.size());
+                pending.add(candidate);
+            }
+        }
+        if (mode.equals("rollback")) {
+            for (var record : matches) {
+                documents.delete(COLLECTION, record.id());
+                onUnbound.accept(record);
+            }
+            return Map.of("removed", matches.size(), "skipped", players.size() - matches.size());
+        }
+        var owner = verifiedOwner(messagingIdentity(qq, "milky", "", ""));
+        int owned = owner == null ? owned(qq, "milky", "", "").size() : siteRecords(owner).size();
+        if (!pending.isEmpty() && owned + pending.size() > settings.bindSettings().accountsPerSocial())
+            return Map.of("overLimit", players.size());
+        if (mode.equals("apply")) {
+            for (var record : pending) documents.save(COLLECTION, record.id(), record.toDocument());
+        }
+        return Map.of(mode.equals("plan") ? "ready" : "created", pending.size(), "existing", players.size() - pending.size());
     }
 
     public static String canonicalUuid(String value) {

@@ -302,7 +302,7 @@ export function emptyBotSettings(): QqBotSettings {
     sandbox: true,
     replyToFriendAdd: true,
     replyToGroupAdd: true,
-    friendAddMessage: '你好，我是服务器助手。发送「绑定 游戏ID」即可获取进服验证码。',
+    friendAddMessage: '你好，我是服务器助手。请先进入游戏获取验证码，再把「绑定 验证码」发到账号服务群。',
     groupAddMessage: '机器人已加入本群，绑定相关问题可以在群里直接问我。',
     verifySignature: true,
     secretConfigured: false,

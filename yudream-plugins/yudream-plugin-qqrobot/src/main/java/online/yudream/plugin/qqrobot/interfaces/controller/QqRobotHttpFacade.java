@@ -429,6 +429,18 @@ public class QqRobotHttpFacade {
         });
     }
 
+    public PluginHttpResponse easyBotMigration(PluginHttpRequest request) {
+        return handle(() -> {
+            var body = read(request);
+            var rows = body.path("players");
+            if (!rows.isArray() || rows.size() > 20) throw QqRobotException.badRequest("角色列表无效");
+            var players = new java.util.ArrayList<BindingService.LegacyPlayer>();
+            rows.forEach(row -> players.add(new BindingService.LegacyPlayer(row.path("name").asText(""), row.path("uuid").asText(""))));
+            return PluginHttpResponse.ok(bindings.migrateEasyBot(body.path("mode").asText("plan"), body.path("batch").asText(""),
+                    body.path("qq").asText(""), players));
+        });
+    }
+
     public PluginHttpResponse proxyAdmission(PluginHttpRequest request) {
         String presented = request.headers().entrySet().stream()
                 .filter(entry -> "X-QqRobot-Bridge-Token".equalsIgnoreCase(entry.getKey()))

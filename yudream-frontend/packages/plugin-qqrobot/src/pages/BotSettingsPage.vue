@@ -201,7 +201,7 @@ onMounted(load)
                 </li>
                 <li>
                   <strong>玩家绑定游戏账号</strong>
-                  <span>玩家在 QQ 里发「绑定 游戏ID」拿验证码，进服后在聊天栏输入验证码即可完成双向绑定。</span>
+                  <span>玩家进服获取验证码后，在账号服务群发送「绑定 验证码」。开启无关键词模式时也可直接发送验证码。</span>
                 </li>
               </ol>
             </YdSettingsSection></template>

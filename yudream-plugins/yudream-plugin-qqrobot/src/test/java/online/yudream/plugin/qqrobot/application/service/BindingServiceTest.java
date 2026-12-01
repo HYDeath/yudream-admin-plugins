@@ -70,7 +70,28 @@ class BindingServiceTest {
         SettingsService settings = new SettingsService(documents);
         BindingService service = new BindingService(documents, settings);
 
-        assertThrows(QqRobotException.class, () -> service.bind("1", "小明", "小明", "survival"));
+        assertEquals("小明", service.bind("1", "", "小明", "survival").playerName());
+        settings.saveBindSettings(BindSettings.fromDocument(Map.of("bindMode", "trust", "forbidChinese", true)));
+        assertThrows(QqRobotException.class, () -> service.bind("2", "", "小红", "survival"));
+    }
+
+    @Test
+    void migrationPreservesPreexistingBindingsAndRejectsConflictingAccountAsAWhole() {
+        var documents = new InMemoryDocuments();
+        var service = new BindingService(documents, new SettingsService(documents));
+        String batch = "a".repeat(64);
+        var alex = new BindingService.LegacyPlayer("Alex", "f0000001-aaaa-4123-a123-123456789abc");
+        var steve = new BindingService.LegacyPlayer("Steve", "f0000002-aaaa-4123-a123-123456789abc");
+        var players = List.of(alex, steve);
+        service.bindWithResult("10001", "", "Steve", "", "", "", "milky", steve.uuid());
+        assertEquals(Map.of("conflict", 2), service.migrateEasyBot("apply", batch, "10002", players));
+        assertEquals(Map.of("ready", 1, "existing", 1), service.migrateEasyBot("plan", batch, "10001", players));
+        assertEquals(1, service.count());
+        assertEquals(Map.of("created", 1, "existing", 1), service.migrateEasyBot("apply", batch, "10001", players));
+        assertEquals(Map.of("created", 0, "existing", 2), service.migrateEasyBot("apply", batch, "10001", players));
+        assertTrue(service.owned("10001", "official", "", "").isEmpty());
+        assertEquals(Map.of("removed", 1, "skipped", 1), service.migrateEasyBot("rollback", batch, "10001", players));
+        assertEquals(1, service.count());
     }
 
     @Test

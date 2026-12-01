@@ -37,6 +37,10 @@ public record BindSettings(
     public static final String MODE_DUAL = "dual";
     public static final String MODE_TRUST = "trust";
 
+    public boolean restrictChineseNames() {
+        return MODE_TRUST.equals(bindMode) && forbidChinese;
+    }
+
     /** Backward-compatible constructor for stored/test configurations created before group rules existed. */
     public BindSettings(String bindMode, List<String> forcedServers, int accountsPerSocial, int codeTtlMinutes,
                         int codeLength, boolean allowUnbind, boolean noKeywordMode, boolean forbidChinese,

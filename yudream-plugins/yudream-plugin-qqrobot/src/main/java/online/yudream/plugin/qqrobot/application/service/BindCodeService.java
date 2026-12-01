@@ -75,7 +75,7 @@ public class BindCodeService {
     private PendingCode issue(String playerName, String serverId, String socialId, String socialName,
             String groupId, String connectionId, BindSettings settings, String protocol, String playerUuid) {
         purgeExpired();
-        String player = BindingService.normalizePlayer(playerName, settings.forbidChinese());
+        String player = BindingService.normalizePlayer(playerName, settings.restrictChineseNames());
         String server = text(serverId);
         String social = text(socialId);
         if (server.isBlank() && social.isBlank()) {

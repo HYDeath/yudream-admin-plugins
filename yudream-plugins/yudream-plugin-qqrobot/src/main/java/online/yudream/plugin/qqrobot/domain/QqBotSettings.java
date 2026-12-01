@@ -39,7 +39,7 @@ public record QqBotSettings(
                 true,
                 true,
                 true,
-                "你好，我是服务器助手。发送「绑定 游戏ID」即可获取进服验证码。",
+                "你好，我是服务器助手。请先进入游戏获取验证码，再把「绑定 验证码」发到账号服务群。",
                 "机器人已加入本群，绑定相关问题可以在群里直接问我。",
                 true
         );
@@ -99,7 +99,8 @@ public record QqBotSettings(
                 bool(document.get("sandbox"), true),
                 bool(document.get("replyToFriendAdd"), true),
                 bool(document.get("replyToGroupAdd"), true),
-                text(document.get("friendAddMessage"), defaults.friendAddMessage()),
+                "你好，我是服务器助手。发送「绑定 游戏ID」即可获取进服验证码。".equals(document.get("friendAddMessage"))
+                        ? defaults.friendAddMessage() : text(document.get("friendAddMessage"), defaults.friendAddMessage()),
                 text(document.get("groupAddMessage"), defaults.groupAddMessage()),
                 bool(document.get("verifySignature"), true)
         ).normalized();

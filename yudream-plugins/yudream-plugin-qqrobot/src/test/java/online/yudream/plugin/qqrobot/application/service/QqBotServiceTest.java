@@ -93,7 +93,7 @@ class QqBotServiceTest {
     }
 
     @Test
-    void privateMessageIssuesBindCode() throws Exception {
+    void privateMessageDirectsPlayerToGameWithoutIssuingCode() throws Exception {
         settings.saveBindSettings(new BindSettings("dual", List.of(), 2, 5, 4, false,
                 true, true, "", "numeric", "绑定", "解绑", "", "", "", "", "", List.of()));
         Map<String, Object> result = bot.handle(mapper.readTree("""
@@ -101,7 +101,8 @@ class QqBotServiceTest {
                 """));
         String reply = String.valueOf(result.get("reply"));
         assertTrue(reply.contains("验证码"));
-        assertTrue(reply.contains("5 分钟"));
+        assertTrue(reply.contains("进入游戏"));
+        assertEquals(0, codes.pendingCount());
     }
 
     /** 官方回调把事件体包在 d 里；这里必须和真实 payload 一样能命中指令。 */
@@ -131,6 +132,7 @@ class QqBotServiceTest {
 
     @Test
     void chinesePlayerNameIsRejected() throws Exception {
+        configureBinding(Map.of("bindMode", "trust"));
         Map<String, Object> result = bot.handle(mapper.readTree("""
                 {"t":"C2C_MESSAGE_CREATE","openid":"OPENID-1","content":"绑定 史蒂夫"}
                 """));
@@ -429,7 +431,22 @@ class QqBotServiceTest {
 		var challenge = java.util.regex.Pattern.compile("(?<![0-9])[0-9]{4}(?![0-9])")
 				.matcher(denied.path("message").asText());
 		assertTrue(challenge.find());
-		assertTrue(hub.redeem(challenge.group(), "member", "", "group-a", "bot-a", "official").orElseThrow().success());
+		var service = bindingBot(bindings);
+		service.attachBridge(hub);
+		var replies = captureReplies(service);
+		service.onEvent(queryEvent("group-a", challenge.group()));
+		assertTrue(replies.getLast().content().content().contains("成功"));
+		int sent = replies.size();
+		service.onEvent(queryEvent("group-a", challenge.group()));
+		assertEquals(sent, replies.size());
+		service.onEvent(queryEvent("group-a", "我的绑定"));
+		assertEquals("我的绑定：Steve", replies.getLast().content().content());
+		service.onEvent(queryEvent("group-b", "我的绑定"));
+		assertTrue(replies.getLast().content().content().contains("没有游戏绑定"));
+		service.onEvent(queryEvent("group-b", "查 Steve"));
+		assertEquals("角色「Steve」已绑定。", replies.getLast().content().content());
+		service.onEvent(queryEvent("group-b", "背包 Steve"));
+		assertTrue(replies.getLast().content().content().contains("只允许查询本人"));
 		bridgeMessage(hub, "bind.admission", "second", login);
 		assertTrue(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
 		bridgeMessage(hub, "bind.admission", "untrusted", Map.of("player", "Steve", "uuid", uuid, "trustedIdentity", false));
@@ -537,7 +554,7 @@ class QqBotServiceTest {
 		assertEquals(1, consumed.size(), "缺少发送者时不得消费官网验证码");
 		service.onEvent(queryEvent("group-a", "绑定 玩家 123456"));
 		assertEquals(1, consumed.size(), "显式玩家名不能进入官网身份码命名空间");
-		assertEquals(1, codes.pendingCount());
+		assertEquals(0, codes.pendingCount());
 	}
 
 	@Test
@@ -549,14 +566,14 @@ class QqBotServiceTest {
 		service.attachBridge(hub);
 		service.onEvent(queryEvent("group-a", "绑定 Steve"));
 		assertTrue(bindings.findByPlayer("Steve").isEmpty());
-		assertEquals(1, codes.pendingCount());
+		assertEquals(0, codes.pendingCount());
 		org.junit.jupiter.api.Assertions.assertThrows(QqRobotException.class,
 				() -> hub.bindTrusted("Other", "member", "group-a", "bot-a", "official"));
 		configureBinding(Map.of("bindMode", BindSettings.MODE_TRUST));
 		service.onEvent(queryEvent("group-a", "绑定 Alex"));
 		assertEquals("member", bindings.findByPlayer("Alex").orElseThrow().socialId());
 		assertEquals("official", bindings.findByPlayer("Alex").orElseThrow().protocol());
-		assertEquals(1, codes.pendingCount());
+		assertEquals(0, codes.pendingCount());
 	}
 
 	private void configureBinding(Map<String, Object> changes) {

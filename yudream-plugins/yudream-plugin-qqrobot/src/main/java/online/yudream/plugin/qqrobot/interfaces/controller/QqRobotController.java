@@ -130,6 +130,11 @@ public class QqRobotController {
         return http.bindings(request);
     }
 
+    @PluginHttpEndpoint(method = "POST", path = "/admin/easybot-migration", permission = MANAGE)
+    public PluginHttpResponse easyBotMigration(PluginHttpRequest request) {
+        return http.easyBotMigration(request);
+    }
+
     @PluginHttpEndpoint(method = "DELETE", path = "/admin/bindings/{socialId}/{player}", permission = MANAGE)
     public PluginHttpResponse deleteBinding(PluginHttpRequest request) {
         return http.deleteBinding(request);
