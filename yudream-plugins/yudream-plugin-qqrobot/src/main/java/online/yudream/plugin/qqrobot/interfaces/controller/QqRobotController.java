@@ -229,6 +229,11 @@ public class QqRobotController {
         return http.proxyAdmission(request);
     }
 
+    @PluginHttpEndpoint(method = "GET", path = "/bridge/render-download", permission = "")
+    public PluginHttpResponse renderDownload(PluginHttpRequest request) {
+        return http.renderDownload(request);
+    }
+
     @PluginHttpEndpoint(method = "POST", path = "/bridge/template-render", permission = MANAGE)
     public PluginHttpResponse bridgeTemplateRender(PluginHttpRequest request) {
         return http.bridgeTemplateRender(request);

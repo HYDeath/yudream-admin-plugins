@@ -459,6 +459,18 @@ public class QqRobotHttpFacade {
         });
     }
 
+    public PluginHttpResponse renderDownload(PluginHttpRequest request) {
+        String server = query(request, "serverId");
+        String token = request.headers().entrySet().stream()
+                .filter(entry -> "X-QqRobot-Bridge-Token".equalsIgnoreCase(entry.getKey()))
+                .flatMap(entry -> entry.getValue().stream()).findFirst().orElse("");
+        if (server == null || server.isBlank() || !bridge.authorized(server, token))
+            return PluginHttpResponse.rawJson(401, Map.of("message", "服务器凭据无效"));
+        return bridge.takeDownload(server, query(request, "ticket"))
+                .map(png -> new PluginHttpResponse(200, Map.of("Cache-Control", "no-store"), "image/png", png, false))
+                .orElseGet(() -> PluginHttpResponse.rawJson(404, Map.of("message", "图片已过期")));
+    }
+
     public PluginHttpResponse bridgeState() {
         try {
             return PluginHttpResponse.ok(Map.of("servers", bridge.snapshot(),

@@ -49,7 +49,28 @@ public class BridgeHub {
     private final Map<String, BridgeSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
     private final Map<String, ContainerRequest> containerRequests = new ConcurrentHashMap<>();
-    private record ContainerRequest(String action, int index) { }
+    private record ContainerRequest(String action, int index, String sessionId) { }
+    private record RenderDownload(String server, long expiry, byte[] png) {}
+    private final Map<String, RenderDownload> downloads = new java.util.LinkedHashMap<>();
+
+    private synchronized String offerDownload(String server, byte[] png) {
+        long now = System.nanoTime();
+        downloads.values().removeIf(download -> download.expiry() <= now);
+        if (downloads.size() >= 16 || png.length > 8 * 1024 * 1024) return "";
+        String ticket = java.util.UUID.randomUUID().toString();
+        downloads.put(ticket, new RenderDownload(server, now + java.util.concurrent.TimeUnit.SECONDS.toNanos(60), png));
+        CompletableFuture.delayedExecutor(60, java.util.concurrent.TimeUnit.SECONDS).execute(() -> {
+            synchronized (this) { downloads.remove(ticket); }
+        });
+        return ticket;
+    }
+
+    public synchronized Optional<byte[]> takeDownload(String server, String ticket) {
+        var download = downloads.get(ticket);
+        if (download == null || !download.server().equals(server) || download.expiry() <= System.nanoTime()) return Optional.empty();
+        downloads.remove(ticket);
+        return Optional.of(download.png());
+    }
     private final SettingsService settings;
     private final BindCodeService codes;
     private final BindingService bindings;
@@ -147,8 +168,11 @@ public class BridgeHub {
 
     public void close(String sessionId) {
         sessions.remove(sessionId);
-        pending.values().forEach(future -> future.completeExceptionally(new IllegalStateException("桥接连接已断开")));
-        pending.clear();
+        pending.forEach((id, future) -> {
+            var request = containerRequests.get(id);
+            if (request == null ? sessions.isEmpty() : sessionId.equals(request.sessionId()))
+                future.completeExceptionally(new IllegalStateException("桥接连接已断开"));
+        });
     }
 
     public void onText(String sessionId, String payload) {
@@ -174,7 +198,7 @@ public class BridgeHub {
                 case "player.card" -> handleCard(session, data);
                 case "chat.game" -> groups.relayFromGame(session.serverId(), text(data, "player"), text(data, "message"));
                 case "inventory.render" -> handleInventory(session, requestId, data);
-                case "inventory.error" -> handleInventoryError(requestId, data);
+                case "inventory.error" -> handleInventoryError(session, requestId, data);
                 case "papi.result" -> handlePapiResult(requestId, data);
                 default -> write(session, error(requestId, "未知的桥接消息类型：" + type));
             }
@@ -186,8 +210,10 @@ public class BridgeHub {
     }
 
     /** 服务端找不到在线玩家等失败：把错误交给等待方，避免请求一直挂到超时。 */
-    private void handleInventoryError(String requestId, JsonNode data) {
+    private void handleInventoryError(BridgeSession session, String requestId, JsonNode data) {
         String id = requestId.isBlank() ? text(data, "requestId") : requestId;
+        var request = containerRequests.get(id);
+        if (request == null || !session.id().equals(request.sessionId())) return;
         CompletableFuture<JsonNode> future = id.isBlank() ? null : pending.remove(id);
         if (future != null) {
             ObjectNode result = mapper.createObjectNode();
@@ -231,6 +257,7 @@ public class BridgeHub {
 
     private void handlePapiResult(String requestId, JsonNode data) {
         String id = requestId.isBlank() ? text(data, "requestId") : requestId;
+        if (containerRequests.containsKey(id)) return;
         CompletableFuture<JsonNode> future = id.isBlank() ? null : pending.remove(id);
         if (future != null) {
             future.complete(data);
@@ -693,6 +720,7 @@ public class BridgeHub {
         }
         String frameId = requestId.isBlank() ? text(data, "requestId") : requestId;
         ContainerRequest request = containerRequests.get(frameId);
+        if (request != null && !session.id().equals(request.sessionId())) return;
         if (request != null && "shulker".equals(request.action()) && request.index() == 0) {
             List<ContainerView> boxes = containers.stream().filter(box -> "shulker".equals(box.kind())).toList();
             CompletableFuture<JsonNode> waiting = pending.get(frameId);
@@ -709,23 +737,30 @@ public class BridgeHub {
         this.items.inventory(title, items, skin, subtitle, containers).whenComplete((image, error) -> {
             if (error != null || image == null || image.content() == null) {
                 write(session, error(requestId, "物品渲染失败"));
-                handleInventoryError(frameId, mapper.createObjectNode().put("message", "物品渲染失败，请检查消息渲染能力。"));
+                handleInventoryError(session, frameId, mapper.createObjectNode().put("message", "物品渲染失败，请检查消息渲染能力。"));
                 return;
             }
             String frameRequestId = requestId.isBlank() ? text(data, "requestId") : requestId;
-            Map<String, Object> payload = new java.util.LinkedHashMap<>();
-            payload.put("requestId", nullToEmpty(frameRequestId));
-            payload.put("image", "base64://" + Base64.getEncoder().encodeToString(image.content()));
-            payload.put("title", title);
-            write(session, frame("inventory.rendered", payload));
             // 后台主动发起的请求：唤醒等待方，由 QQ 侧直接发图。
-            CompletableFuture<JsonNode> waiting = frameRequestId.isBlank() ? null : pending.remove(frameRequestId);
+            CompletableFuture<JsonNode> waiting = request == null ? null : pending.remove(frameRequestId);
             if (waiting != null) {
                 ObjectNode result = mapper.createObjectNode();
                 result.put("ok", true);
                 result.put("title", title);
                 result.put("image", "base64://" + Base64.getEncoder().encodeToString(image.content()));
                 waiting.complete(result);
+                return;
+            }
+            if (request != null) return;
+            if (data.path("downloadPng").asBoolean(false)) {
+                String ticket = offerDownload(session.serverId(), image.content());
+                write(session, ticket.isEmpty() ? error("", "图片过大或下载繁忙，请稍后重试")
+                        : frame("inventory.rendered", Map.of("ticket", ticket, "title", title, "requestId", frameRequestId)));
+            } else if (image.content().length <= 300 * 1024) {
+                write(session, frame("inventory.rendered", Map.of("image", "base64://" + Base64.getEncoder().encodeToString(image.content()),
+                        "title", title, "requestId", frameRequestId)));
+            } else {
+                write(session, error("", "请升级游戏服桥接插件后接收大图"));
             }
         });
     }
@@ -769,8 +804,8 @@ public class BridgeHub {
             data.put("index", index);
             String requestId = java.util.UUID.randomUUID().toString();
             CompletableFuture<JsonNode> future = new CompletableFuture<>();
+            containerRequests.put(requestId, new ContainerRequest(action, index, session.id()));
             pending.put(requestId, future);
-            containerRequests.put(requestId, new ContainerRequest(action, index));
             future.orTimeout(25, java.util.concurrent.TimeUnit.SECONDS).whenComplete((value, error) -> {
                 pending.remove(requestId, future);
                 containerRequests.remove(requestId);

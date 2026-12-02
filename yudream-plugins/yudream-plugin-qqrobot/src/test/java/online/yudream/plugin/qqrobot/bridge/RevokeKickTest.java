@@ -55,6 +55,16 @@ class RevokeKickTest {
         return frames.get(id).stream().filter(frame -> type.equals(frame.path("type").asText())).toList();
     }
 
+    @Test void closingOneServerPreservesQueriesOnOtherServers() throws Exception {
+        server("sim-a", "A", List.of("Alex"), true);
+        server("sim-b", "B", List.of(), true);
+        var request = hub.requestContainer("Alex", "", "inventory", 0, "sim-a").orElseThrow();
+        hub.close("ws-sim-b");
+        assertFalse(request.future().isDone());
+        hub.close("ws-sim-a");
+        assertTrue(request.future().isCompletedExceptionally());
+    }
+
     @Test void kickOnlineTargetsOnlyServersReportingThePlayerAndUsesConsoleKick() throws Exception {
         server("sim-a", "A", List.of("S1Mac71e9", "Other"), true);
         server("sim-b", "B", List.of("Other"), true);
