@@ -7,6 +7,10 @@ import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
 import online.yudream.base.plugin.skin.api.PluginSkinProfile;
 import online.yudream.base.plugin.skin.api.PluginSkinService;
 import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.system.FrameworkServices;
+import online.yudream.base.plugin.spi.system.user.PluginUserProfile;
+import online.yudream.base.plugin.spi.system.user.PluginUserService;
+import online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.Decision;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
@@ -24,6 +28,7 @@ class ProvisionNameClaimTest {
     final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
                 case "findProfileByName" -> Optional.ofNullable(skins.get(((String) a[0]).toLowerCase(Locale.ROOT)));
+                case "findProfileByUuid" -> skins.values().stream().filter(profile -> profile.uuid().equals(a[0])).findFirst();
                 case "createPlayerForOwner" -> {
                     var created = new PluginSkinProfile(UUID.randomUUID().toString().replace("-", ""), (String) a[1], (String) a[0], null, null, 0L);
                     skins.put(created.name().toLowerCase(Locale.ROOT), created);
@@ -31,7 +36,18 @@ class ProvisionNameClaimTest {
                 }
                 default -> throw new UnsupportedOperationException(m.getName());
             });
-    final RegistrationReviewApi review = userId -> Optional.of(new RegistrationReviewApi.Admission(userId, "approved", true, true, "triple", 1L));
+    boolean approved = true;
+    final RegistrationReviewApi review = userId -> Optional.of(new RegistrationReviewApi.Admission(userId, approved ? "approved" : "pending", approved, approved, "triple", 1L));
+    final PluginUserService users = (PluginUserService) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginUserService.class}, (proxy, method, args) -> {
+                if (!method.getName().equals("findById")) throw new UnsupportedOperationException(method.getName());
+                return Optional.of(new PluginUserProfile((Long) args[0], "fixture", null, null, null, null, null, "ACTIVE"));
+            });
+    final FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{FrameworkServices.class}, (proxy, method, args) -> {
+                if (!method.getName().equals("users")) throw new UnsupportedOperationException(method.getName());
+                return users;
+            });
     final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
                 case "service" -> switch ((String) a[0]) {
@@ -40,6 +56,7 @@ class ProvisionNameClaimTest {
                     default -> Optional.empty();
                 };
                 case "dependencyAvailable" -> true;
+                case "framework" -> framework;
                 default -> throw new UnsupportedOperationException(m.getName());
             });
     final Set<String> yglogin = new HashSet<>(Set.of("s1oldplayer"));
@@ -68,5 +85,18 @@ class ProvisionNameClaimTest {
         var record = service().provision("1001", "S1Retry");
         assertEquals(skins.get("s1retry").uuid(), record.get("profileUuid"));
         assertEquals(1, skins.size());
+    }
+
+    @Test void renamedPrimaryKeepsItsReviewAndOldNameGrantsNoAdmission() {
+        var service = service();
+        var record = service.provision("1001", "FirstName");
+        String uuid = skins.get("firstname").uuid();
+        record.put("gameLoginReady", true);
+        new ProvisionRepository(store).save("1001", record);
+        assertEquals(Decision.APPROVED, service.decision("NewName", uuid.toUpperCase(Locale.ROOT)));
+        assertEquals(Decision.UNKNOWN, service.decision("FirstName", UUID.randomUUID().toString()));
+        approved = false;
+        assertEquals(Decision.DENIED, service.decision("NewName", uuid));
+        assertEquals(Decision.DENIED, service.decision("FirstName", ""));
     }
 }

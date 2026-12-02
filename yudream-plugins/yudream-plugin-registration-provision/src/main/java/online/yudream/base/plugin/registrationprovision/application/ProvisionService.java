@@ -155,13 +155,16 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
 
     @Override
     public Decision decision(String playerName, String authenticatedUuid) {
-        var profile = context.service("yudream-skin", PluginSkinService.class).flatMap(api -> api.findProfileByName(playerName));
+        if (authenticatedUuid == null || !authenticatedUuid.matches("(?i)(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")) return Decision.DENIED;
+        var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
+        String uuid = authenticatedUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        var profile = skin.findProfileByUuid(uuid);
         if (profile.isEmpty()) return Decision.UNKNOWN;
+        if (!uuid.equalsIgnoreCase(profile.get().uuid().replace("-", ""))) return Decision.DENIED;
         String owner = profile.get().ownerId();
         var record = repository.find(owner).orElse(Map.of());
-        if (!Boolean.TRUE.equals(record.get("gameLoginReady")) || !playerName.equalsIgnoreCase(String.valueOf(record.get("profileName")))) return Decision.UNKNOWN;
-        String uuid = authenticatedUuid.replace("-", "");
-        if (!uuid.equalsIgnoreCase(profile.get().uuid().replace("-", "")) || !uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""))) return Decision.DENIED;
+        if (!Boolean.TRUE.equals(record.get("gameLoginReady"))
+                || !uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""))) return Decision.UNKNOWN;
         if (context.framework().users().findById(Long.valueOf(owner)).filter(user -> "ACTIVE".equals(user.status())).isEmpty()) return Decision.DENIED;
         var risk = context.service("account-risk", AccountRiskApi.class).map(api -> api.decision(owner));
         if (settings.blockRiskReview() && risk.filter(r -> "BLOCKED".equals(r.status()) || "REVIEW".equals(r.status())).isPresent()) return Decision.DENIED;

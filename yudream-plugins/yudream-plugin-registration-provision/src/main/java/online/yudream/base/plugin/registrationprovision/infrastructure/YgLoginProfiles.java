@@ -9,6 +9,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.Properties;
 
 /** Access to the game login database through verified website ownership mappings. */
@@ -32,9 +33,6 @@ public final class YgLoginProfiles {
         provision(owner, uuid, name, password, true, premium);
     }
 
-    /** 正版档案同步结果。 */
-    public enum OfficialSync { UPDATED, UNCHANGED, NOT_PROVISIONED }
-
     /**
      * 正版改名/绑定前的只读冲突核对：新名称已是共享登录库中其他档案的角色名（离线老玩家、他人主号/小号），
      * 且该档案既不是本官方 UUID 也不以本官方 UUID 为 premiumId 时返回原因。无法核对时抛异常（fail-closed）。
@@ -42,7 +40,7 @@ public final class YgLoginProfiles {
     public java.util.Optional<String> officialNameConflict(String officialUuid, String name) {
         String uuid = plain(officialUuid);
         try (var db = connect()) {
-            return nameConflict(db, uuid, name, false);
+            return nameConflict(db, gameIdForOfficial(db, uuid, false), name, false);
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
         }
@@ -53,7 +51,7 @@ public final class YgLoginProfiles {
      * lastNickname 与官网主号/小号映射的 player_name 跟随官方改名；uniqueId（进服 UUID）永不改变。
      * 未为该角色开通游戏登录时不写入。名称冲突、归属不一致或 premiumId 已指向其他正版账号时抛异常且不写入。
      */
-    public OfficialSync syncOfficial(String owner, String officialUuid, String name) {
+    public Optional<String> syncOfficial(String owner, String officialUuid, String name) {
         String uuid = plain(officialUuid);
         if (!uuid.matches("[0-9a-f]{32}") || name == null || !name.matches("[A-Za-z0-9_]{1,16}")) {
             throw new IllegalArgumentException("正版档案参数无效");
@@ -62,7 +60,7 @@ public final class YgLoginProfiles {
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             db.setAutoCommit(false);
             try {
-                OfficialSync result = writeOfficial(db, owner, uuid, name);
+                var result = writeOfficial(db, owner, uuid, name);
                 db.commit();
                 return result;
             } catch (SQLException | RuntimeException error) {
@@ -76,7 +74,22 @@ public final class YgLoginProfiles {
         }
     }
 
-    private static OfficialSync writeOfficial(Connection db, String owner, String uuid, String name) throws SQLException {
+    private static String gameIdForOfficial(Connection db, String officialUuid, boolean lock) throws SQLException {
+        String sql = "SELECT uniqueId FROM user_profiles WHERE REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=?";
+        try (var query = db.prepareStatement(sql + (lock ? " FOR UPDATE" : ""))) {
+            query.setString(1, officialUuid);
+            query.setString(2, officialUuid);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) return officialUuid;
+                String gameId = plain(rows.getString(1));
+                if (rows.next()) throw new IllegalStateException("正版 UUID 对应多个游戏档案，请联系管理员");
+                return gameId;
+            }
+        }
+    }
+
+    private static Optional<String> writeOfficial(Connection db, String owner, String officialUuid, String name) throws SQLException {
+        String uuid = gameIdForOfficial(db, officialUuid, true);
         String table = null;
         String mappedName = null;
         for (String candidate : new String[]{"website_primary_profiles", "website_alt_profiles"}) {
@@ -92,7 +105,7 @@ public final class YgLoginProfiles {
                 }
             }
         }
-        if (table == null) return OfficialSync.NOT_PROVISIONED;
+        if (table == null) return Optional.empty();
         String premium;
         String nickname;
         try (var q = db.prepareStatement("SELECT premiumId, lastNickname FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=? FOR UPDATE")) {
@@ -104,16 +117,16 @@ public final class YgLoginProfiles {
                 if (rows.next()) throw new IllegalStateException("游戏档案 UUID 重复，请联系管理员");
             }
         }
-        if (premium != null && !premium.isBlank() && !uuid.equals(plain(premium))) {
+        if (premium != null && !premium.isBlank() && !officialUuid.equals(plain(premium))) {
             throw new IllegalStateException("游戏档案已关联其他正版账号，请联系管理员");
         }
-        if (uuid.equals(plain(premium)) && name.equals(nickname) && name.equals(mappedName)) {
-            return OfficialSync.UNCHANGED;
+        if (officialUuid.equals(plain(premium)) && name.equals(nickname) && name.equals(mappedName)) {
+            return Optional.of(uuid);
         }
         java.util.Optional<String> conflict = nameConflict(db, uuid, name, true);
         if (conflict.isPresent()) throw new IllegalStateException(conflict.get());
         try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=?, lastNickname=? WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
-            update.setString(1, uuid);
+            update.setString(1, officialUuid);
             update.setString(2, name);
             update.setString(3, uuid);
             if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
@@ -126,17 +139,17 @@ public final class YgLoginProfiles {
                 if (update.executeUpdate() != 1) throw new IllegalStateException("官网角色映射已变化，请稍后重试");
             }
         }
-        return OfficialSync.UPDATED;
+        return Optional.of(uuid);
     }
 
     /** 名称已被其他档案（非本官方 UUID、premiumId 也不是本官方 UUID）或其他官网映射占用时返回原因。 */
     private static java.util.Optional<String> nameConflict(Connection db, String uuid, String name, boolean lock) throws SQLException {
         String suffix = lock ? " FOR UPDATE" : "";
-        try (var q = db.prepareStatement("SELECT uniqueId, premiumId FROM user_profiles WHERE lastNickname=?" + suffix)) {
+        try (var q = db.prepareStatement("SELECT uniqueId FROM user_profiles WHERE lastNickname=?" + suffix)) {
             q.setString(1, name);
             try (var rows = q.executeQuery()) {
                 while (rows.next()) {
-                    if (!uuid.equals(plain(rows.getString(1))) && !uuid.equals(plain(rows.getString(2)))) {
+                    if (!uuid.equals(plain(rows.getString(1)))) {
                         return java.util.Optional.of("正版新角色名「" + name + "」已被其他玩家的游戏档案占用，暂不同步改名，请联系管理员处理");
                     }
                 }

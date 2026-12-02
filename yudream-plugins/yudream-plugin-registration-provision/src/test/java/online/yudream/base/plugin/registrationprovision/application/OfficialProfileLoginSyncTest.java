@@ -1,7 +1,6 @@
 package online.yudream.base.plugin.registrationprovision.application;
 
 import online.yudream.base.plugin.registrationprovision.infrastructure.ProvisionRepository;
-import online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles;
 import online.yudream.base.plugin.skin.api.PluginOfficialProfileSync.OfficialProfileChange;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import org.junit.jupiter.api.Test;
@@ -50,19 +49,19 @@ class OfficialProfileLoginSyncTest {
         }
 
         @Override
-        public YgLoginProfiles.OfficialSync syncOfficial(String owner, String uuid, String name) {
+        public Optional<String> syncOfficial(String owner, String uuid, String name) {
             String[] mapping = mappings.get(uuid);
-            if (mapping == null) return YgLoginProfiles.OfficialSync.NOT_PROVISIONED;
+            if (mapping == null) return Optional.empty();
             if (!owner.equals(mapping[0])) throw new IllegalStateException("游戏档案归属与正版绑定不一致，请联系管理员");
             String[] profile = profiles.get(uuid);
             if (profile[0] != null && !uuid.equals(profile[0])) throw new IllegalStateException("游戏档案已关联其他正版账号，请联系管理员");
-            if (uuid.equals(profile[0]) && name.equals(profile[1]) && name.equals(mapping[1])) return YgLoginProfiles.OfficialSync.UNCHANGED;
+            if (uuid.equals(profile[0]) && name.equals(profile[1]) && name.equals(mapping[1])) return Optional.of(uuid);
             Optional<String> conflict = officialNameConflict(uuid, name);
             if (conflict.isPresent()) throw new IllegalStateException(conflict.get());
             profile[0] = uuid;
             profile[1] = name;
             mapping[1] = name;
-            return YgLoginProfiles.OfficialSync.UPDATED;
+            return Optional.of(uuid);
         }
     }
 

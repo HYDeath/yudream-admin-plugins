@@ -23,7 +23,7 @@ public final class OfficialProfileLoginSync implements PluginOfficialProfileSync
 
         Optional<String> officialNameConflict(String officialUuid, String name);
 
-        YgLoginProfiles.OfficialSync syncOfficial(String owner, String officialUuid, String name);
+        Optional<String> syncOfficial(String owner, String officialUuid, String name);
     }
 
     public static LoginStore of(YgLoginProfiles profiles) {
@@ -39,7 +39,7 @@ public final class OfficialProfileLoginSync implements PluginOfficialProfileSync
             }
 
             @Override
-            public YgLoginProfiles.OfficialSync syncOfficial(String owner, String officialUuid, String name) {
+            public Optional<String> syncOfficial(String owner, String officialUuid, String name) {
                 return profiles.syncOfficial(owner, officialUuid, name);
             }
         };
@@ -61,12 +61,11 @@ public final class OfficialProfileLoginSync implements PluginOfficialProfileSync
 
     @Override
     public void apply(OfficialProfileChange change) {
-        if (store.configured()) {
-            store.syncOfficial(change.ownerId(), change.officialUuid(), change.currentName());
-        }
-        // 官方角色是主号时，落地记录的主号名也跟随改名（准入判定按角色名 + UUID 核对）。
+        String gameUuid = store.configured()
+                ? store.syncOfficial(change.ownerId(), change.officialUuid(), change.currentName()).orElse(change.officialUuid())
+                : change.officialUuid();
         repository.find(change.ownerId())
-                .filter(record -> plain(String.valueOf(record.get("profileUuid"))).equals(plain(change.officialUuid())))
+                .filter(record -> plain(String.valueOf(record.get("profileUuid"))).equals(plain(gameUuid)))
                 .filter(record -> !change.currentName().equals(record.get("profileName")))
                 .ifPresent(record -> {
                     Map<String, Object> updated = new LinkedHashMap<>(record);

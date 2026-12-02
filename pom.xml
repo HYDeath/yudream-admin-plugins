@@ -101,7 +101,7 @@
             <dependency>
                 <groupId>online.yudream.plugins</groupId>
                 <artifactId>yudream-plugin-registration-provision</artifactId>
-                <version>0.3.6</version>
+                <version>0.3.7</version>
             </dependency>
             <dependency>
                 <groupId>online.yudream.plugins</groupId>
