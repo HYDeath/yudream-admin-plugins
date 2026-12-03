@@ -363,6 +363,18 @@ public class BindingService {
                 .map(BindingRecord::fromDocument).findFirst();
     }
 
+    public synchronized Optional<BindingRecord> observePlayer(String uuid, String name) {
+        var known = findByPlayerUuid(uuid);
+        if (known.isEmpty() || known.get().playerName().equals(name) || name == null
+                || !name.matches("[\\p{L}\\p{N}_]{1,16}")) return known;
+        var record = known.get();
+        if (findByPlayer(name).filter(other -> !other.id().equals(record.id())).isPresent()) return known;
+        var renamed = new BindingRecord(record.id(), record.socialId(), record.socialName(), name,
+                record.serverId(), record.groupId(), record.connectionId(), record.boundAt(), record.protocol(), uuid);
+        documents.save(COLLECTION, renamed.id(), renamed.toDocument());
+        return Optional.of(renamed);
+    }
+
     public List<BindingRecord> bySocial(String socialId, int page, int size) {
         return documents.findByField(COLLECTION, "socialId", socialId, Math.max(1, page), Math.max(1, Math.min(100, size)))
                 .stream().map(BindingRecord::fromDocument).toList();

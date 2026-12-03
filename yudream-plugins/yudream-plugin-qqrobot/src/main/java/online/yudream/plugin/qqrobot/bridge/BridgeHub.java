@@ -405,13 +405,17 @@ public class BridgeHub {
     }
 
     public AdmissionDecision proxyAdmission(String player, String uuid, String serverId) {
-        if (!settings.bindSettings().isForced(serverId)) return new AdmissionDecision(true, "");
+        if (!settings.bindSettings().isForced(serverId)) {
+            bindings.observePlayer(BindingService.canonicalUuid(uuid), player);
+            return new AdmissionDecision(true, "");
+        }
         return evaluateAdmission(player, BindingService.canonicalUuid(uuid), serverId);
     }
 
     public record AdmissionDecision(boolean allowed, String message) {}
 
     private synchronized AdmissionDecision evaluateAdmission(String player, String uuid, String serverId) {
+        var existing = bindings.observePlayer(uuid, player);
         if (!uuid.isBlank() && websiteBinding != null) {
             try {
                 var primary = websiteBinding.primaryAdmission(player, uuid);
@@ -421,7 +425,6 @@ public class BridgeHub {
                 return new AdmissionDecision(false, "官网主号审核暂不可用，请稍后重试。");
             }
         }
-        var existing = uuid.isBlank() ? Optional.<BindingRecord>empty() : bindings.findByPlayerUuid(uuid);
         if (existing.isPresent() && websiteBinding != null && !websiteBinding.reviewAllows(existing.get())) {
             return new AdmissionDecision(false, "当前账号尚未通过官网注册审核，请返回官网查看审核状态。");
         }

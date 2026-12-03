@@ -451,7 +451,14 @@ class QqBotServiceTest {
 		assertTrue(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
 		bridgeMessage(hub, "bind.admission", "untrusted", Map.of("player", "Steve", "uuid", uuid, "trustedIdentity", false));
 		assertFalse(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
-		assertTrue(bindings.unbind("member", "Steve"));
+		bridgeMessage(hub, "bind.admission", "renamed", Map.of("player", "NewSteve", "uuid", uuid, "trustedIdentity", true));
+		assertTrue(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
+		service.onEvent(queryEvent("group-a", "我的绑定"));
+		assertEquals("我的绑定：NewSteve", replies.getLast().content().content());
+		bridgeMessage(hub, "bind.admission", "reused", Map.of("player", "Steve", "uuid",
+				java.util.UUID.randomUUID().toString(), "trustedIdentity", true));
+		assertFalse(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
+		assertTrue(bindings.unbind("member", "NewSteve"));
 		bridgeMessage(hub, "bind.admission", "revoked", login);
 		assertFalse(lastFrame(frames, "bind.admission.result").path("data").path("allowed").asBoolean());
 	}
