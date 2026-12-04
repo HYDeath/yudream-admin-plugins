@@ -94,6 +94,33 @@
           </div>
         </SkinPanel>
 
+        <SkinPanel v-if="!isManagement && model.selectedPlayer" title="皮肤库登录">
+          <template #header>
+            <YdTag :variant="model.gameLogin?.enabled ? 'secondary' : 'outline'">
+              {{ model.gameLogin?.enabled ? '已开启' : '未开启' }}
+            </YdTag>
+          </template>
+          <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+            <div class="grid min-w-0 gap-1">
+              <strong>{{ model.selectedPlayerName }} 使用皮肤库登录进服</strong>
+              <span class="text-sm text-muted-foreground">
+                {{ model.gameLogin?.available
+                  ? (model.gameLogin.enabled ? '已开启：进服需用皮肤库（外置登录）账号，免输游戏密码；纯离线启动器无法进入。' : '未开启：进服使用游戏密码。开启后只能用皮肤库（外置登录）进服。')
+                  : (model.gameLogin?.reason || '正在读取…') }}
+              </span>
+            </div>
+            <YdButton
+              :variant="model.gameLogin?.enabled ? 'outline' : 'default'"
+              :disabled="!model.gameLogin?.available"
+              :loading="model.saving === 'game-login'"
+              @click="model.setGameLogin(!model.gameLogin?.enabled)"
+            >
+              <YdIcon :name="model.gameLogin?.enabled ? 'i-ri:lock-password-line' : 'i-ri:shield-user-line'" />
+              {{ model.gameLogin?.enabled ? '关闭皮肤库登录' : '开启皮肤库登录' }}
+            </YdButton>
+          </div>
+        </SkinPanel>
+
         <SkinPanel v-if="!isManagement" title="正版角色绑定">
           <template #header>
             <YdTag :variant="model.officialBind.bind ? 'secondary' : 'outline'">

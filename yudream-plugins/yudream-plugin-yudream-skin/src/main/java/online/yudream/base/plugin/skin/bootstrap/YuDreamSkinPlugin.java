@@ -38,7 +38,7 @@ import java.util.concurrent.CompletionStage;
 @PluginSpec(
         code = YuDreamSkinPlugin.CODE,
         name = "yudream-skin",
-        version = "1.7.3",
+        version = "1.7.4",
         description = "基于 YuDream 插件运行时实现的 Minecraft 皮肤站，支持角色、材质、衣柜、CustomSkinAPI、Blessing Skin 数据迁移与正版账号绑定。"
 )
 @PluginPermissions({
@@ -222,6 +222,9 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
         // 角色名释放守卫：registration-provision 等插件在删除/改名前核对外部游戏登录（BUG-012）。
         appService.bindPlayerReleaseGuards(() -> context.extensions(
                 online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard.class));
+        // 皮肤库登录开关：registration-provision 写 YGLogin user_profiles.skinId。
+        appService.bindGameLogins(() -> context.extensions(
+                online.yudream.base.plugin.skin.api.PluginSkinGameLogin.class));
         context.exposeService(PluginSkinService.class, appService);
         YuDreamSkinHttpFacade http = new YuDreamSkinHttpFacade(appService, context.framework());
         context.registerHttpController(new YuDreamSkinPublicController(http));

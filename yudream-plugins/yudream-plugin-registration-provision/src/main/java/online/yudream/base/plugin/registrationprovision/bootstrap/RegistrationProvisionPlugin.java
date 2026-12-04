@@ -18,7 +18,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.6";
+    public static final String VERSION = "0.3.8";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 
@@ -41,6 +41,10 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
                         new online.yudream.base.plugin.registrationprovision.application.OfficialProfileLoginSync(
                                 online.yudream.base.plugin.registrationprovision.application.OfficialProfileLoginSync.of(logins),
                                 new ProvisionRepository(context.documents())));
+                // 皮肤库登录开关：官网角色页开启后写 YGLogin skinId，进服走官网皮肤库免密。
+                context.registerExtension(online.yudream.base.plugin.skin.api.PluginSkinGameLogin.class,
+                        new online.yudream.base.plugin.registrationprovision.application.SkinGameLogin(
+                                online.yudream.base.plugin.registrationprovision.application.SkinGameLogin.of(logins)));
             } catch (LinkageError ignored) {
                 // yudream-skin 未安装或版本过旧：没有可释放的官网角色，守卫无需注册。
             }

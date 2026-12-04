@@ -39,6 +39,16 @@ public class YuDreamSkinUserController {
         return http.assignMyTextures(request);
     }
 
+    @PluginHttpEndpoint(method = "GET", path = "/me/players/{name}/game-login", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse myGameLogin(PluginHttpRequest request) {
+        return http.myGameLogin(request);
+    }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/me/players/{name}/game-login", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse updateMyGameLogin(PluginHttpRequest request) {
+        return http.updateMyGameLogin(request);
+    }
+
     @PluginHttpEndpoint(method = "PUT", path = "/me/default-player", permission = YuDreamSkinPlugin.USER_PERMISSION)
     public PluginHttpResponse saveMyDefaultPlayer(PluginHttpRequest request) {
         return http.saveMyDefaultPlayer(request);

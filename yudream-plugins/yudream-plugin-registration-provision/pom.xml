@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <parent><groupId>online.yudream.plugins</groupId><artifactId>yudream-admin-plugins</artifactId><version>1.0-SNAPSHOT</version><relativePath>../../pom.xml</relativePath></parent>
     <artifactId>yudream-plugin-registration-provision</artifactId>
-    <version>0.3.7</version>
+    <version>0.3.8</version>
     <name>YuDream Plugin - Registration Provision</name>
     <description>注册审核通过后的幂等账号、角色和服务器联动落地。</description>
     <dependencies>

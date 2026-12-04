@@ -200,7 +200,15 @@ public final class YgLoginProfiles {
             q.setString(2, normalized);
             q.setString(3, normalized);
             try (var rows = q.executeQuery()) {
-                return rows.next();
+                if (rows.next()) return true;
+            }
+            // 已用于皮肤库登录的角色同样不能删除或改名（游戏档案按 skinId 认它）。
+            if (!hasSkinColumn(db)) return false;
+            try (var skin = db.prepareStatement("SELECT 1 FROM user_profiles WHERE REPLACE(LOWER(skinId),'-','')=? LIMIT 1")) {
+                skin.setString(1, normalized);
+                try (var rows = skin.executeQuery()) {
+                    return rows.next();
+                }
             }
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
@@ -236,6 +244,86 @@ public final class YgLoginProfiles {
             }
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /** 皮肤库登录状态：available=该角色名已开通游戏登录。 */
+    public record SkinLogin(boolean available, boolean enabled, boolean premium, String reason) {}
+
+    /**
+     * 查询 owner 名下与官网角色同名的游戏档案是否启用皮肤库登录。
+     * skinUuid 为官网皮肤库角色 UUID；YGLogin 未升级（没有 skinId 列）时返回不可用。
+     */
+    public SkinLogin skinLogin(String owner, String skinUuid, String name) {
+        try (var db = connect()) {
+            if (!hasSkinColumn(db)) return new SkinLogin(false, false, false, "游戏登录插件版本过旧，暂不支持皮肤库登录");
+            try (var q = db.prepareStatement("SELECT p.premiumId,p.skinId " + OWNED + " WHERE m.player_name=?")) {
+                q.setString(1, owner);
+                q.setString(2, owner);
+                q.setString(3, name);
+                try (var rows = q.executeQuery()) {
+                    if (!rows.next()) return new SkinLogin(false, false, false, "该角色尚未开通游戏登录");
+                    String premium = rows.getString(1);
+                    String skin = plain(rows.getString(2));
+                    if (premium != null && !premium.isBlank()) return new SkinLogin(false, false, true, "正版角色使用正版验证，无需皮肤库登录");
+                    return new SkinLogin(true, !skin.isEmpty() && skin.equals(plain(skinUuid)), false, "");
+                }
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+    }
+
+    /** 开启：skinId = 官网角色 UUID；关闭：skinId = NULL。只改这一列，不动密码与进服 UUID。 */
+    public SkinLogin setSkinLogin(String owner, String skinUuid, String name, boolean enabled) {
+        String uuid = plain(skinUuid);
+        if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("角色 UUID 无效");
+        try (var db = connect()) {
+            if (!hasSkinColumn(db)) throw new IllegalStateException("游戏登录插件版本过旧，暂不支持皮肤库登录");
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                String gameId;
+                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId " + OWNED + " WHERE m.player_name=? FOR UPDATE")) {
+                    q.setString(1, owner);
+                    q.setString(2, owner);
+                    q.setString(3, name);
+                    try (var rows = q.executeQuery()) {
+                        if (!rows.next()) throw new IllegalStateException("该角色尚未开通游戏登录");
+                        gameId = rows.getString(1);
+                        String premium = rows.getString(2);
+                        if (premium != null && !premium.isBlank()) throw new IllegalStateException("正版角色使用正版验证，无需皮肤库登录");
+                        if (rows.next()) throw new IllegalStateException("角色归属有冲突，请联系管理员");
+                    }
+                }
+                if (enabled) {
+                    try (var q = db.prepareStatement("SELECT 1 FROM user_profiles WHERE REPLACE(LOWER(skinId),'-','')=? AND uniqueId<>? LIMIT 1 FOR UPDATE")) {
+                        q.setString(1, uuid);
+                        q.setString(2, gameId);
+                        try (var rows = q.executeQuery()) {
+                            if (rows.next()) throw new IllegalStateException("该官网角色已用于其他游戏档案的皮肤库登录");
+                        }
+                    }
+                }
+                try (var update = db.prepareStatement("UPDATE user_profiles SET skinId=? WHERE uniqueId=?")) {
+                    update.setString(1, enabled ? uuid : null);
+                    update.setString(2, gameId);
+                    if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+                }
+                db.commit();
+                return new SkinLogin(true, enabled, false, "");
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("皮肤库登录设置失败，请稍后重试", error);
+        }
+    }
+
+    private static boolean hasSkinColumn(Connection db) throws SQLException {
+        try (var columns = db.getMetaData().getColumns(db.getCatalog(), null, "user_profiles", "skinId")) {
+            return columns.next();
         }
     }
 

@@ -59,6 +59,13 @@ export interface OfficialBindView {
   verifiedAt?: number
 }
 
+export interface SkinGameLoginState {
+  available: boolean
+  enabled: boolean
+  premium: boolean
+  reason: string
+}
+
 export interface OfficialBindStatus {
   settingsEnabled: boolean
   bind?: OfficialBindView | null

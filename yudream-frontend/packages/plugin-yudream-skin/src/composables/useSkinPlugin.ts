@@ -2,7 +2,7 @@ import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { useYdToast } from '@yudream/components'
 import { computed, reactive, ref } from 'vue'
 import { createSkinApi } from '../api/skin-api'
-import type { MigrationLogEntry, MigrationReport, MigrationStatus, OfficialBindSettings, OfficialBindStatus, SkinClosetItem, SkinMe, SkinPlayer, SkinSettings, SkinSummary, SkinTexture, SkinUser } from '../types'
+import type { MigrationLogEntry, MigrationReport, MigrationStatus, OfficialBindSettings, OfficialBindStatus, SkinClosetItem, SkinGameLoginState, SkinMe, SkinPlayer, SkinSettings, SkinSummary, SkinTexture, SkinUser } from '../types'
 
 export function useSkinPlugin(sdk: YuDreamPluginSdk) {
   const api = createSkinApi(sdk)
@@ -359,8 +359,50 @@ export function useSkinPlugin(sdk: YuDreamPluginSdk) {
     }
   }
 
+  const gameLogin = ref<SkinGameLoginState | null>(null)
+
+  async function loadGameLogin(name: string) {
+    gameLogin.value = null
+    if (!name) {
+      return
+    }
+    try {
+      const state = await api.gameLogin(name)
+      if (selectedPlayerName.value === name) {
+        gameLogin.value = state
+      }
+    }
+    catch {
+      if (selectedPlayerName.value === name) {
+        gameLogin.value = { available: false, enabled: false, premium: false, reason: '暂时无法读取游戏登录状态' }
+      }
+    }
+  }
+
+  async function setGameLogin(enabled: boolean) {
+    const name = selectedPlayerName.value
+    if (!name) {
+      return
+    }
+    saving.value = 'game-login'
+    try {
+      gameLogin.value = await api.setGameLogin(name, enabled)
+      toast.success(enabled ? '已开启皮肤库登录，之后请用皮肤库（外置登录）进服' : '已关闭皮肤库登录，恢复游戏密码登录')
+    }
+    catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : '皮肤库登录设置失败')
+      await loadGameLogin(name)
+    }
+    finally {
+      saving.value = ''
+    }
+  }
+
   function selectPlayer(player: SkinPlayer) {
     selectedPlayerName.value = player.name
+    if (scope.value === 'user') {
+      void loadGameLogin(player.name)
+    }
     assignForm.skinHash = player.skinHash || ''
     assignForm.capeHash = player.capeHash || ''
     playerRenameForm.name = player.name
@@ -1103,6 +1145,8 @@ export function useSkinPlugin(sdk: YuDreamPluginSdk) {
     createPlayer,
     createAdminPlayer,
     selectPlayer,
+    gameLogin,
+    setGameLogin,
     selectTexture,
     selectClosetItem,
     renamePlayer,

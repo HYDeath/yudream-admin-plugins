@@ -135,6 +135,36 @@ public class YuDreamSkinHttpFacade {
         });
     }
 
+    public PluginHttpResponse myGameLogin(PluginHttpRequest request) {
+        String name = playerNameFromPath(request.path());
+        return gameLoginResponse(() -> appService.gameLoginState(name, ownerId(request)));
+    }
+
+    public PluginHttpResponse updateMyGameLogin(PluginHttpRequest request) {
+        String name = playerNameFromPath(request.path());
+        Map<?, ?> body = JsonSupport.read(request.body(), Map.class);
+        Object raw = body == null ? null : body.get("enabled");
+        if (!(raw instanceof Boolean enabled)) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "缺少 enabled"));
+        }
+        return gameLoginResponse(() -> appService.updateGameLogin(name, ownerId(request), enabled));
+    }
+
+    private static PluginHttpResponse gameLoginResponse(
+            java.util.function.Supplier<online.yudream.base.plugin.skin.api.PluginSkinGameLogin.State> action) {
+        try {
+            var state = action.get();
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("available", state.available());
+            data.put("enabled", state.enabled());
+            data.put("premium", state.premium());
+            data.put("reason", state.reason() == null ? "" : state.reason());
+            return PluginHttpResponse.ok(data);
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", error.getMessage()));
+        }
+    }
+
     /** 角色名释放被守卫拒绝时返回 409/503 与中文原因，而不是笼统的 500。 */
     private static PluginHttpResponse releaseGuarded(java.util.function.Supplier<PluginHttpResponse> action) {
         try {

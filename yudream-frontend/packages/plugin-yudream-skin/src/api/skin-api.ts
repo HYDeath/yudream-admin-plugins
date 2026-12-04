@@ -1,5 +1,5 @@
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import type { MigrationStatus, OfficialBindSettings, OfficialBindStatus, SkinClosetItem, SkinMe, SkinPlayer, SkinSettings, SkinSummary, SkinTexture } from '../types'
+import type { MigrationStatus, OfficialBindSettings, OfficialBindStatus, SkinClosetItem, SkinGameLoginState, SkinMe, SkinPlayer, SkinSettings, SkinSummary, SkinTexture } from '../types'
 
 const PAGE_SIZE = 200
 
@@ -26,6 +26,8 @@ export function createSkinApi(sdk: YuDreamPluginSdk) {
     deletePlayer: (name: string) => sdk.http.request(`/me/players/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     deleteAdminPlayer: (name: string) => sdk.http.request(`/admin/players/${encodeURIComponent(name)}`, { method: 'DELETE' }),
     assignTextures: (name: string, data: Record<string, unknown>) => sdk.http.request<SkinPlayer>(`/me/players/${encodeURIComponent(name)}/textures`, { method: 'PUT', data }),
+    gameLogin: (name: string) => sdk.http.get<SkinGameLoginState>(`/me/players/${encodeURIComponent(name)}/game-login`),
+    setGameLogin: (name: string, enabled: boolean) => sdk.http.request<SkinGameLoginState>(`/me/players/${encodeURIComponent(name)}/game-login`, { method: 'PUT', data: { enabled } }),
     setDefaultPlayer: (data: Record<string, unknown>) => sdk.http.request<SkinPlayer>('/me/default-player', { method: 'PUT', data }),
     assignAdminTextures: (name: string, data: Record<string, unknown>) => sdk.http.request<SkinPlayer>(`/admin/players/${encodeURIComponent(name)}/textures`, { method: 'PUT', data }),
     uploadTexture: (data: Record<string, unknown>) => sdk.http.post<SkinTexture>('/me/textures', data),

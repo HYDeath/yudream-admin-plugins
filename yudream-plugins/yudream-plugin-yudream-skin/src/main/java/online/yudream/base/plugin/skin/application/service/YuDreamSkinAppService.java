@@ -65,6 +65,44 @@ public class YuDreamSkinAppService implements PluginSkinService {
         this.officialBindService = officialBindService;
     }
 
+    private volatile java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinGameLogin>> gameLogins = List::of;
+
+    /** 装配期注入皮肤库登录扩展来源（registration-provision 写 YGLogin skinId）。 */
+    public void bindGameLogins(java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinGameLogin>> supplier) {
+        this.gameLogins = supplier == null ? List::of : supplier;
+    }
+
+    /** 本人角色的皮肤库登录状态；未接入游戏登录服务时返回不可用。 */
+    public online.yudream.base.plugin.skin.api.PluginSkinGameLogin.State gameLoginState(String playerName, String ownerId) {
+        PluginSkinProfile profile = toProfile(ownedPlayer(playerName, ownerId));
+        return gameLogin().map(extension -> extension.state(profile))
+                .orElse(new online.yudream.base.plugin.skin.api.PluginSkinGameLogin.State(false, false, false, "游戏登录服务未接入"));
+    }
+
+    public online.yudream.base.plugin.skin.api.PluginSkinGameLogin.State updateGameLogin(String playerName, String ownerId, boolean enabled) {
+        PluginSkinProfile profile = toProfile(ownedPlayer(playerName, ownerId));
+        var extension = gameLogin().orElseThrow(() -> new IllegalStateException("游戏登录服务未接入"));
+        return extension.update(profile, enabled);
+    }
+
+    private Optional<online.yudream.base.plugin.skin.api.PluginSkinGameLogin> gameLogin() {
+        try {
+            List<online.yudream.base.plugin.skin.api.PluginSkinGameLogin> list = gameLogins.get();
+            return list == null || list.isEmpty() ? Optional.empty() : Optional.of(list.get(0));
+        } catch (RuntimeException | LinkageError failure) {
+            return Optional.empty();
+        }
+    }
+
+    private SkinPlayer ownedPlayer(String playerName, String ownerId) {
+        SkinPlayer player = repository.findPlayerByName(playerName)
+                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+        if (ownerId == null || !ownerId.equals(player.ownerId())) {
+            throw new IllegalArgumentException("只能管理自己的角色");
+        }
+        return player;
+    }
+
     /** 装配期注入角色名释放守卫来源（删除/改名前逐个询问）。 */
     public void bindPlayerReleaseGuards(
             java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard>> supplier) {
