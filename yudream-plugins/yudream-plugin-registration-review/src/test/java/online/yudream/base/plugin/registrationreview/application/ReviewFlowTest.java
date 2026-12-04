@@ -28,8 +28,9 @@ class ReviewFlowTest {
         public List<QuestionBankCategoryOption> categories(){return List.of();}
     };
     java.util.function.Function<String, Optional<BilibiliTripleApi.Evidence>> proof = userId -> {
+        // 核验发生在过去：BilibiliLocator 先取 now 再查证据，verifiedAt=now 会在毫秒跳变时被判为“未来”。
         long now = System.currentTimeMillis();
-        return Optional.of(new BilibiliTripleApi.Evidence(userId, "100001", "BV1TEST00001", now, now + 60000));
+        return Optional.of(new BilibiliTripleApi.Evidence(userId, "100001", "BV1TEST00001", now - 1000, now + 60000));
     };
     final BilibiliTripleApi bili=new BilibiliTripleApi(){
         public boolean enabled(){return true;}
