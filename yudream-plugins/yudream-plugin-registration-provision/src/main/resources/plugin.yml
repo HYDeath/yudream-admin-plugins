@@ -3,7 +3,7 @@ displayName: 注册落地
 description: 将注册审核结果幂等落地为账号身份、Minecraft 角色和后续服务器联动任务。
 icon: i-ri:git-merge-line
 main: online.yudream.base.plugin.registrationprovision.bootstrap.RegistrationProvisionPlugin
-version: 0.3.8
+version: 0.3.9
 menu:
   category: social
 depend:

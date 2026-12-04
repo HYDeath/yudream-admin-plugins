@@ -19,8 +19,7 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-minecraft-server</artifactId>
-            <version>1.15.0</version><scope>provided</scope>
+            <groupId>online.yudream.plugins</groupId><artifactId>yudream-plugin-minecraft-server</artifactId><scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>online.yudream.base</groupId>

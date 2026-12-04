@@ -18,7 +18,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.8";
+    public static final String VERSION = "0.3.9";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 
@@ -29,6 +29,7 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class, service);
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class, service);
         context.registerHttpController(new ProvisionController(service, settings));
+        warnMissingPrivileges();
         // BUG-012：仍有游戏登录的角色不得被 yudream-skin 删除或改名释放角色名。
         if (context.dependencyAvailable("yudream-skin")) {
             try {
@@ -49,5 +50,21 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
                 // yudream-skin 未安装或版本过旧：没有可释放的官网角色，守卫无需注册。
             }
         }
+    }
+
+    /** 启动时后台核对共享登录库写权限；缺权限只记 WARNING（不阻断启用），管理员可查 GET /admin/db-privileges。 */
+    private static void warnMissingPrivileges() {
+        Thread.ofVirtual().name("registration-provision-privilege-probe").start(() -> {
+            var log = System.getLogger("registration-provision");
+            try {
+                var report = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().privilegeReport();
+                if (report.configured() && !report.missing().isEmpty()) {
+                    log.log(System.Logger.Level.WARNING, "YGLogin 共享登录库缺少写权限，正版绑定/正版改名同步会失败：{0}；补授：{1}",
+                            String.join("；", report.missing()), String.join(" ", report.grants()));
+                }
+            } catch (RuntimeException error) {
+                log.log(System.Logger.Level.WARNING, "YGLogin 共享登录库权限核对失败：{0}", error.getMessage());
+            }
+        });
     }
 }

@@ -91,6 +91,14 @@
         <module>yudream-plugins/yudream-plugin-external-auth-qq</module>
         <module>yudream-plugins/yudream-plugin-account-identity</module>
         <module>yudream-plugins/yudream-plugin-account-risk</module>
+        <module>yudream-plugins/yudream-plugin-litebans-query</module>
+        <module>yudream-plugins/yudream-plugin-marriage-lookup</module>
+        <module>yudream-plugins/yudream-plugin-schematic</module>
+        <module>yudream-plugins/yudream-plugin-website-bridge</module>
+        <module>yudream-plugins/yudream-plugin-website-content</module>
+        <module>yudream-plugins/yudream-plugin-webstats-lookup</module>
+        <module>yudream-plugins/yudream-plugin-reward-delivery</module>
+        <module>yudream-plugins/yudream-plugin-invitation</module>
         <module>yudream-plugins/yudream-plugin-registration-review</module>
         <module>yudream-plugins/yudream-plugin-registration-provision</module>
         <module>yudream-plugins/yudream-plugin-qqrobot</module>
@@ -101,7 +109,7 @@
             <dependency>
                 <groupId>online.yudream.plugins</groupId>
                 <artifactId>yudream-plugin-registration-provision</artifactId>
-                <version>0.3.8</version>
+                <version>0.3.9</version>
             </dependency>
             <dependency>
                 <groupId>online.yudream.plugins</groupId>

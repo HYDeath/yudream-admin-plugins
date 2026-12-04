@@ -29,6 +29,16 @@ public final class ProvisionController {
         catch (Exception e) { return PluginHttpResponse.rawJson(400, Map.of("code",400,"message",e.getMessage())); }
     }
 
+    /** 共享登录库写权限自检：缺权限时正版绑定 / 正版改名同步会整体失败，这里直接给出缺项与补授语句。 */
+    @PluginHttpEndpoint(method = "GET", path = "/admin/db-privileges", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse dbPrivileges() {
+        try {
+            return PluginHttpResponse.ok(new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().privilegeReport());
+        } catch (IllegalStateException error) {
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+        }
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/me/status", permission = RegistrationProvisionPlugin.USE_PERMISSION)
     public PluginHttpResponse status(PluginHttpRequest request) {
         return PluginHttpResponse.ok(service.status(userId(request)));
