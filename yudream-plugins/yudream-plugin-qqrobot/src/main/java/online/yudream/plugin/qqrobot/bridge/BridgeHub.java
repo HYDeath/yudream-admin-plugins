@@ -197,6 +197,8 @@ public class BridgeHub {
                 case "player.quit" -> handleQuit(session, data);
                 case "player.card" -> handleCard(session, data);
                 case "chat.game" -> groups.relayFromGame(session.serverId(), text(data, "player"), text(data, "message"));
+                case "player.presence" -> groups.relayPresence(session.serverId(), text(data, "player"),
+                        text(data, "event"), session.serverName());
                 case "inventory.render" -> handleInventory(session, requestId, data);
                 case "inventory.error" -> handleInventoryError(session, requestId, data);
                 case "papi.result" -> handlePapiResult(requestId, data);

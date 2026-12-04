@@ -90,6 +90,32 @@ public class GroupService {
         }
     }
 
+    /**
+     * 玩家进出服务器播报（对应 DBot 的 player.join / player.quit 转发）。
+     * 只发到已把该服务器设为「互通服务器」的群；是否上报由游戏端 relay-presence 开关决定。
+     */
+    public void relayPresence(String serverId, String player, String event, String serverName) {
+        if (serverId.isBlank() || player.isBlank()) return;
+        String verb = switch (event) {
+            case "join" -> " 加入了 ";
+            case "quit" -> " 离开了 ";
+            default -> null;
+        };
+        if (verb == null) return;
+        String where = serverName == null || serverName.isBlank() ? "服务器" : serverName;
+        for (var group : settings.chatRelayGroups(serverId)) {
+            send(group.relayConnectionId(), group.groupId(), "[游戏] " + player + verb + where);
+        }
+    }
+
+    /** 定时群消息的发送端口：与群服互通共用同一条宿主消息通道。 */
+    public CompletableFuture<Boolean> sendText(String connectionId, String groupId, String text) {
+        if (groupId == null || groupId.isBlank() || text == null || text.isBlank()) {
+            return CompletableFuture.completedFuture(false);
+        }
+        return send(connectionId, groupId, text);
+    }
+
     public GroupSettings save(GroupSettings group) {
         return settings.saveGroup(group);
     }

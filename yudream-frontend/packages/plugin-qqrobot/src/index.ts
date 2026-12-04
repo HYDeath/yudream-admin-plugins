@@ -10,6 +10,7 @@ import GroupsPage from './pages/GroupsPage.vue'
 import MarketPage from './pages/MarketPage.vue'
 import PreviewPage from './pages/PreviewPage.vue'
 import TemplatesPage from './pages/TemplatesPage.vue'
+import SchedulesPage from './pages/SchedulesPage.vue'
 
 export const BindSettings = BindSettingsPage
 export const Bindings = BindingsPage
@@ -20,6 +21,7 @@ export const Market = MarketPage
 export const Bridge = BridgePage
 export const Preview = PreviewPage
 export const Templates = TemplatesPage
+export const Schedules = SchedulesPage
 
 export const routes = {
   BindSettings,
@@ -31,11 +33,13 @@ export const routes = {
   Bridge,
   Preview,
   Templates,
+  Schedules,
   'qqrobot/BindSettings': BindSettings,
   'qqrobot/Bindings': Bindings,
   'qqrobot/BotSettings': BotSettings,
   'qqrobot/Commands': Commands,
   'qqrobot/Groups': Groups,
+  'qqrobot/Schedules': Schedules,
   'qqrobot/Market': Market,
   'qqrobot/Bridge': Bridge,
   'qqrobot/Preview': Preview,

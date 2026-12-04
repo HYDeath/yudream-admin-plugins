@@ -9,6 +9,7 @@ import type {
   QqIntegrationSettings,
   QqBotTestResult,
   GroupSettings,
+  ScheduledMessage,
   ImageTemplateDetail,
   ImageTemplateSummary,
   CommandSettings,
@@ -52,6 +53,14 @@ export function createQqRobotApi(sdk: YuDreamPluginSdk) {
       sdk.http.request<GroupSettings>('/admin/groups', { method: 'PUT', data: group }),
     deleteGroup: (groupId: string) =>
       sdk.http.request<{ deleted: boolean }>(`/admin/groups/${encodeURIComponent(groupId)}`, { method: 'DELETE' }),
+
+    schedules: () => sdk.http.get<{ records: ScheduledMessage[] }>('/admin/schedules'),
+    saveSchedule: (task: ScheduledMessage) =>
+      sdk.http.request<ScheduledMessage>('/admin/schedules', { method: 'PUT', data: task }),
+    deleteSchedule: (id: string) =>
+      sdk.http.request<{ deleted: boolean }>(`/admin/schedules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    runSchedule: (id: string) =>
+      sdk.http.request<{ delivered: boolean }>(`/admin/schedules/${encodeURIComponent(id)}/run`, { method: 'POST', data: {} }),
 
     connections: () => sdk.http.get<ConnectionOption[]>('/admin/connections'),
     availableGroups: (connectionId: string) =>

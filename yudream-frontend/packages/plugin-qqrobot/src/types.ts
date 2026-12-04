@@ -256,6 +256,24 @@ export interface TemplateSchema {
   apiSources?: { key: string, label: string, provider: string, description: string }[]
 }
 
+export interface ScheduledMessage {
+  id: string
+  name: string
+  enabled: boolean
+  cron: string
+  timezone: string
+  connectionId: string
+  groupId: string
+  message: string
+  lastRunAt?: string
+  lastResult?: string
+  nextRunAt?: string
+}
+
+export function emptySchedule(): ScheduledMessage {
+  return { id: '', name: '', enabled: true, cron: '0 20 * * *', timezone: 'Asia/Shanghai', connectionId: '', groupId: '', message: '' }
+}
+
 export interface ConnectionOption {
   id: string
   name: string

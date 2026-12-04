@@ -59,6 +59,9 @@ import java.util.List;
         @PluginRoute(path = "/platform/plugins/qqrobot/groups", name = "platform-plugin-qqrobot-groups",
                 title = "群组管理", icon = "i-ri:team-line", component = "qqrobot/Groups",
                 permission = QqRobotPlugin.MANAGE_PERMISSION, sort = 20),
+        @PluginRoute(path = "/platform/plugins/qqrobot/schedules", name = "platform-plugin-qqrobot-schedules",
+                title = "定时消息", icon = "i-ri:timer-line", component = "qqrobot/Schedules",
+                permission = QqRobotPlugin.MANAGE_PERMISSION, sort = 25),
         @PluginRoute(path = "/platform/plugins/qqrobot/market", name = "platform-plugin-qqrobot-market",
                 title = "资源市场", icon = "i-ri:store-3-line", component = "qqrobot/Market",
                 permission = QqRobotPlugin.MANAGE_PERMISSION, sort = 30),
@@ -74,7 +77,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.21";
+	public static final String VERSION = "0.9.22";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -164,6 +167,14 @@ public class QqRobotPlugin implements YuDreamPlugin {
                 new QqRobotHttpFacade(settings, bindings, codes, groups, resources, bridge, preview, render, notices,
                         templates, context.secrets(), serverData, registration)));
         context.registerWebSocketHandler(BridgeHub.PATH, new BridgeHandler(bridge));
+
+        // 定时群消息（DBot「定时任务」）：随插件启停，卸载时停止调度线程。
+        var schedules = new online.yudream.plugin.qqrobot.application.service.ScheduledMessageService(
+                context.documents(), groups::sendText, java.time.Clock.systemUTC(),
+                (connection, group) -> settings.group(group).effectiveDisplayName());
+        context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.ScheduleController(schedules));
+        schedules.start();
+        context.onDispose(schedules::stop);
     }
 
     static void registerInteractions(PluginContext context, QqBotService qqBot) {
