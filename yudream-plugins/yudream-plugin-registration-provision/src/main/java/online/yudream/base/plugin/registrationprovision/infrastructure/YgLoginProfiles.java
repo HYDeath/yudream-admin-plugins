@@ -215,6 +215,70 @@ public final class YgLoginProfiles {
         }
     }
 
+    /** 官网写共享登录库需要的权限：失败说明（中文）+ 对应 SQL 探针（WHERE 1=0，不读写任何行）。 */
+    private static final String[][] PRIVILEGE_PROBES = {
+            {"user_profiles: UPDATE(hashedPassword)（游戏密码修改）",
+                    "UPDATE user_profiles SET hashedPassword=hashedPassword WHERE 1=0"},
+            {"user_profiles: UPDATE(premiumId, lastNickname)（正版绑定 / 正版改名同步）",
+                    "UPDATE user_profiles SET premiumId=premiumId, lastNickname=lastNickname WHERE 1=0"},
+            {"website_primary_profiles: SELECT ... FOR UPDATE + UPDATE(player_name)（正版改名同步主号映射）",
+                    "SELECT profile_uuid FROM website_primary_profiles WHERE 1=0 FOR UPDATE"},
+            {"website_primary_profiles: UPDATE(player_name)（正版改名同步主号映射）",
+                    "UPDATE website_primary_profiles SET player_name=player_name WHERE 1=0"},
+            {"website_alt_profiles: SELECT ... FOR UPDATE + UPDATE(player_name)（正版改名同步小号映射）",
+                    "SELECT profile_uuid FROM website_alt_profiles WHERE 1=0 FOR UPDATE"},
+            {"website_alt_profiles: UPDATE(player_name)（正版改名同步小号映射）",
+                    "UPDATE website_alt_profiles SET player_name=player_name WHERE 1=0"},
+    };
+
+    /** 权限探针结果：missing 为缺少的权限说明；grants 为按当前库名与账号生成的补授语句。 */
+    public record PrivilegeReport(boolean configured, java.util.List<String> missing, java.util.List<String> grants) {
+    }
+
+    /**
+     * 只读探测官网账号在共享登录库上的写权限（全部语句 WHERE 1=0 并回滚，不改任何数据）。
+     * MySQL 在语句准备阶段校验表/列权限，因此空结果集也能暴露 1142/1143 拒绝。
+     * 未接入 YGLogin 建档库时返回 configured=false；连接失败抛异常。
+     */
+    public PrivilegeReport privilegeReport() {
+        if (!configured()) return new PrivilegeReport(false, java.util.List.of(), java.util.List.of());
+        try (Connection db = connect()) {
+            db.setAutoCommit(false);
+            var missing = new java.util.ArrayList<String>();
+            try {
+                for (String[] probe : PRIVILEGE_PROBES) {
+                    try (var statement = db.prepareStatement(probe[1])) {
+                        statement.execute();
+                    } catch (SQLException error) {
+                        if (error.getErrorCode() != 1142 && error.getErrorCode() != 1143) throw error;
+                        missing.add(probe[0]);
+                    }
+                }
+                if (hasSkinColumn(db)) {
+                    try (var statement = db.prepareStatement("UPDATE user_profiles SET skinId=skinId WHERE 1=0")) {
+                        statement.execute();
+                    } catch (SQLException error) {
+                        if (error.getErrorCode() != 1142 && error.getErrorCode() != 1143) throw error;
+                        missing.add("user_profiles: UPDATE(skinId)（皮肤库登录开关）");
+                    }
+                }
+            } finally {
+                db.rollback();
+            }
+            String schema = db.getCatalog() == null ? "<yglogin_db>" : db.getCatalog();
+            String account = db.getMetaData().getUserName();
+            String grantee = account == null || !account.contains("@") ? "`<website_user>`@`%`"
+                    : "`" + account.substring(0, account.indexOf('@')) + "`@`%`";
+            var grants = missing.isEmpty() ? java.util.List.<String>of() : java.util.List.of(
+                    "GRANT SELECT, INSERT, UPDATE (`hashedPassword`, `premiumId`, `lastNickname`, `skinId`) ON `" + schema + "`.`user_profiles` TO " + grantee + ";",
+                    "GRANT SELECT, INSERT, UPDATE (`player_name`) ON `" + schema + "`.`website_primary_profiles` TO " + grantee + ";",
+                    "GRANT SELECT, INSERT, UPDATE (`player_name`) ON `" + schema + "`.`website_alt_profiles` TO " + grantee + ";");
+            return new PrivilegeReport(true, java.util.List.copyOf(missing), grants);
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏登录库权限核对失败：" + error.getMessage(), error);
+        }
+    }
+
     private static Connection connect() throws SQLException {
         Path config = configPath();
         Properties db = new Properties();
