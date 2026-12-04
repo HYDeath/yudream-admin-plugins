@@ -285,7 +285,7 @@ public class BridgeHub {
 
     public void relayFromGroup(String groupId, String connectionId, String sender, String message) {
         if (connectionId == null || message.startsWith("/") || message.length() > 240
-                || message.matches("[0-9]{4,12}")) return;
+                || message.matches("(?i)G?[0-9]{4,12}")) return;
         settings.configuredGroup(groupId).filter(group -> group.enabled() && !group.relayServerId().isBlank()
                 && connectionId.equals(group.relayConnectionId()))
                 .flatMap(group -> session(group.relayServerId()))

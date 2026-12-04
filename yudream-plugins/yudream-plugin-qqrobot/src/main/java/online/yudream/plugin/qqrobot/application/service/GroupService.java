@@ -305,7 +305,8 @@ public class GroupService {
         return messaging.sendToChannel(connectionId, groupId,
                         new PluginMessageContent(PluginMessageContent.Type.TEXT, text, null, Map.of()))
                 .toCompletableFuture()
-                .thenApply(result -> true)
+                // 宿主降级（如官方平台拒绝主动消息）不算送达，否则定时消息、欢迎语会误报成功。
+                .thenApply(result -> result != null && !result.degraded())
                 .exceptionally(error -> false);
     }
 
