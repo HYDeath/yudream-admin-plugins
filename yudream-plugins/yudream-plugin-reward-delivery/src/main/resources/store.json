@@ -2,5 +2,5 @@
   "license":"MIT",
   "category":"支付与钱包",
   "tags":["reward","wallet","idempotency","audit"],
-  "releaseNotes":"0.1.0：新增奖励事件幂等记录、钱包发放和待发状态。"
+  "releaseNotes":"0.1.1：修复钱包发放永远停在待发——钱包插件代码是 yudream-wallet，此前按 wallet 查找服务与软依赖始终找不到钱包，奖励事件一律记为 PENDING；已安装钱包时现在会直接入账并记录交易号。\n\n0.1.0：新增奖励事件幂等记录、钱包发放和待发状态。"
 }
