@@ -154,7 +154,7 @@
             <dependency>
                 <groupId>online.yudream.plugins</groupId>
                 <artifactId>yudream-plugin-registration-review</artifactId>
-                <version>0.4.4</version>
+                <version>0.4.5</version>
             </dependency>
             <dependency>
                 <groupId>online.yudream.plugins</groupId>

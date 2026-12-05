@@ -15,8 +15,11 @@ public final class BilibiliLocator {
     }
     public static Optional<Proof> evidence(PluginContext context, String userId) {
         if (!available(context)) return Optional.empty();
+        Optional<BilibiliTripleApi.Evidence> found = context.service("bilibili-triple", BilibiliTripleApi.class)
+                .flatMap(api -> api.evidence(userId));
+        // 取证据之后再读时钟：先读 now 时，查询期间（或同一毫秒内）刚写入的核验会被误判为「未来」而拒绝。
         long now = System.currentTimeMillis();
-        return context.service("bilibili-triple", BilibiliTripleApi.class).flatMap(api -> api.evidence(userId))
+        return found
                 .filter(e -> userId != null && userId.equals(e.userId()) && e.verifiedAt() > 0
                         && e.verifiedAt() <= now && now < e.expiresAt()
                         && e.mid() != null && !e.mid().isBlank() && e.bvid() != null && !e.bvid().isBlank())
