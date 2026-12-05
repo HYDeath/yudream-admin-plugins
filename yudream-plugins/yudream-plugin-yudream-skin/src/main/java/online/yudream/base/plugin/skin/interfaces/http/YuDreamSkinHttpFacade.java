@@ -160,15 +160,33 @@ public class YuDreamSkinHttpFacade {
             data.put("premium", state.premium());
             data.put("reason", state.reason() == null ? "" : state.reason());
             return PluginHttpResponse.ok(data);
+        } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
+            return notFound(missing);
         } catch (IllegalArgumentException | IllegalStateException error) {
             return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", error.getMessage()));
         }
     }
 
-    /** 角色名释放被守卫拒绝时返回 409/503 与中文原因，而不是笼统的 500。 */
+    /** 角色不存在统一返回 404。 */
+    private static PluginHttpResponse notFound(RuntimeException missing) {
+        return PluginHttpResponse.rawJson(404, Map.of("code", 404, "message", missing.getMessage()));
+    }
+
+    /** 按角色名操作：角色不存在返回 404。 */
+    private static PluginHttpResponse playerScoped(java.util.function.Supplier<PluginHttpResponse> action) {
+        try {
+            return action.get();
+        } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
+            return notFound(missing);
+        }
+    }
+
+    /** 角色名释放被守卫拒绝时返回 409/503 与中文原因，而不是笼统的 500；角色不存在返回 404。 */
     private static PluginHttpResponse releaseGuarded(java.util.function.Supplier<PluginHttpResponse> action) {
         try {
             return action.get();
+        } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
+            return notFound(missing);
         } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerReleaseBlockedException blocked) {
             Map<String, Object> error = new LinkedHashMap<>();
             error.put("code", blocked.code());
@@ -180,20 +198,21 @@ public class YuDreamSkinHttpFacade {
     public PluginHttpResponse assignTextures(PluginHttpRequest request) {
         String name = playerNameFromPath(request.path());
         AssignTextureRequest body = JsonSupport.read(request.body(), AssignTextureRequest.class);
-        return PluginHttpResponse.ok(appService.assignTextures(
+        return playerScoped(() -> PluginHttpResponse.ok(appService.assignTextures(
                 name,
                 assembler.toCmd(body)
-        ));
+        )));
     }
 
     public PluginHttpResponse assignMyTextures(PluginHttpRequest request) {
         String name = playerNameFromPath(request.path());
         AssignTextureRequest body = JsonSupport.read(request.body(), AssignTextureRequest.class);
-        return PluginHttpResponse.ok(appService.assignOwnTextures(
+        String owner = ownerId(request);
+        return playerScoped(() -> PluginHttpResponse.ok(appService.assignOwnTextures(
                 name,
-                ownerId(request),
+                owner,
                 assembler.toCmd(body)
-        ));
+        )));
     }
 
     public PluginHttpResponse saveMyDefaultPlayer(PluginHttpRequest request) {

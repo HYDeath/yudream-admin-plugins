@@ -38,7 +38,7 @@ import java.util.concurrent.CompletionStage;
 @PluginSpec(
         code = YuDreamSkinPlugin.CODE,
         name = "yudream-skin",
-        version = "1.7.4",
+        version = "1.7.5",
         description = "基于 YuDream 插件运行时实现的 Minecraft 皮肤站，支持角色、材质、衣柜、CustomSkinAPI、Blessing Skin 数据迁移与正版账号绑定。"
 )
 @PluginPermissions({

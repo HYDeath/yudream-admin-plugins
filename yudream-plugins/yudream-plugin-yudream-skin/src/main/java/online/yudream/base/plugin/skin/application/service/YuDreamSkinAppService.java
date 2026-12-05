@@ -96,7 +96,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     private SkinPlayer ownedPlayer(String playerName, String ownerId) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         if (ownerId == null || !ownerId.equals(player.ownerId())) {
             throw new IllegalArgumentException("只能管理自己的角色");
         }
@@ -179,7 +179,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
     public SkinPlayer setDefaultPlayer(String ownerId, DefaultPlayerSaveCmd cmd) {
         String userId = requireText(ownerId, "用户不能为空");
         SkinPlayer player = repository.findPlayerByName(requireText(cmd.name(), "角色名不能为空"))
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + cmd.name()));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(cmd.name()));
         if (!userId.equals(player.ownerId())) {
             throw new IllegalArgumentException("只能设置自己的角色为默认角色");
         }
@@ -245,7 +245,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public SkinPlayer assignTextures(String playerName, AssignTextureCmd cmd) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         assertMutablePlayer(player);
         String skinHash = blankToNull(cmd.skinHash());
         String capeHash = blankToNull(cmd.capeHash());
@@ -260,7 +260,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public SkinPlayer assignOwnTextures(String playerName, String ownerId, AssignTextureCmd cmd) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         String userId = requireText(ownerId, "用户不能为空");
         if (!player.ownerId().equals(userId)) {
             throw new IllegalArgumentException("只能操作自己的角色");
@@ -279,7 +279,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public SkinPlayer renamePlayer(String playerName, RenamePlayerCmd cmd) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         if (SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())) {
             throw new IllegalArgumentException("正版角色名由 Microsoft Java 版资料维护，不能手动修改");
         }
@@ -297,7 +297,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public SkinPlayer renameOwnPlayer(String playerName, String ownerId, RenamePlayerCmd cmd) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         if (!player.ownerId().equals(requireText(ownerId, "用户不能为空"))) {
             throw new IllegalArgumentException("只能操作自己的角色");
         }
@@ -306,7 +306,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public void deletePlayer(String playerName) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         if (SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())) {
             throw new IllegalArgumentException("请先解除正版绑定，不能直接删除正版角色");
         }
@@ -319,7 +319,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public void deleteOwnPlayer(String playerName, String ownerId) {
         SkinPlayer player = repository.findPlayerByName(playerName)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + playerName));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(playerName));
         String userId = requireText(ownerId, "用户不能为空");
         if (!player.ownerId().equals(userId)) {
             throw new IllegalArgumentException("只能操作自己的角色");
@@ -681,7 +681,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
     @Override
     public void setProfileTexture(String uuid, String textureType, String textureHash) {
         SkinPlayer player = repository.findPlayerByUuid(uuid)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + uuid));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(uuid));
         assertMutablePlayer(player);
         SkinTexture texture = requireTexture(textureHash);
         if ("cape".equalsIgnoreCase(textureType)) {
@@ -694,7 +694,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
     @Override
     public void clearProfileTexture(String uuid, String textureType) {
         SkinPlayer player = repository.findPlayerByUuid(uuid)
-                .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + uuid));
+                .orElseThrow(() -> new SkinPlayerNotFoundException(uuid));
         assertMutablePlayer(player);
         if ("cape".equalsIgnoreCase(textureType)) {
             repository.savePlayer(player.withTextures(player.skinHash(), null));
