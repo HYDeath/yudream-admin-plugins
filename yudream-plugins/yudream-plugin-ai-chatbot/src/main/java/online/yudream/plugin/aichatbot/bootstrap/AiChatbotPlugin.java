@@ -28,7 +28,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-@PluginSpec(code = AiChatbotPlugin.CODE, name = "ai-chatbot", version = "2.12.1", description = "共享群聊上下文、角色生活状态与自然参与。")
+@PluginSpec(code = AiChatbotPlugin.CODE, name = "ai-chatbot", version = "2.12.3", description = "共享群聊上下文、角色生活状态与自然参与。")
 @PluginPermissions({@PluginPermission(code = AiChatbotPlugin.USE_PERMISSION, name = "使用 AI 群聊", module = "平台插件", description = "@机器人进行 AI 对话"), @PluginPermission(code = AiChatbotPlugin.MANAGE_PERMISSION, name = "管理 AI 群聊", module = "平台插件", description = "管理群聊机器人策略")})
 @PluginFrontend(moduleName = "aiChatbot", menuTitle = "AI 群聊机器人", menuIcon = "i-ri:robot-2-line", menuSort = 65, styles = {"style.css"}, routes = {
         @PluginRoute(path = "/platform/plugins/ai-chatbot/admin/settings", name = "platform-plugin-ai-chatbot-settings", title = "群聊配置", icon = "i-ri:settings-3-line", component = "ai-chatbot/Settings", permission = AiChatbotPlugin.MANAGE_PERMISSION, sort = 10),

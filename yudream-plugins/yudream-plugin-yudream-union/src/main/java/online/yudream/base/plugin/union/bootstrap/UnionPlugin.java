@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 @PluginSpec(
         code = UnionPlugin.CODE,
         name = "YD 联合认证",
-        version = "0.1.0",
+        version = "0.5.2",
         description = "去中心化联合认证：受信站点互信注册、跨站 join 断言验签与角色名联合封禁。"
 )
 @PluginPermissions({

@@ -3,7 +3,7 @@ displayName: AI 群聊助手
 description: 为 QQ 群提供角色生活状态、长期知识记忆、对象关系与向量检索、内置热梗采集、图片识别和受控 AI 对话。
 icon: i-ri:robot-2-line
 main: online.yudream.plugin.aichatbot.bootstrap.AiChatbotPlugin
-version: 2.12.2
+version: 2.12.3
 menu:
   # 一级共享分类，见宿主 docs/plugin-system/specification.md 第 10 节
   category: social

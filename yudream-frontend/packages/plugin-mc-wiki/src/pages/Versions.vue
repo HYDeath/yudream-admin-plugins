@@ -175,8 +175,8 @@ onMounted(() => {
               </span>
               <!-- 覆盖情况：mc-assets 只有约 1686 张物品图，图鉴条目多于该数时必然有部分只能显示文字占位 -->
               <span v-if="model.renderMeta?.updated" class="text-xs text-secondary-foreground/60">
-                <template v-if="(model.renderMeta.catalogTotal ?? 0) > 0">
-                  渲染覆盖：当前图鉴 {{ model.renderMeta.catalogTotal }} 条中 {{ (model.renderMeta.catalogTotal ?? 0) - (model.renderMeta.uncovered ?? 0) }} 条有渲染图，
+                <template v-if="(model.renderMeta.publishedItems ?? 0) > 0">
+                  渲染覆盖：当前图鉴 {{ model.renderMeta.publishedItems }} 条中 {{ (model.renderMeta.publishedItems ?? 0) - (model.renderMeta.uncovered ?? 0) }} 条有渲染图，
                   {{ model.renderMeta.uncovered }} 条仅有文字占位（上游渲染来源未收录这些 id，属正常缺口）
                 </template>
                 <template v-else>渲染覆盖：更新时尚未发布任何版本，未统计图鉴覆盖情况，发布后可重新更新以生成统计。</template>
