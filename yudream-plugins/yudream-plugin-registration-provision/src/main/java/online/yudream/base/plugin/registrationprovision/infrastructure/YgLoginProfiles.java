@@ -416,9 +416,12 @@ public final class YgLoginProfiles {
     }
 
     public void changePassword(String owner, String name, String oldPassword, String newPassword) {
-        if (oldPassword.isEmpty() || oldPassword.length() > 128 || newPassword.length() < 8 || newPassword.length() > 128)
-            throw new IllegalArgumentException("请输入当前游戏密码，以及 8 到 128 位新游戏密码");
-        if (oldPassword.equals(newPassword)) throw new IllegalArgumentException("新密码与当前密码相同");
+        // The caller is already an authenticated site session that owns this role, so the current
+        // password is optional: when supplied it is still checked, when blank it is skipped.
+        if (oldPassword == null) oldPassword = "";
+        if (oldPassword.length() > 128 || newPassword.length() < 8 || newPassword.length() > 128)
+            throw new IllegalArgumentException("请输入 8 到 128 位新游戏密码");
+        if (!oldPassword.isEmpty() && oldPassword.equals(newPassword)) throw new IllegalArgumentException("新密码与当前密码相同");
         try (var db = connect()) {
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             db.setAutoCommit(false);
@@ -434,7 +437,8 @@ public final class YgLoginProfiles {
                     stored = rows.getString(2);
                     if (rows.next()) throw new IllegalStateException("角色归属有冲突，请联系管理员");
                 }
-                if (!matches(oldPassword, stored)) throw new IllegalArgumentException("当前游戏密码错误");
+                if (!oldPassword.isEmpty() && !matches(oldPassword, stored)) throw new IllegalArgumentException("当前游戏密码错误");
+                if (oldPassword.isEmpty() && matches(newPassword, stored)) throw new IllegalArgumentException("新密码与当前密码相同");
                 try (var update = db.prepareStatement("UPDATE user_profiles SET hashedPassword=? WHERE uniqueId=? AND hashedPassword=?")) {
                     update.setString(1, hash(newPassword));
                     update.setString(2, uuid);
