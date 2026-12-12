@@ -100,7 +100,7 @@ public class YmclBundlesController {
 
     /** 管理端 bundle 注册清单：全量翻页聚合（文档存储单页 200 上限）。 */
     @PluginHttpEndpoint(method = "GET", path = "/v1/admin/bundles",
-            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
     public PluginHttpResponse listBundles(PluginHttpRequest request) {
         List<Map<String, Object>> bundles = new ArrayList<>();
         int page = 1;

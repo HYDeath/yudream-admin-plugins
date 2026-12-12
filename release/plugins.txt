@@ -1,2 +1,2 @@
-# YMCL 适配器 0.21.2：修复域首页大视频上传内存溢出
+# YMCL 适配器 0.23.1：支持仅限 QQ 登录和官网回调分流
 yudream-plugin-ymcl-adapter

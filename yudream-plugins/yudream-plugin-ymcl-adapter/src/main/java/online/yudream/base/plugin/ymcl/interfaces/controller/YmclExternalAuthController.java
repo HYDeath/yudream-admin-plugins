@@ -19,15 +19,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
  * YAP 第三方登录桥：把宿主 `/api/external-login/**` 聚合为启动器可轮询的
  * begin/poll 流。begin 生成 flow 并返回宿主 authorize URL；用户在浏览器完成
- * 第三方授权后，提供方回调应落在本插件 landing 端点（管理员将 provider 的
- * callback URL 配置为 `{origin}/api/plugins/ymcl-adapter/v1/auth/external/landing`，
- * 该地址同时服务站点网页登录：state 不在 flow 库时 302 转交网页端回调页），
+ * 第三方授权后，站点回调页通过 flow-owner 确认归属再转给 landing。
+ * 兼容提供方直接回调 landing 的站点：未知 state 转回网页回调页。
  * landing 调宿主 callback 换取会话后写入 flow，启动器 poll 即可完成登录。
  */
 public class YmclExternalAuthController {
@@ -54,36 +52,35 @@ public class YmclExternalAuthController {
     public PluginHttpResponse providers(PluginHttpRequest request) {
         String origin = capabilities.resolveEffectiveOrigin(request);
         try {
+            if (capabilities.qqOnly()) {
+                JsonNode status = getJson(origin + "/api/external-login/qq-oauth/status").path("data");
+                if (!status.isBoolean()) throw new IllegalStateException("QQ 登录状态格式错误");
+                return PluginHttpResponse.rawJson(200, Map.of("providers", status.booleanValue()
+                        ? List.of(Map.of("code", "qq-oauth", "name", "QQ", "types", List.of("oauth2"))) : List.of()));
+            }
             JsonNode data = getJson(origin + "/api/external-login/providers");
             List<Map<String, Object>> providers = new ArrayList<>();
             JsonNode list = data.path("data").isArray() ? data.get("data") : data.path("providers");
             if (list.isArray()) {
                 for (JsonNode node : list) {
-                    if (node.path("enabled").asBoolean(true) == false) {
+                    if (!node.path("enabled").asBoolean(true)) {
                         continue;
                     }
-            String code = text(node, "code");
-            if (code == null || code.isBlank()) {
-                continue;
-            }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("code", code);
-            item.put("name", text(node, "name") == null ? code : text(node, "name"));
-            List<String> types = splitTypes(text(node, "supportedTypes"));
-            if (!types.isEmpty()) {
-                item.put("types", types);
-            }
-            // 插件 SPI 提供方（CAS/OIDC/OAuth2 等）自带图标；DB 提供方多为 null
-            String icon = text(node, "icon");
-            if (icon != null && !icon.isBlank()) {
-                item.put("icon", icon);
-            }
-            providers.add(item);
+                    String code = text(node, "code");
+                    if (code == null || code.isBlank()) continue;
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("code", code);
+                    item.put("name", text(node, "name") == null ? code : text(node, "name"));
+                    List<String> types = splitTypes(text(node, "supportedTypes"));
+                    if (!types.isEmpty()) item.put("types", types);
+                    String icon = text(node, "icon");
+                    if (icon != null && !icon.isBlank()) item.put("icon", icon);
+                    providers.add(item);
                 }
             }
             return PluginHttpResponse.rawJson(200, Map.of("providers", providers));
         } catch (Exception error) {
-            return badRequest(502, "providers_unavailable", "无法读取第三方登录提供方：" + error.getMessage());
+            return badRequest(502, "providers_unavailable", "暂时无法读取第三方登录方式，请稍后重试。");
         }
     }
 
@@ -98,6 +95,12 @@ public class YmclExternalAuthController {
             return badRequest(400, "invalid_provider", "provider is required");
         }
         String type = firstQuery(request, "type");
+        if (capabilities.qqOnly()) {
+            if (!"qq-oauth".equals(provider) || (type != null && !type.isBlank() && !"oauth2".equals(type))) {
+                return badRequest(400, "invalid_provider", "此站点仅支持 QQ 登录");
+            }
+            type = "oauth2";
+        }
         if (type == null || type.isBlank()) {
             try {
                 type = defaultType(origin, provider);
@@ -119,26 +122,31 @@ public class YmclExternalAuthController {
             if (authorizationUrl == null || authorizationUrl.isBlank()) {
                 return badRequest(502, "authorize_failed", "宿主未返回第三方授权地址");
             }
-            String flowId = UUID.randomUUID().toString().replace("-", "");
             String hostState = text(data, "state");
+            if (hostState == null || hostState.isBlank()) {
+                return badRequest(502, "authorize_failed", "授权响应缺少登录状态，请重试。");
+            }
+            String flowId = UUID.randomUUID().toString().replace("-", "");
             Map<String, Object> flow = new LinkedHashMap<>();
             flow.put("id", flowId);
             flow.put("provider", provider);
             flow.put("type", type);
             flow.put("status", "pending");
             flow.put("createdAt", Instant.now().toEpochMilli());
+            flow.put("state", hostState);
             documents.save(FLOW_COLLECTION, flowId, flow);
-            if (hostState != null && !hostState.isBlank()) {
-                Map<String, Object> index = new LinkedHashMap<>();
-                index.put("flowId", flowId);
-                documents.save(FLOW_COLLECTION, "state:" + hostState, index);
+            try {
+                documents.save(FLOW_COLLECTION, "state:" + hostState, Map.of("flowId", flowId));
+            } catch (RuntimeException e) {
+                documents.delete(FLOW_COLLECTION, flowId);
+                throw e;
             }
-            return PluginHttpResponse.rawJson(200, Map.of(
+            return privateJson(Map.of(
                     "flow_id", flowId,
                     "authorize_url", authorizationUrl
             ));
         } catch (Exception error) {
-            return badRequest(502, "authorize_failed", "开始第三方登录失败：" + error.getMessage());
+            return badRequest(502, "authorize_failed", "暂时无法发起授权，请稍后重试。");
         }
     }
 
@@ -146,21 +154,14 @@ public class YmclExternalAuthController {
     // GET /v1/auth/external/{provider}/poll?flowId= — 轮询登录结果
     // ------------------------------------------------------------------
     @PluginHttpEndpoint(method = "GET", path = "/v1/auth/external/{provider}/poll", wrapResult = false)
-    public PluginHttpResponse poll(PluginHttpRequest request) {
+    public synchronized PluginHttpResponse poll(PluginHttpRequest request) {
         String flowId = firstQuery(request, "flowId");
         if (flowId == null || flowId.isBlank()) {
             return badRequest(400, "invalid_flow", "flowId is required");
         }
-        Optional<Map<String, Object>> stored = documents.findById(FLOW_COLLECTION, flowId);
-        if (stored.isEmpty()) {
-            return PluginHttpResponse.rawJson(200, Map.of("status", "expired"));
-        }
-        Map<String, Object> flow = stored.get();
-        long createdAt = flow.get("createdAt") instanceof Number number
-                ? number.longValue() : 0L;
-        if (createdAt > 0 && Instant.now().toEpochMilli() - createdAt > FLOW_TTL_SECONDS * 1000L) {
-            documents.delete(FLOW_COLLECTION, flowId);
-            return PluginHttpResponse.rawJson(200, Map.of("status", "expired"));
+        Map<String, Object> flow = activeFlow(flowId);
+        if (flow == null || !flow.get("provider").equals(segment(request.path(), 4)) || !allowed(flow)) {
+            return privateJson(Map.of("status", "expired"));
         }
         String status = String.valueOf(flow.getOrDefault("status", "pending"));
         Map<String, Object> body = new LinkedHashMap<>();
@@ -177,7 +178,10 @@ public class YmclExternalAuthController {
         if ("error".equals(status)) {
             body.put("message", flow.get("message"));
         }
-        return PluginHttpResponse.rawJson(200, body);
+        if (!"pending".equals(status)) {
+            documents.delete(FLOW_COLLECTION, flowId);
+        }
+        return privateJson(body);
     }
 
     // ------------------------------------------------------------------
@@ -194,7 +198,8 @@ public class YmclExternalAuthController {
         if (state == null || state.isBlank()) {
             return badRequest(400, "invalid_state", "state is required");
         }
-        return PluginHttpResponse.rawJson(200, Map.of("owned", findFlowIdByState(state) != null));
+        Map<String, Object> flow = pendingFlow(state, false);
+        return privateJson(Map.of("owned", flow != null && allowed(flow)));
     }
 
     // ------------------------------------------------------------------
@@ -212,9 +217,17 @@ public class YmclExternalAuthController {
             return html(400, "第三方登录回调缺少 code/ticket 或 state 参数。");
         }
         String origin = capabilities.resolveEffectiveOrigin(request);
+        Map<String, Object> flow = pendingFlow(state, true);
+        if (flow == null) {
+            if (capabilities.qqOnly()) return html(410, "授权已失效，请回到启动器重新登录。");
+            return redirect(origin + "/external-login/callback" + queryString(request));
+        }
+        String flowId = (String) flow.get("id");
         try {
+            if (!allowed(flow)) return html(400, "此站点仅支持 QQ 登录，请重新发起授权。");
+            boolean qqFlow = "qq-oauth".equals(flow.get("provider")) && capabilities.qqOnly();
             StringBuilder url = new StringBuilder(origin)
-                    .append("/api/external-login/callback?state=")
+                    .append(qqFlow ? "/api/external-login/qq-oauth/oauth2/callback?state=" : "/api/external-login/callback?state=")
                     .append(URLEncoder.encode(state, StandardCharsets.UTF_8))
                     .append("&code=")
                     .append(URLEncoder.encode(credential, StandardCharsets.UTF_8));
@@ -227,25 +240,13 @@ public class YmclExternalAuthController {
             JsonNode response = getJson(url.toString());
             JsonNode data = response.path("data");
             String outcome = text(data, "outcome");
-            // 宿主按 state 关联 flow：state 即我们 begin 时由宿主 authorize 生成的
-            // 随机串；这里用 state 反查最近的 pending flow（state 不会回传 flowId，
-            // 因此落盘时同步保存 state）。
-            String flowId = findFlowIdByState(state);
-            if (flowId == null) {
-                // 非启动器发起的回调（站点网页登录等）：state 不在本插件 flow
-                // 库，原样转交网页端回调页，由其完成浏览器侧会话建立。
-                // 管理员把 provider 的 callback URL 统一配到本 landing 即可，
-                // 网页端与启动器两条链路共用这一个回调地址。
-                return redirect(origin + "/external-login/callback" + queryString(request));
-            }
-            Map<String, Object> flow = documents.findById(FLOW_COLLECTION, flowId).orElse(null);
-            if (flow == null) {
-                return html(404, "登录会话已过期，请回到启动器重新发起第三方登录。");
-            }
             if ("LOGIN".equalsIgnoreCase(outcome)) {
                 JsonNode session = data.path("session");
+                String token = text(session, "token");
+                if (token == null || token.isBlank()) token = text(session, "accessToken");
+                if (token == null || token.isBlank()) throw new IllegalStateException("Missing session");
                 flow.put("status", "completed");
-                flow.put("access_token", text(session, "token") == null ? text(session, "accessToken") : text(session, "token"));
+                flow.put("access_token", token);
                 flow.put("refresh_token", text(session, "refreshToken") == null ? text(session, "refresh_token") : text(session, "refreshToken"));
                 flow.put("expires_in", session.path("expiresIn").isMissingNode()
                         ? session.path("expires_in").asLong(86400)
@@ -258,6 +259,11 @@ public class YmclExternalAuthController {
             }
             if ("BIND_REQUIRED".equalsIgnoreCase(outcome)) {
                 flow.put("status", "bind_required");
+                if (qqFlow) {
+                    flow.put("message", "请先在官网使用 QQ 登录并完成入服申请，再回到启动器登录。");
+                    documents.save(FLOW_COLLECTION, flowId, flow);
+                    return redirect("/login.html");
+                }
                 flow.put("claim_token", text(data, "bindingToken") == null ? text(data, "binding_token") : text(data, "bindingToken"));
                 flow.put("message", "该第三方账号尚未绑定域账号，请先在站点完成绑定后重试");
                 documents.save(FLOW_COLLECTION, flowId, flow);
@@ -277,29 +283,73 @@ public class YmclExternalAuthController {
                 return htmlWithLauncherRedirect(200,
                         "绑定已完成，请回到启动器重新发起第三方登录。", "landing?status=bound");
             }
-            flow.put("status", "error");
-            flow.put("message", "第三方登录结果未知：" + outcome);
-            documents.save(FLOW_COLLECTION, flowId, flow);
-            return htmlWithLauncherRedirect(502, "第三方登录结果未知：" + outcome, null);
+            return failedLogin(flowId, flow);
         } catch (Exception error) {
-            return html(502, "第三方登录回调处理失败：" + error.getMessage());
+            return failedLogin(flowId, flow);
         }
     }
 
-    /**
-     * begin 调宿主 authorize 时保存 state → flowId，landing 回跳时按 state 反查。
-     * 宿主 authorize 响应里的 state 由宿主生成。
-     */
-    private String findFlowIdByState(String state) {
-        // documents 列表接口未在 SPI 暴露全表扫描；采用「state 即索引键」策略：
-        // begin 时另存一份 state 文档。
-        return documents.findById(FLOW_COLLECTION, "state:" + state)
-                .map(doc -> String.valueOf(doc.get("flowId")))
-                .orElse(null);
+    private boolean allowed(Map<String, Object> flow) {
+        return !capabilities.qqOnly() || ("qq-oauth".equals(flow.get("provider")) && "oauth2".equals(flow.get("type")));
     }
 
-    // begin 需要把宿主返回的 state 与 flow 绑定；覆写 begin 里的保存逻辑。
-    // 上面 begin 已保存 flow，这里在 begin 成功后由 landing 使用。
+    private Map<String, Object> activeFlow(String id) {
+        if (id == null || !id.matches("[0-9a-f]{32}")) return null;
+        Map<String, Object> flow = documents.findById(FLOW_COLLECTION, id).orElse(null);
+        if (flow == null || !id.equals(flow.get("id")) || flow.get("provider") == null) return null;
+        if (!expired(flow)) return flow;
+        deleteFlow(id, flow);
+        return null;
+    }
+
+    private static boolean expired(Map<String, Object> flow) {
+        long created = MAPPER.valueToTree(flow.get("createdAt")).asLong(0L);
+        return created <= 0L || System.currentTimeMillis() - created > FLOW_TTL_SECONDS * 1000L;
+    }
+
+    private void deleteFlow(String id, Map<String, Object> flow) {
+        documents.delete(FLOW_COLLECTION, id);
+        if (flow.get("state") != null) documents.delete(FLOW_COLLECTION, "state:" + flow.get("state"));
+    }
+
+    /** 关闭启动器后不会再有轮询。倒序分页回收无人领取的授权结果和索引。 */
+    public void clearExpiredFlows() {
+        try {
+            int size = 100;
+            int pages = (int) Math.ceilDiv(documents.count(FLOW_COLLECTION), size);
+            for (int page = pages; page > 0; page--) {
+                for (var item : documents.findAll(FLOW_COLLECTION, page, size)) {
+                    if (item.get("id") instanceof String id && item.containsKey("createdAt") && expired(item)) {
+                        deleteFlow(id, item);
+                    }
+                }
+            }
+        } catch (RuntimeException error) {
+            System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING, "登录会话清理失败，将在下一轮重试");
+        }
+    }
+
+    // 消费索引后再请求上游，重复回跳不能覆盖已经成功的结果。
+    private synchronized Map<String, Object> pendingFlow(String state, boolean consume) {
+        String key = "state:" + state;
+        String id = documents.findById(FLOW_COLLECTION, key).map(doc -> (String) doc.get("flowId")).orElse(null);
+        if (id == null) return null;
+        Map<String, Object> flow = activeFlow(id);
+        if (consume || flow == null) documents.delete(FLOW_COLLECTION, key);
+        if (flow == null || !"pending".equals(flow.get("status"))) return null;
+        return flow;
+    }
+
+    private PluginHttpResponse failedLogin(String id, Map<String, Object> flow) {
+        String message = "授权未完成，请回到启动器重新登录。";
+        documents.save(FLOW_COLLECTION, id, Map.of("id", id, "provider", flow.get("provider"),
+                "type", flow.get("type"), "createdAt", flow.get("createdAt"), "status", "error", "message", message));
+        return html(502, message);
+    }
+
+    private static PluginHttpResponse privateJson(Map<String, Object> body) {
+        return new PluginHttpResponse(200, Map.of("Cache-Control", "no-store"), "application/json", body, false);
+    }
 
     /**
      * 宿主 authorize 路由的 {type} 是必填路径段，空缺时取该提供方
@@ -348,7 +398,7 @@ public class YmclExternalAuthController {
         HttpResponse<String> response = HTTP.send(httpRequest, HttpResponse.BodyHandlers.ofString());
         String body = response.body() == null ? "" : response.body();
         if (response.statusCode() / 100 != 2) {
-            throw new IllegalStateException("HTTP " + response.statusCode() + ": " + body);
+            throw new IllegalStateException("HTTP " + response.statusCode());
         }
         return MAPPER.readTree(body);
     }
@@ -381,7 +431,7 @@ public class YmclExternalAuthController {
     }
 
     private static PluginHttpResponse redirect(String location) {
-        return new PluginHttpResponse(302, Map.of("Location", location),
+        return new PluginHttpResponse(302, Map.of("Location", location, "Cache-Control", "no-store", "Referrer-Policy", "no-referrer"),
                 "text/html; charset=utf-8", "", false);
     }
 
@@ -438,6 +488,7 @@ public class YmclExternalAuthController {
                 + "<h1 style=\"font-size:1.25rem;margin:0 0 1rem\">YMCL 启动器</h1>"
                 + "<p style=\"margin:0;line-height:1.6\">" + escaped + "</p>" + button
                 + "</main>" + script + "</body></html>";
-        return new PluginHttpResponse(status, Map.of(), "text/html; charset=utf-8", html, false);
+        return new PluginHttpResponse(status, Map.of("Cache-Control", "no-store", "Referrer-Policy", "no-referrer"),
+                "text/html; charset=utf-8", html, false);
     }
 }

@@ -71,16 +71,18 @@ public class YmclCapabilitiesController {
 
         List<Map<String, Object>> methods = new ArrayList<>();
         // 管理员可在「概览 → 域身份」关闭启动器账号密码登录；此时只宣告网页授权与第三方登录。
-        if (passwordLoginEnabled(documents.findById(DOMAIN_CONFIG_COLLECTION, DOMAIN_CONFIG_DOC).orElse(null))) {
+        Map<String, Object> config = documents.findById(DOMAIN_CONFIG_COLLECTION, DOMAIN_CONFIG_DOC).orElse(Map.of());
+        boolean qqOnly = Boolean.TRUE.equals(config.get("qq_only"));
+        if (!qqOnly && passwordLoginEnabled(config)) {
             methods.add(passwordMethod(origin));
         }
-        methods.add(oauthWebMethod(origin));
+        if (!qqOnly) methods.add(oauthWebMethod(origin));
         methods.add(externalMethod(origin));
 
         Map<String, Object> auth = new LinkedHashMap<>();
         auth.put("required", true);
         auth.put("methods", methods);
-        auth.put("registration", registrationSection(origin));
+        auth.put("registration", qqOnly ? Map.of("enabled", false) : registrationSection(origin));
 
         List<String> capabilities = new ArrayList<>();
         boolean payloadP2p = false;
@@ -163,6 +165,11 @@ public class YmclCapabilitiesController {
     /** 未配置或非显式 false 时视为开启（兼容旧配置与旧管理端）。 */
     static boolean passwordLoginEnabled(Map<String, Object> config) {
         return config == null || !Boolean.FALSE.equals(config.get("password_login"));
+    }
+
+    boolean qqOnly() {
+        return documents.findById(DOMAIN_CONFIG_COLLECTION, DOMAIN_CONFIG_DOC)
+                .map(config -> Boolean.TRUE.equals(config.get("qq_only"))).orElse(false);
     }
 
     private static String str(Object value) {

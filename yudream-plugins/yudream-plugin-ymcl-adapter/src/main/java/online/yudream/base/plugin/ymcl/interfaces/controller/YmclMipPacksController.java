@@ -635,7 +635,7 @@ public class YmclMipPacksController {
      * path 可选，用于识别类型与展示文件名；image 直接复用公共 CAS 下发地址。
      */
     @PluginHttpEndpoint(method = "GET", path = "/v1/admin/cas/{sha512}/preview",
-            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+            permission = YmclAdapterPlugin.PUBLISH_PERMISSION)
     public PluginHttpResponse previewObject(PluginHttpRequest request) {
         String sha512 = PathSegments.segment(request.path(), 3);
         if (sha512 == null || sha512.isBlank()) {

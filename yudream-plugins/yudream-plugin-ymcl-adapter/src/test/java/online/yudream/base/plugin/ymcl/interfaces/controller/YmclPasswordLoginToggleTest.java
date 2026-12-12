@@ -47,6 +47,17 @@ class YmclPasswordLoginToggleTest {
     }
 
     @Test
+    void qqOnlySurvivesLegacySavesAndDisablesRegistration() {
+        putDomain("{\"name\":\"瑶光天工\",\"qq_only\":true}");
+        putDomain("{\"name\":\"新版名称\"}");
+        assertEquals(List.of("external"), methodTypes());
+        var auth = (Map<?, ?>) capabilities.buildCapabilities("https://yg.example").get("auth");
+        assertEquals(Map.of("enabled", false), auth.get("registration"));
+        putDomain("{\"name\":\"瑶光天工\",\"qq_only\":false}");
+        assertEquals(List.of("password", "oauth-web", "external"), methodTypes());
+    }
+
+    @Test
     void passwordLoginIsAdvertisedByDefault() {
         assertEquals(List.of("password", "oauth-web", "external"), methodTypes());
         assertEquals(true, storedFlag());

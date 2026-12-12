@@ -6,6 +6,7 @@ export interface DomainConfig {
   logo_url?: string | null
   /** 启动器是否允许账号密码登录（默认开启）。 */
   password_login?: boolean
+  qq_only?: boolean
   updatedAt?: string | null
 }
 

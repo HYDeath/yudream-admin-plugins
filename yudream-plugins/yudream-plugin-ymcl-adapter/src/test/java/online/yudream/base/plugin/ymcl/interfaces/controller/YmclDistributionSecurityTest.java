@@ -1,8 +1,10 @@
 package online.yudream.base.plugin.ymcl.interfaces.controller;
 
+import online.yudream.base.plugin.spi.annotation.PluginHttpEndpoint;
 import online.yudream.base.plugin.spi.http.*;
 import online.yudream.base.plugin.spi.system.security.PluginPrincipal;
 import online.yudream.base.plugin.ymcl.application.service.*;
+import online.yudream.base.plugin.ymcl.bootstrap.YmclAdapterPlugin;
 import online.yudream.base.plugin.ymcl.support.YmclPdsTestSupport.Documents;
 import online.yudream.base.plugin.ymcl.support.YmclPdsTestSupport.FileStore;
 import org.junit.jupiter.api.Test;
@@ -23,6 +25,15 @@ class YmclDistributionSecurityTest {
     private final YmclMipPacksController controller = new YmclMipPacksController(files, documents, events,
             () -> YmclPdsMirrorService.disabled(documents, files), access);
     private final byte[] secret = "private-client-data".getBytes(StandardCharsets.UTF_8);
+
+    @Test
+    void adminBundleListAndFilePreviewRequirePublisherPermission() throws ReflectiveOperationException {
+        for (var method : List.of(
+                YmclBundlesController.class.getMethod("listBundles", PluginHttpRequest.class),
+                YmclMipPacksController.class.getMethod("previewObject", PluginHttpRequest.class))) {
+            assertEquals(YmclAdapterPlugin.PUBLISH_PERMISSION, method.getAnnotation(PluginHttpEndpoint.class).permission());
+        }
+    }
 
     @Test
     void protectsVersionsArchivesManifestsObjectsHeadRangesAndScopedDownloadGrants() throws Exception {

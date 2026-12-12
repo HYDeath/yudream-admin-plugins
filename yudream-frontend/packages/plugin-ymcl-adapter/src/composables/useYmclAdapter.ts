@@ -118,7 +118,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
 
   // ── 域身份配置 ────────────────────────────────────────────────────────
 
-  const domainForm = reactive<{ name: string, description: string, logo_url: string, password_login: boolean }>({ name: '', description: '', logo_url: '', password_login: true })
+  const domainForm = reactive({ name: '', description: '', logo_url: '', password_login: true, qq_only: false })
 
   async function loadDomainConfig() {
     await run(async () => {
@@ -127,6 +127,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
       domainForm.description = config.description || ''
       domainForm.logo_url = config.logo_url || ''
       domainForm.password_login = config.password_login !== false
+      domainForm.qq_only = config.qq_only === true
     })
   }
 
@@ -138,6 +139,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
         description: domainForm.description.trim(),
         logo_url: domainForm.logo_url.trim(),
         password_login: domainForm.password_login,
+        qq_only: domainForm.qq_only,
       })
       toast.success('域身份已保存')
       return true

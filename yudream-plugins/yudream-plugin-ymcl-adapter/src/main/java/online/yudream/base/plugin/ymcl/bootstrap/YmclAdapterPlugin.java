@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.22.3";
+	public static final String VERSION = "0.23.1";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -312,7 +312,12 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
                 documents, context.framework().users(), aggregator)));
         context.registerHttpController(new YmclBundlesController(files, documents, aggregator));
         context.registerHttpController(new YmclSkinWardrobeController(context, capabilitiesController));
-        context.registerHttpController(new YmclExternalAuthController(documents, capabilitiesController));
+        var externalAuth = new YmclExternalAuthController(documents, capabilitiesController);
+        context.registerHttpController(externalAuth);
+        var cleanup = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                Thread.ofPlatform().daemon().name("ymcl-login-cleanup").factory());
+        context.onDispose(cleanup::shutdownNow);
+        cleanup.scheduleWithFixedDelay(externalAuth::clearExpiredFlows, 1, 1, java.util.concurrent.TimeUnit.MINUTES);
 
         // 自主登记启动器公开 OAuth 客户端（幂等）：authMethod NONE，scope 随
         // 插件权限点自动合并更新；回调地址登记不带端口的回环地址，由宿主按
