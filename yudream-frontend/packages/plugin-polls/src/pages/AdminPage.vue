@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import type { PollsApi } from '../api/polls-api'
 import type { PollDetail, PollSummary } from '../types'
-import { YdButton, YdInput, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
+import { type TableColumn, YdModal, YdNumberField, YdSwitch, YdResponsiveTable, YdButton, YdInput, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
 import { onMounted, ref, watch } from 'vue'
 import { formatTime, fromDateTimeInput, hasEpoch, pollStatusMeta, toDateTimeInput, typeLabel } from '../utils'
+
+import PollActions from '../components/PollActions.vue'
+
+function sourceLabel(poll: PollSummary) {
+  return poll.sourceLabel || (poll.source === 'player' ? '玩家投票' : '官方')
+}
 
 const props = defineProps<{ model: { api: PollsApi } }>()
 const api = props.model.api
@@ -14,6 +20,15 @@ const saving = ref(false)
 const keyword = ref('')
 const statusFilter = ref('')
 const polls = ref<PollSummary[]>([])
+const columns: TableColumn<PollSummary>[] = [
+  { accessorKey: 'title', header: '标题' },
+  { id: 'type', header: '类型' },
+  { id: 'status', header: '状态' },
+  { id: 'votes', header: '参与' },
+  { id: 'end', header: '截止' },
+  { id: 'source', header: '来源' },
+  { id: 'actions', header: '操作' },
+]
 const editing = ref<PollDetail | null>(null)
 const dialogOpen = ref(false)
 
@@ -191,45 +206,23 @@ onMounted(load)
     <div class="polls-card overflow-x-auto">
       <div v-if="loading" class="polls-empty">加载中…</div>
       <div v-else-if="polls.length === 0" class="polls-empty">暂无投票，点击「新建投票」创建第一个</div>
-      <table v-else class="polls-table">
-        <thead>
-          <tr>
-            <th>标题</th>
-            <th>类型</th>
-            <th>状态</th>
-            <th>参与</th>
-            <th>截止</th>
-            <th>来源</th>
-            <th>操作</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="poll in polls" :key="poll.id">
-            <td>{{ poll.title }}</td>
-            <td>{{ typeLabel(poll.type) }}</td>
-            <td>
-              <YdTag :variant="pollStatusMeta(poll.status).variant">{{ pollStatusMeta(poll.status).label }}</YdTag>
-            </td>
-            <td>{{ poll.participantCount }} 人 / {{ poll.totalVotes }} 票</td>
-            <td>{{ hasEpoch(poll.endAt) ? formatTime(poll.endAt) : '不限' }}</td>
-            <td>{{ poll.sourceLabel || (poll.source === 'player' ? '玩家投票' : '官方') }}</td>
-            <td class="flex flex-wrap gap-1">
-              <YdButton size="sm" variant="ghost" @click="openEdit(poll)">编辑</YdButton>
-              <YdButton v-if="poll.status !== 'closed'" size="sm" variant="ghost" @click="closePoll(poll)">结束</YdButton>
-              <YdButton v-else size="sm" variant="ghost" @click="reopenPoll(poll)">重开</YdButton>
-              <YdButton size="sm" variant="ghost" @click="removePoll(poll)">删除</YdButton>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      <YdResponsiveTable v-else :data="polls" :columns="columns" row-key="id">
+        <template #cell-type="{ row }">{{ typeLabel(row.original.type) }}</template>
+        <template #cell-status="{ row }"><YdTag :variant="pollStatusMeta(row.original.status).variant">{{ pollStatusMeta(row.original.status).label }}</YdTag></template>
+        <template #cell-votes="{ row }">{{ row.original.participantCount }} 人 / {{ row.original.totalVotes }} 票</template>
+        <template #cell-end="{ row }">{{ hasEpoch(row.original.endAt) ? formatTime(row.original.endAt) : '不限' }}</template>
+        <template #cell-source="{ row }">{{ sourceLabel(row.original) }}</template>
+        <template #cell-actions="{ row }"><PollActions :poll="row.original" @edit="openEdit" @close="closePoll" @reopen="reopenPoll" @remove="removePoll" /></template>
+        <template #card="{ row }">
+          <strong>{{ row.title }}</strong>
+          <p>{{ typeLabel(row.type) }} · {{ pollStatusMeta(row.status).label }} · {{ sourceLabel(row) }}</p>
+          <p>{{ row.participantCount }} 人 / {{ row.totalVotes }} 票 · 截止 {{ hasEpoch(row.endAt) ? formatTime(row.endAt) : '不限' }}</p>
+          <PollActions :poll="row" @edit="openEdit" @close="closePoll" @reopen="reopenPoll" @remove="removePoll" />
+        </template>
+      </YdResponsiveTable>
     </div>
 
-    <div v-if="dialogOpen" class="fixed inset-0 z-50 flex items-start justify-center overflow-auto bg-black/40 p-6" @click.self="dialogOpen = false">
-      <div class="polls-card w-full max-w-3xl">
-        <div class="mb-3 flex items-center justify-between">
-          <span class="polls-card-title">{{ editing ? '编辑投票' : '新建投票' }}</span>
-          <YdButton size="sm" variant="ghost" @click="dialogOpen = false">关闭</YdButton>
-        </div>
+    <YdModal v-model="dialogOpen" :title="editing ? '编辑投票' : '新建投票'" class="sm:max-w-3xl" :close-on-click-overlay="!saving">
         <div class="polls-form">
           <div class="polls-form-row">
             <span class="polls-form-label">标题</span>
@@ -252,8 +245,8 @@ onMounted(load)
           <div class="polls-form-row">
             <span class="polls-form-label">起止时间</span>
             <div class="polls-form-control flex flex-wrap gap-2">
-              <input v-model="form.startAt" type="datetime-local" class="rounded-md border px-3 py-2 text-sm">
-              <input v-model="form.endAt" type="datetime-local" class="rounded-md border px-3 py-2 text-sm">
+              <YdInput v-model="form.startAt" type="datetime-local" />
+              <YdInput v-model="form.endAt" type="datetime-local" />
               <span class="polls-muted">留空表示立即开始 / 不限结束</span>
             </div>
           </div>
@@ -273,27 +266,26 @@ onMounted(load)
           <div class="polls-form-row">
             <span class="polls-form-label">参与规则</span>
             <div class="polls-form-control flex flex-wrap items-center gap-4">
-              <label class="flex items-center gap-2 text-sm"><input v-model="form.allowRevote" type="checkbox">允许改票</label>
-              <label class="flex items-center gap-2 text-sm"><input v-model="form.showResultsBeforeEnd" type="checkbox">提前公开结果</label>
-              <label class="flex items-center gap-2 text-sm"><input v-model="form.showVoterNames" type="checkbox">公开投票人</label>
+              <label class="flex items-center gap-2 text-sm"><YdSwitch v-model="form.allowRevote" />允许改票</label>
+              <label class="flex items-center gap-2 text-sm"><YdSwitch v-model="form.showResultsBeforeEnd" />提前公开结果</label>
+              <label class="flex items-center gap-2 text-sm"><YdSwitch v-model="form.showVoterNames" />公开投票人</label>
               <label class="flex items-center gap-2 text-sm">
                 进服满
-                <input v-model.number="form.minServerDays" type="number" min="0" class="w-20 rounded-md border px-2 py-1">
+                <YdNumberField v-model="form.minServerDays" :min="0" class="w-28" />
                 天
               </label>
               <label class="flex items-center gap-2 text-sm">
                 最近
-                <input v-model.number="form.maxInactiveDays" type="number" min="0" class="w-20 rounded-md border px-2 py-1">
+                <YdNumberField v-model="form.maxInactiveDays" :min="0" class="w-28" />
                 天内活跃
               </label>
             </div>
           </div>
-          <div class="flex justify-end gap-2">
-            <YdButton variant="ghost" @click="dialogOpen = false">取消</YdButton>
-            <YdButton :loading="saving" @click="save">保存</YdButton>
-          </div>
         </div>
-      </div>
-    </div>
+        <template #footer>
+            <YdButton variant="ghost" :disabled="saving" @click="dialogOpen = false">取消</YdButton>
+            <YdButton :loading="saving" @click="save">保存</YdButton>
+        </template>
+    </YdModal>
   </div>
 </template>

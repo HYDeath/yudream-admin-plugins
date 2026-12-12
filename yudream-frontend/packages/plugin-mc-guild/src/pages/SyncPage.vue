@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { YdAlert, YdButton, YdCard, YdLoadingOverlay, YdPageHeader, YdPageMain, YdStat, YdStats } from '@yudream/components'
+import { YdTextarea, YdFilePicker, YdAlert, YdButton, YdCard, YdLoadingOverlay, YdPageHeader, YdPageMain, YdStat, YdStats } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { AdminOverview } from '../types'
 import { onMounted, ref } from 'vue'
@@ -43,9 +43,8 @@ async function pull() {
   }
 }
 
-async function onPickFile(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+async function onPickFile(files: File[]) {
+  const file = files[0]
   if (!file) {
     return
   }
@@ -61,7 +60,6 @@ async function onPickFile(event: Event) {
     await load()
   } finally {
     busy.value = ''
-    input.value = ''
   }
 }
 
@@ -132,10 +130,9 @@ onMounted(load)
               或包一层 <code>{"guilds": [...]}</code> 的对象。快照里不存在的公会被删除，但已上传的 LOGO 会保留。
             </p>
             <div class="mcg-toolbar__actions">
-              <label class="inline-flex items-center gap-2">
-                <input type="file" accept="application/json,.json" class="hidden" @change="onPickFile">
-                <YdButton :loading="busy === 'upload'">选择文件上传</YdButton>
-              </label>
+              <YdFilePicker accept="application/json,.json" label="选择文件上传" @select="onPickFile">
+                <template #default="{ open }"><YdButton @click="open" :loading="busy === 'upload'">选择文件上传</YdButton></template>
+              </YdFilePicker>
             </div>
           </div>
         </YdCard>
@@ -144,7 +141,7 @@ onMounted(load)
           <div class="mcg-section">
             <h3 class="mcg-section-title">接口推送</h3>
             <p class="mcg-hint">把导出 JSON 直接粘贴进来提交，等同于游戏侧把数据推到这个后台。</p>
-            <textarea
+            <YdTextarea
               v-model="pushJson"
               class="w-full min-h-32 rounded-lg border border-solid p-3 font-mono text-xs"
               placeholder='[{"id":"guild-1","name":"示例公会","level":5,"members":[{"uuid":"...","name":"Steve","rank":"owner"}]}]'

@@ -53,7 +53,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class PollsPlugin implements YuDreamPlugin {
     public static final String CODE = "polls";
-    public static final String VERSION = "0.1.2";
+    public static final String VERSION = "0.1.3";
     public static final String USE_PERMISSION = "plugin:polls:use";
     public static final String MANAGE_PERMISSION = "plugin:polls:manage";
 

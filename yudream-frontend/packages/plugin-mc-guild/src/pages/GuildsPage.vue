@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { YdButton, YdDrawer, YdInput, YdLoadingOverlay, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdSelect, YdTag } from '@yudream/components'
+import { YdAction, YdButton, YdDrawer, YdInput, YdLoadingOverlay, YdPageHeader, YdPageMain, YdPagination, YdResponsiveEnhancedTable, YdSelect, YdTag } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { TableColumn } from '@yudream/components'
 import type { GuildDetail, GuildMemberView, GuildSummary, OptionsView } from '../types'
@@ -119,15 +119,11 @@ onMounted(async () => {
       <YdLoadingOverlay :loading="loading">
         <div v-if="!records.length && !loading" class="mcg-hint">还没有公会数据：请管理员先在「数据同步」拉取或上传一份导出。</div>
         <div v-else class="mcg-grid">
-          <article
+          <YdAction
             v-for="guild in records"
             :key="guild.id"
             class="mcg-guild-card"
-            role="button"
-            tabindex="0"
             @click="openDetail(guild)"
-            @keydown.enter.prevent="openDetail(guild)"
-            @keydown.space.prevent="openDetail(guild)"
           >
             <div class="mcg-avatar">
               <img v-if="guild.hasLogo" :src="logoAssetUrl(props.sdk, guild.logoUrl)" :alt="`${guild.name} LOGO`" loading="lazy">
@@ -143,7 +139,7 @@ onMounted(async () => {
               </p>
               <p v-if="guild.slogan" class="mcg-meta">{{ guild.slogan }}</p>
             </div>
-          </article>
+          </YdAction>
         </div>
       </YdLoadingOverlay>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { YdAlert, YdButton, YdInput, YdLoadingOverlay, YdPageHeader, YdPageMain, YdTag } from '@yudream/components'
+import { YdFilePicker, YdAlert, YdButton, YdInput, YdLoadingOverlay, YdPageHeader, YdPageMain, YdTag } from '@yudream/components'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type { MyProfile } from '../types'
 import { computed, onMounted, ref } from 'vue'
@@ -58,9 +58,8 @@ async function submitBinding() {
   }
 }
 
-async function onPickLogo(event: Event) {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+async function onPickLogo(files: File[]) {
+  const file = files[0]
   if (!file) {
     return
   }
@@ -75,7 +74,6 @@ async function onPickLogo(event: Event) {
     error.value = e instanceof Error ? e.message : '上传失败'
   } finally {
     uploading.value = false
-    input.value = ''
   }
 }
 
@@ -143,16 +141,9 @@ onMounted(load)
             只有本公会成员（且已通过 UUID 绑定审核）可以上传。
           </p>
           <div class="mcg-logo-actions">
-            <label class="inline-flex items-center gap-2">
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                class="hidden"
-                :disabled="!bound || uploading"
-                @change="onPickLogo"
-              >
-              <YdButton type="primary" :disabled="!bound" :loading="uploading">选择图片上传</YdButton>
-            </label>
+            <YdFilePicker accept="image/png,image/jpeg,image/webp" label="选择图片上传" @select="onPickLogo">
+              <template #default="{ open }"><YdButton @click="open" type="primary" :disabled="!bound" :loading="uploading">选择图片上传</YdButton></template>
+            </YdFilePicker>
             <YdTag v-if="bound" color="green">已绑定，可上传</YdTag>
             <YdTag v-else color="orange">绑定待审核，暂不可上传</YdTag>
           </div>

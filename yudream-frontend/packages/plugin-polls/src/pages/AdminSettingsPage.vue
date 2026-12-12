@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PollsApi } from '../api/polls-api'
 import type { SettingField, SettingValues } from '../types'
-import { YdButton, YdInput, YdPageHeader, YdSwitch, YdTag, useYdToast } from '@yudream/components'
+import { YdNumberField, YdButton, YdInput, YdPageHeader, YdSwitch, YdTag, useYdToast } from '@yudream/components'
 import { computed, onMounted, ref } from 'vue'
 
 const props = defineProps<{ model: { api: PollsApi } }>()
@@ -109,15 +109,14 @@ onMounted(load)
                   {{ values[field.key] ? '已开启' : '已关闭' }}
                 </YdTag>
               </div>
-              <input
+              <YdNumberField
                 v-else-if="field.type === 'number'"
-                type="number"
                 class="w-32 rounded-md border px-3 py-2 text-sm"
                 :min="field.min"
                 :max="field.max"
-                :value="values[field.key]"
-                @input="setNumber(field, ($event.target as HTMLInputElement).value)"
-              >
+                :model-value="Number(values[field.key])"
+                @update:model-value="setNumber(field, String($event))"
+              />
               <YdInput
                 v-else-if="field.type === 'tags'"
                 :model-value="listText(field)"

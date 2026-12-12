@@ -92,6 +92,20 @@ plugin_release_maven_pl_args() {
 select_module_final_jar() {
   target_dir=$1
 
+  # A local target can still contain an older release. Prefer the version being built.
+  module_dir=$(dirname "$target_dir")
+  descriptor="$module_dir/src/main/resources/plugin.yml"
+  if [ -f "$descriptor" ]; then
+    version=$(sed -n 's/^version:[[:space:]]*//p' "$descriptor" | head -n 1 | tr -d '\r')
+    artifact="$target_dir/$(basename "$module_dir")-$version"
+    for candidate in "$artifact-shaded.jar" "$artifact.jar"; do
+      if [ -f "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  fi
+
   shaded_jar=$(find "$target_dir" -maxdepth 1 -type f -name '*-shaded.jar' | sort | head -n 1)
   if [ -n "$shaded_jar" ]; then
     printf '%s\n' "$shaded_jar"

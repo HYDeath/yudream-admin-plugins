@@ -71,7 +71,7 @@ import online.yudream.base.plugin.spi.system.auth.RegisterInterceptor;
 public class GeetestCaptchaPlugin implements YuDreamPlugin {
 
     public static final String CODE = "geetest-captcha";
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.1.1";
     public static final String MANAGE_PERMISSION = "plugin:geetest-captcha:manage";
 
     /**

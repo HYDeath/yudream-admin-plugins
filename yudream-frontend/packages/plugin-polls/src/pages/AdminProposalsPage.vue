@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PollsApi } from '../api/polls-api'
 import type { ProposalView } from '../types'
-import { YdButton, YdInput, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
+import { YdNumberField, YdButton, YdInput, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
 import { onMounted, ref } from 'vue'
 import { formatTime, hasEpoch, proposalStatusMeta, typeLabel } from '../utils'
 
@@ -103,7 +103,7 @@ onMounted(load)
         <div v-if="proposal.status === 'pending'" class="mt-4 flex flex-wrap items-center gap-2">
           <label class="flex items-center gap-2 text-sm">
             投票时长
-            <input v-model.number="approving[proposal.id]" type="number" min="1" max="90" class="w-20 rounded-md border px-2 py-1">
+            <YdNumberField v-model="approving[proposal.id]" :min="1" :max="90" class="w-28" />
             天
           </label>
           <YdButton size="sm" @click="approve(proposal)">通过并创建投票</YdButton>

@@ -13,6 +13,9 @@
     <version>0.1.1</version>
     <name>YuDream Plugin - Account Identity</name>
     <description>统一站点用户、QQ、B站、正版和离线 Minecraft 身份关联。</description>
+    <properties>
+        <plugin.backendOnly>true</plugin.backendOnly>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>online.yudream.base</groupId>

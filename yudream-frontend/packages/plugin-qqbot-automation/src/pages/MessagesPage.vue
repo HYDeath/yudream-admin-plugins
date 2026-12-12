@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import { YdAlert, YdButton, YdFilterSelect, YdListToolbar, YdLoadingOverlay, YdPagination, YdResponsiveTable, YdTablePageLayout, type TableColumn } from '@yudream/components'
+import { YdAlert, YdButton, YdFilterSelect, YdInput, YdListToolbar, YdLoadingOverlay, YdPagination, YdResponsiveTable, YdTablePageLayout, type TableColumn } from '@yudream/components'
 import { useCommunityScope } from '../composables/useCommunityScope'
 import type { ArchivedMember, ArchivedMessage } from '../types'
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
@@ -68,7 +68,7 @@ watch([connectionId, channelId], async () => {
         </YdListToolbar>
         <div class="flex flex-wrap items-end gap-3">
           <label class="flex flex-col gap-1 text-xs text-muted-foreground">按消息 ID 精确查询
-            <input v-model="messageId" class="h-9 w-72 rounded-md border bg-background px-3 text-sm text-foreground" placeholder="粘贴原始消息 ID 或序号" @keyup.enter="filter" />
+            <YdInput v-model="messageId" class="h-9 w-72 rounded-md border bg-background px-3 text-sm text-foreground" placeholder="粘贴原始消息 ID 或序号" @keyup.enter="filter" />
           </label>
           <YdButton variant="outline" :disabled="!channelId || loading" @click="filter">查询消息 ID</YdButton>
         </div>

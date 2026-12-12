@@ -32,7 +32,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
  * 也不该把服务器数据库凭据放进官网进程）。数据链路是「游戏侧导出 → 本站快照」：
  * 后台配置导出地址定时拉取，或由管理员上传/接口推送一份全量导出。</p>
  */
-@PluginSpec(code = McGuildPlugin.CODE, name = "Minecraft 公会", version = "1.0.0",
+@PluginSpec(code = McGuildPlugin.CODE, name = "Minecraft 公会", version = "1.0.1",
         description = "接入 PlayerGuild 公会数据：公会总览、详情、排行榜，玩家以 UUID 为锚自助上传公会 LOGO。")
 @PluginPermissions({
         @PluginPermission(code = McGuildPlugin.VIEW_PERMISSION, name = "查看 Minecraft 公会", module = "平台插件",

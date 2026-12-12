@@ -1,5 +1,5 @@
 .polls-plugin {
-  --polls-accent: var(--primary-6, #1289f4);
+  --polls-accent: var(--color-text-1);
 }
 
 .polls-card {

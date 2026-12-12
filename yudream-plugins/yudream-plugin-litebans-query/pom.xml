@@ -12,6 +12,9 @@
     <version>0.1.2</version>
     <name>YuDream Plugin - LiteBans Query Snapshot</name>
     <description>Snapshot adapter for explicitly imported public LiteBans API records.</description>
+    <properties>
+        <plugin.backendOnly>true</plugin.backendOnly>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>online.yudream.base</groupId>

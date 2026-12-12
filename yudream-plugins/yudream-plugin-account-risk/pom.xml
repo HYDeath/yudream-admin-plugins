@@ -12,6 +12,9 @@
     <version>0.1.0</version>
     <name>YuDream Plugin - Account Risk</name>
     <description>账号身份风控信号、风险决策和人工复核基础能力，不处理群聊内容风险。</description>
+    <properties>
+        <plugin.backendOnly>true</plugin.backendOnly>
+    </properties>
     <dependencies>
         <dependency><groupId>online.yudream.base</groupId><artifactId>yudream-plugin-spi</artifactId></dependency>
         <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId></dependency>

@@ -3,6 +3,7 @@ set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
+. "$ROOT_DIR/ci/lib/plugin-frontend.sh"
 
 fail() {
   echo "[verify-plugin-maven-boundary] $1" >&2
@@ -163,6 +164,9 @@ done
 echo "[verify-plugin-maven-boundary] checking SPI frontend asset wiring"
 for pom_file in yudream-plugins/*/pom.xml; do
   [ -f "$pom_file" ] || continue
+  if is_backend_only "$(dirname "$pom_file")"; then
+    continue
+  fi
   # Either the shared frontend workspace, or a frontend the module builds inside itself.
   if grep -q '<directory>../../yudream-frontend/packages/plugin-' "$pom_file"; then
     continue

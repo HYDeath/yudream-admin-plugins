@@ -3,6 +3,7 @@ set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
+. "$ROOT_DIR/ci/lib/plugin-frontend.sh"
 . "$ROOT_DIR/ci/lib/plugin-jar-selection.sh"
 
 fail() {
@@ -40,7 +41,8 @@ while IFS= read -r jar_path; do
   if ! printf '%s\n' "$archive_listing" | grep -Fxq 'plugin.yml'; then
     fail "plugin jar is missing root plugin.yml: $jar_path"
   fi
-  if ! printf '%s\n' "$archive_listing" | grep -Eq '^META-INF/yudream-plugin/frontend/.+/remoteEntry\.js$'; then
+  if ! is_backend_only_jar "$jar_path" &&
+     ! printf '%s\n' "$archive_listing" | grep -Eq '^META-INF/yudream-plugin/frontend/.+/remoteEntry\.js$'; then
     fail "plugin jar is missing META-INF/yudream-plugin/frontend/*/remoteEntry.js: $jar_path"
   fi
   for remote_entry in $(printf '%s\n' "$archive_listing" | grep -E '^META-INF/yudream-plugin/frontend/.+/remoteEntry\.js$'); do

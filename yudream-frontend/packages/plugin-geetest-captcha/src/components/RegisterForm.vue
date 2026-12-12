@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import { FaAlert, FaButton, FaInput, FaLabel, FaTag } from '@yudream/components'
+import { YdAlert, YdButton, YdInput, YdLabel, YdTag } from '@yudream/components'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { createGeetestApi } from '../api/geetest-api'
 import { errorMessage, toNumber } from '../types'
@@ -250,15 +250,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   <div class="gtc-panel">
     <div class="gtc-head">
       <span class="gtc-title">人机验证</span>
-      <FaTag size="sm" :variant="verified ? 'outline' : 'secondary'">{{ modeLabel }}</FaTag>
+      <YdTag size="sm" :variant="verified ? 'outline' : 'secondary'">{{ modeLabel }}</YdTag>
     </div>
 
-    <FaAlert v-if="error" variant="destructive">
+    <YdAlert v-if="error" variant="destructive">
       {{ error }}
-    </FaAlert>
-    <FaAlert v-else-if="notice">
+    </YdAlert>
+    <YdAlert v-else-if="notice">
       {{ notice }}
-    </FaAlert>
+    </YdAlert>
 
     <div v-if="loading" class="gtc-muted">
       正在准备验证…
@@ -269,24 +269,24 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 
       <template v-else>
         <div class="gtc-field">
-          <FaLabel>用户名</FaLabel>
-          <FaInput v-model="username" type="text" placeholder="与注册时填写的用户名一致" />
+          <YdLabel>用户名</YdLabel>
+          <YdInput v-model="username" type="text" placeholder="与注册时填写的用户名一致" />
         </div>
         <div class="gtc-field">
-          <FaLabel>邮箱</FaLabel>
-          <FaInput :model-value="props.email || ''" type="email" disabled />
+          <YdLabel>邮箱</YdLabel>
+          <YdInput :model-value="props.email || ''" type="email" disabled />
         </div>
-        <FaButton variant="default" :loading="submitting || verifiying" @click="submitOffline">
+        <YdButton variant="default" :loading="submitting || verifiying" @click="submitOffline">
           开始本地验证
-        </FaButton>
+        </YdButton>
         <div v-if="nonce" class="gtc-muted">
           正在计算挑战 {{ nonce }}
         </div>
       </template>
 
       <div v-if="mode === 'online'" class="gtc-field">
-        <FaLabel>用户名</FaLabel>
-        <FaInput v-model="username" type="text" placeholder="与注册时填写的用户名一致" />
+        <YdLabel>用户名</YdLabel>
+        <YdInput v-model="username" type="text" placeholder="与注册时填写的用户名一致" />
       </div>
 
       <p class="gtc-muted">
@@ -294,9 +294,9 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
       </p>
     </template>
 
-    <FaAlert v-else variant="default">
+    <YdAlert v-else variant="default">
       验证已完成，返回注册表单继续提交即可。
-    </FaAlert>
+    </YdAlert>
   </div>
 </template>
 

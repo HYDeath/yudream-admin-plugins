@@ -12,6 +12,9 @@
     <version>0.1.0</version>
     <name>YuDream Plugin - Marriage Lookup</name>
     <description>Read-only public projection of an explicitly imported YG-Marriage snapshot.</description>
+    <properties>
+        <plugin.backendOnly>true</plugin.backendOnly>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>online.yudream.base</groupId>

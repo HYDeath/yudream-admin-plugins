@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { PollsApi } from '../api/polls-api'
 import type { EligibilityView, PollDetail, PollResults, PollSummary } from '../types'
-import { YdButton, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
+import { YdAction, YdButton, YdPageHeader, YdTag, useYdToast } from '@yudream/components'
 import { computed, onMounted, ref } from 'vue'
 import { formatTime, hasEpoch, percentageForVotes, pollStatusMeta, typeLabel } from '../utils'
 
@@ -115,7 +115,7 @@ onMounted(load)
     <div v-if="loading" class="polls-empty">加载中…</div>
     <div v-else-if="polls.length === 0" class="polls-empty">暂无进行中的投票</div>
     <div v-else class="grid gap-3 md:grid-cols-2">
-      <div v-for="poll in polls" :key="poll.id" class="polls-card cursor-pointer" @click="open(poll)">
+      <YdAction v-for="poll in polls" :key="poll.id" class="polls-card cursor-pointer" @click="open(poll)">
         <div class="flex items-start justify-between gap-3">
           <span class="polls-card-title">{{ poll.title }}</span>
           <YdTag :variant="pollStatusMeta(poll.status).variant">{{ pollStatusMeta(poll.status).label }}</YdTag>
@@ -128,7 +128,7 @@ onMounted(load)
           <span>{{ poll.participantCount }} 人参与</span>
           <span v-if="hasEpoch(poll.endAt)">截止 {{ formatTime(poll.endAt) }}</span>
         </div>
-      </div>
+      </YdAction>
     </div>
 
     <div v-if="activeId" class="polls-card">
@@ -151,7 +151,7 @@ onMounted(load)
         </div>
 
         <div class="mt-4 flex flex-col gap-2">
-          <button
+          <YdAction
             v-for="option in active.options"
             :key="option.id"
             type="button"
@@ -163,7 +163,7 @@ onMounted(load)
             <span class="flex-1">{{ option.text }}</span>
             <span v-if="Number(option.voteCount) >= 0" class="polls-muted">{{ option.voteCount }} 票 / {{ percent(option.id) }}%</span>
             <YdTag v-if="selected.includes(option.id)" variant="default">已选</YdTag>
-          </button>
+          </YdAction>
         </div>
 
         <div class="mt-4 flex items-center gap-3">

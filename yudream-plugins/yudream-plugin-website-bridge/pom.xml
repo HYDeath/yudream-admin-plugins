@@ -12,6 +12,9 @@
     <version>0.1.0</version>
     <name>YuDream Plugin - Website Bridge</name>
     <description>Anonymous readers for legacy website surfaces without an owning plugin.</description>
+    <properties>
+        <plugin.backendOnly>true</plugin.backendOnly>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>online.yudream.base</groupId>
