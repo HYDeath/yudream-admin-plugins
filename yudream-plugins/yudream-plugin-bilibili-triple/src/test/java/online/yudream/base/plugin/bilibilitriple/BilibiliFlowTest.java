@@ -41,11 +41,36 @@ class BilibiliFlowTest {
         settings.update(Map.of("bvids",List.of("BV1TEST00001")));
         bindings=new BindingRepository(docs,secrets,json);
         BiliGateway gateway=new BiliGateway(){
+            public List<Comment> recentComments(String bvid, long from) {
+                return List.of(new Comment("123", "100001", comment, time.millis()/1000));
+            }
             public Qr generateQr(){return new Qr("https://passport.bilibili.com/synthetic", "synthetic-key", "synthetic-cookie", time.millis()+180000);}
             public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-csrf","synthetic-buvid"));}
             public List<Video> checkTriples(Session s,List<String>b,int n){return List.of(new Video(b.getFirst(),true,n,true,true));}
         };
         service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time);
+    }
+    String comment = "";
+    @Test void commentsAreOptInScopedAndDoNotBind() {
+        assertThrows(IllegalStateException.class, () -> service.startComment("42"));
+        settings.update(Map.of("commentEnabled", true));
+        comment = (String) service.startComment("42").get("phrase");
+        service.startComment("43");
+        assertEquals(false, service.checkComment("43").get("completed"));
+        assertTrue(service.evidence("43").isEmpty());
+        assertEquals(true, service.checkComment("42").get("completed"));
+        assertTrue(bindings.find("42").isEmpty());
+        assertTrue(service.evidence("42").isPresent());
+        assertEquals("comment", service.status("42").get("method"));
+        assertThrows(IllegalArgumentException.class, () -> service.checkComment("42"));
+        settings.update(Map.of("commentEnabled", false));
+        assertTrue(service.evidence("42").isEmpty());
+    }
+    @Test void expiredChallengeCannotBeUsed() {
+        settings.update(Map.of("commentEnabled", true));
+        comment = (String) service.startComment("42").get("phrase");
+        time.at += 86400000;
+        assertThrows(IllegalArgumentException.class, () -> service.checkComment("42"));
     }
     void scan() {
         String ticket=(String)service.startQr("42",true).get("ticket");

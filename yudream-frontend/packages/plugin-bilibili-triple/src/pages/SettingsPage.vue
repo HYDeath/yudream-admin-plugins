@@ -33,7 +33,7 @@ onMounted(load)
         <YdSettingsSection :title="section.title">
           <YdForm :model="values" layout="vertical">
             <YdFormItem v-for="field in section.fields" :key="field.key" :label="field.label" :extra="field.help" :field="field.key">
-              <YdSwitch v-if="field.type === 'switch'" v-model="values.enabled" :disabled="saving" />
+              <YdSwitch v-if="field.type === 'switch'" :model-value="Boolean(values[field.key])" @update:model-value="Object.assign(values, { [field.key]: $event })" :disabled="saving" />
               <YdInputTag v-else-if="field.type === 'tags'" v-model="values.bvids" placeholder="输入 BVID 后按回车" :disabled="saving" />
               <YdNumberField v-else :model-value="Number(values[field.key])" :min="field.min" :max="field.max" :disabled="saving" @update:model-value="setNumber(field.key, $event)" />
             </YdFormItem>

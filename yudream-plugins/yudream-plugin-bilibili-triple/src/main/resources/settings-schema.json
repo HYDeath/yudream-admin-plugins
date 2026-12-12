@@ -3,6 +3,7 @@
   "sections": [
     { "code": "verification", "title": "核验规则", "fields": [
       {"key":"enabled","label":"启用三连核验","type":"switch","default":true},
+      {"key":"commentEnabled","label":"官网显示评论口令审核","type":"switch","default":false,"help":"玩家在第一个视频下发布口令即可按注册规则申请。此方式只核验评论归属，无法读取三连状态。"},
       {"key":"bvids","label":"宣传视频 BVID","type":"tags","default":[],"help":"最多三个，任意一个完成即可。"},
       {"key":"coinsRequired","label":"投币要求","type":"number","default":1,"min":1,"max":2},
       {"key":"proofMinutes","label":"核验结果有效分钟数","type":"number","default":5,"min":1,"max":10},

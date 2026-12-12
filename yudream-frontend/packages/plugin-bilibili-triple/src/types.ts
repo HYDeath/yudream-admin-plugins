@@ -1,5 +1,6 @@
 export interface TripleMeta {
   enabled: boolean
+  commentEnabled: boolean
   configured: boolean
   bvids: string[]
   coinsRequired: number

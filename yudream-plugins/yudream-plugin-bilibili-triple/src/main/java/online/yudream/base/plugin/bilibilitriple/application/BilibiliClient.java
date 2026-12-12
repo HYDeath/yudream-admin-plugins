@@ -29,9 +29,69 @@ public final class BilibiliClient implements BiliGateway {
         String cookies = mergeCookies(finger.cookies(), "buvid3=" + finger.data().path("b_3").asText(""), "buvid4=" + finger.data().path("b_4").asText(""));
         Reply qr = get(PASSPORT + "/x/passport-login/web/qrcode/generate", Map.of(), cookies);
         String url = required(qr.data(), "url");
-        URI parsed = URI.create(url);
-        if (!"https".equals(parsed.getScheme()) || !"passport.bilibili.com".equals(parsed.getHost())) throw failure("B站返回的扫码地址不合法");
-        return new Qr(url, required(qr.data(), "qrcode_key"), mergeCookies(cookies, qr.cookies()), clock.millis() + 180_000);
+        String key = required(qr.data(), "qrcode_key");
+        if (!validQr(url, key)) throw failure("B站返回的扫码地址不合法");
+        return new Qr(url, key, mergeCookies(cookies, qr.cookies()), clock.millis() + 180_000);
+    }
+
+    static boolean validQr(String url, String key) {
+        try {
+            URI uri = URI.create(url);
+            if (!"https".equals(uri.getScheme()) || uri.getRawUserInfo() != null || uri.getPort() != -1
+                    || uri.getFragment() != null || uri.getRawQuery() == null || key.isBlank()) return false;
+            boolean current = "account.bilibili.com".equals(uri.getHost()) && "/h5/account-h5/auth/scan-web".equals(uri.getRawPath());
+            boolean legacy = "passport.bilibili.com".equals(uri.getHost()) && "/h5-app/passport/login/scan".equals(uri.getRawPath());
+            if (!current && !legacy) return false;
+            Map<String,String> params = new HashMap<>();
+            for (String pair : uri.getRawQuery().split("&")) {
+                String[] parts = pair.split("=", 2);
+                if (parts.length != 2 || params.put(URLDecoder.decode(parts[0], StandardCharsets.UTF_8),
+                        URLDecoder.decode(parts[1], StandardCharsets.UTF_8)) != null) return false;
+            }
+            return key.equals(params.get("qrcode_key")) && "close".equals(params.getOrDefault("callback", "close"));
+        } catch (IllegalArgumentException e) { return false; }
+    }
+
+    private String publicMixin;
+    private volatile long mixinExpiresAt;
+
+    private synchronized String commentMixin() {
+        if (publicMixin == null || clock.millis() >= mixinExpiresAt) {
+            JsonNode keys = get(API + "/x/web-interface/nav", Map.of(), "").data().path("wbi_img");
+            publicMixin = CommentQuery.mixin(required(keys, "img_url"), required(keys, "sub_url"));
+            mixinExpiresAt = clock.millis() + Duration.ofHours(12).toMillis();
+        }
+        return publicMixin;
+    }
+
+    static void collectComment(JsonNode reply, long fromSeconds, List<Comment> comments) {
+        long created = reply.path("ctime").asLong();
+        if (created >= fromSeconds) {
+            comments.add(new Comment(reply.path("rpid_str").asText(reply.path("rpid").asText()),
+                    reply.path("mid").asText(reply.path("member").path("mid").asText()),
+                    reply.path("content").path("message").asText(), created));
+        }
+    }
+
+    @Override public List<Comment> recentComments(String bvid, long fromSeconds) {
+        String aid = CommentQuery.aid(bvid);
+        String mixin = commentMixin();
+        List<Comment> comments = new ArrayList<>();
+        String offset = "";
+        for (int page = 0; page < 4; page++) {
+            String cursor = mapper.createObjectNode().put("offset", offset).toString();
+            var query = CommentQuery.signed(aid, cursor, mixin, clock.instant().getEpochSecond());
+            JsonNode data = get(API + "/x/v2/reply/wbi/main", query, "").data();
+            boolean older = false;
+            for (JsonNode reply : data.path("replies")) {
+                if (reply.path("ctime").asLong() < fromSeconds) older = true;
+                collectComment(reply, fromSeconds, comments);
+                for (JsonNode nested : reply.path("replies")) collectComment(nested, fromSeconds, comments);
+            }
+            offset = data.path("cursor").path("pagination_reply").path("next_offset").asText("");
+            if (older || offset.isEmpty() || data.path("cursor").path("is_end").asBoolean()) break;
+        }
+        return comments;
     }
     @Override public Login pollQr(String key, String cookie) {
         Reply reply = get(PASSPORT + "/x/passport-login/web/qrcode/poll", Map.of("qrcode_key", key), cookie);
@@ -92,8 +152,12 @@ public final class BilibiliClient implements BiliGateway {
                     JsonNode root = mapper.readTree(bytes);
                     if (root == null || !root.has("code")) throw failure("B站响应格式不正确");
                     int code = root.path("code").asInt(-1);
+                    // Guest navigation returns -101 together with the public WBI keys.
+                    if (code == -101 && endpoint.equals(API + "/x/web-interface/nav") && cookies.isEmpty()
+                            && root.path("data").has("wbi_img")) return new Reply(root.path("data"), "");
                     if (code == -101 || code == -111) throw BiliFailure.expired();
                     if (code == -412 || code == -799 || code == -352) guard.risk();
+                    if (code == -403 && endpoint.endsWith("/reply/wbi/main")) mixinExpiresAt = 0;
                     if (code != 0) throw failure("B站未能完成查询（代码 " + code + "）");
                     String issued = response.headers().allValues("set-cookie").stream().map(v -> v.split(";",2)[0]).reduce((a,b) -> a + "; " + b).orElse("");
                     return new Reply(root.path("data"), issued);
@@ -121,7 +185,7 @@ public final class BilibiliClient implements BiliGateway {
     }
     private static String sessionCookie(Session session) { return mergeCookies("SESSDATA=" + session.sessdata(), "bili_jct=" + session.biliJct(), "buvid3=" + session.buvid3()); }
     private static String required(JsonNode node, String key) { String value = node.path(key).asText(""); if (value.isBlank()) throw failure("B站响应缺少必要字段"); return value; }
-    private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8); }
+    private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20").replace("%7E", "~"); }
     private static BiliFailure failure(String message) { return new BiliFailure("upstream", 502, message, 0); }
     @Override public void close() { guard.close(); client.shutdownNow(); }
 }

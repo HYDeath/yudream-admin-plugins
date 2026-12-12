@@ -26,7 +26,7 @@ public final class SettingsService {
         values = Map.copyOf(initial);
     }
     private static Map<String, Object> defaults() {
-        return Map.ofEntries(Map.entry("enabled", true), Map.entry("bvids", List.of()),
+        return Map.ofEntries(Map.entry("enabled", true), Map.entry("commentEnabled", false), Map.entry("bvids", List.of()),
                 Map.entry("coinsRequired", 1), Map.entry("clickCooldownSeconds", 10),
                 Map.entry("windowMax", 3), Map.entry("pollIntervalSeconds", 3),
                 Map.entry("upstreamGapMillis", 1200), Map.entry("riskBaseSeconds", 1800),
@@ -52,7 +52,7 @@ public final class SettingsService {
     }
     public static boolean validBvid(String value) { return value != null && value.matches("BV1[0-9A-Za-z]{9}"); }
     private Object normalize(String key, Object value) {
-        if (key.equals("enabled")) {
+        if (key.equals("enabled") || key.equals("commentEnabled")) {
             if (!(value instanceof Boolean)) throw new IllegalArgumentException("功能开关必须为布尔值");
             return value;
         }

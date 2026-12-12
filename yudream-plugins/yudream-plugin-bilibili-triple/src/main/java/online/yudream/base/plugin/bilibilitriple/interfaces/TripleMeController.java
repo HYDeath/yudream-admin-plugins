@@ -13,6 +13,10 @@ public final class TripleMeController {
     public PluginHttpResponse meta(PluginHttpRequest request) { return HttpSupport.guard(service::meta); }
     @PluginHttpEndpoint(method="GET", path="/me/status", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse status(PluginHttpRequest request) { return HttpSupport.guard(() -> service.status(HttpSupport.user(request))); }
+    @PluginHttpEndpoint(method="POST", path="/me/comment/start", permission=BilibiliTriplePlugin.USE_PERMISSION)
+    public PluginHttpResponse comment(PluginHttpRequest request) { return HttpSupport.guard(() -> service.startComment(HttpSupport.user(request))); }
+    @PluginHttpEndpoint(method="POST", path="/me/comment/check", permission=BilibiliTriplePlugin.USE_PERMISSION)
+    public PluginHttpResponse commentCheck(PluginHttpRequest request) { return HttpSupport.guard(() -> service.checkComment(HttpSupport.user(request))); }
     @PluginHttpEndpoint(method="POST", path="/me/qr/start", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse start(PluginHttpRequest request) { return HttpSupport.guard(() -> service.startQr(HttpSupport.user(request), Boolean.TRUE.equals(HttpSupport.body(request).get("consent")))); }
     @PluginHttpEndpoint(method="POST", path="/me/qr/poll", permission=BilibiliTriplePlugin.USE_PERMISSION)

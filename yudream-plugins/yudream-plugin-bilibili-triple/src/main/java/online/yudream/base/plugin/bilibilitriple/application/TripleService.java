@@ -27,6 +27,51 @@ public final class TripleService implements BilibiliTripleApi {
         out.put("configured", !settings.bvids().isEmpty());
         return out;
     }
+    private void requireComments() {
+        requireEnabled();
+        if (!Boolean.TRUE.equals(settings.effective().get("commentEnabled"))) throw new IllegalStateException("评论口令审核未开放");
+    }
+
+    public synchronized Map<String,Object> startComment(String userId) {
+        requireComments();
+        var previous = docs.findById("comments", userId).orElse(Map.of());
+        if (number(previous, "expiresAt") > clock.millis() && settings.policyKey().equals(previous.get("policy"))) return previous;
+        String phrase = "已三连 " + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        Map<String,Object> challenge = Map.of("phrase", phrase, "bvid", settings.bvids().getFirst(),
+                "policy", settings.policyKey(), "createdAt", clock.millis(), "expiresAt", clock.millis() + 86_400_000L);
+        docs.save("comments", userId, challenge);
+        return challenge;
+    }
+
+    public synchronized Map<String,Object> checkComment(String userId) {
+        requireComments();
+        var challenge = docs.findById("comments", userId).orElseThrow(() -> new IllegalArgumentException("请先领取评论口令"));
+        if (number(challenge, "expiresAt") <= clock.millis() || !settings.policyKey().equals(challenge.get("policy")))
+            throw new IllegalArgumentException("口令已失效，请重新领取");
+        rate(userId);
+        String bvid = (String) challenge.get("bvid");
+        String phrase = ((String) challenge.get("phrase")).replace(" ", "");
+        long from = number(challenge, "createdAt") / 1000;
+        for (var reply : gateway.recentComments(bvid, from)) {
+            if (reply.createdSeconds() < from || !reply.text().replaceAll("\\s+", "").equals(phrase)
+                    || !reply.id().matches("[1-9][0-9]*") || !reply.mid().matches("[1-9][0-9]*")) continue;
+            bindings.requireOwnershipAvailable(userId, reply.mid());
+            if (bindings.find(userId).filter(binding -> !binding.mid().equals(reply.mid())).isPresent())
+                throw new IllegalStateException("请使用已绑定的 B 站账号评论");
+            requireComments();
+            if (!settings.policyKey().equals(challenge.get("policy")) || number(challenge, "expiresAt") <= clock.millis()) break;
+            var used = docs.findById("comment_receipts", reply.id());
+            if (used.isPresent() && !userId.equals(used.get().get("userId"))) continue;
+            docs.save("comment_receipts", reply.id(), Map.of("userId", userId, "mid", reply.mid(), "bvid", bvid));
+            docs.save("proofs", userId, Map.of("userId", userId, "method", "comment", "mid", reply.mid(),
+                    "bvid", bvid, "policy", challenge.get("policy"), "verifiedAt", clock.millis(),
+                    "expiresAt", clock.millis() + settings.number("proofMinutes") * 60_000L));
+            docs.delete("comments", userId);
+            return Map.of("completed", true, "message", "评论口令核验成功");
+        }
+        return Map.of("completed", false, "message", "暂未找到匹配的评论，请确认已在指定视频下单独发布完整口令，稍后再试");
+    }
+
     public synchronized Map<String,Object> startQr(String userId, boolean consent) {
         requireEnabled();
         if (!consent) throw new IllegalArgumentException("请先同意临时读取 B站账号与三连状态");
@@ -65,7 +110,12 @@ public final class TripleService implements BilibiliTripleApi {
         out.put("bound", permanent.isPresent());
         permanent.ifPresent(b -> { out.put("mid", b.mid()); out.put("name", b.name()); out.put("boundAt", b.boundAt()); });
         candidate(userId).ifPresent(session -> out.put("candidate", account(session, false)));
-        out.put("verified", evidence(userId).isPresent());
+        boolean verified = evidence(userId).isPresent();
+        out.put("verified", verified);
+        if (verified) {
+            var proof = docs.findById("proofs", userId).orElse(Map.of());
+            out.put("method", proof.getOrDefault("method", "triple"));
+        }
         return out;
     }
     public synchronized Map<String,Object> confirm(String userId) {
@@ -92,11 +142,13 @@ public final class TripleService implements BilibiliTripleApi {
     @Override public Optional<Evidence> evidence(String userId) {
         if (!enabled()) return Optional.empty();
         return docs.findById("proofs", userId).filter(p -> settings.policyKey().equals(p.get("policy")))
+                .filter(p -> !"comment".equals(p.get("method")) || Boolean.TRUE.equals(settings.effective().get("commentEnabled")))
                 .filter(p -> number(p, "expiresAt") > clock.millis())
+                .filter(p -> bindings.find(userId).map(b -> b.mid().equals(p.get("mid"))).orElse(true))
                 .filter(p -> bindings.all().stream().noneMatch(binding -> binding.mid().equals(p.get("mid")) && !binding.userId().equals(userId)))
                 .map(p -> new Evidence(userId, String.valueOf(p.get("mid")), String.valueOf(p.get("bvid")), number(p, "verifiedAt"), number(p, "expiresAt")));
     }
-    public synchronized void reset(String userId) { vault.delete(userId); docs.delete("proofs", userId); }
+    public synchronized void reset(String userId) { vault.delete(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
     public synchronized void adminUnbind(String userId, String reviewer, String reason) {
         if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("请填写解绑原因（最多 500 字）");
         if (bindings.find(userId).isEmpty()) throw new IllegalArgumentException("绑定不存在");
