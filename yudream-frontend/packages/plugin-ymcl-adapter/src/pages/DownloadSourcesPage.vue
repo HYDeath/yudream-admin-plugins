@@ -17,6 +17,7 @@ import {
   useYdToast,
 } from '@yudream/components'
 import { computed, onMounted, ref } from 'vue'
+import FtpChannels from '../components/FtpChannels.vue'
 import { createYmclApi } from '../api/ymcl-api'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
@@ -55,6 +56,7 @@ const form = ref<{
 const activeSection = ref('distribution')
 const sectionList = [
   { label: '分发开关', value: 'distribution' },
+  { label: '整合包 FTP 渠道', value: 'ftp' },
   { label: '网关对接', value: 'gateway' },
   { label: '来源池', value: 'sources' },
   { label: '类别顺序', value: 'categories' },
@@ -291,7 +293,7 @@ onMounted(() => {
       description="按类别维护启动器下载源链：分发激活期间，成员启动器按站点下发的顺序使用镜像与回退降级，不再由启动器本地设置控制；未分发的类别自动回退成员本地设置。"
       class="mb-0"
     >
-      <YdButton :loading="saving" @click="save">
+      <YdButton v-if="activeSection !== 'ftp'" :loading="saving" @click="save">
         <YdIcon name="i-ri:save-line" />
         保存并下发
       </YdButton>
@@ -304,6 +306,9 @@ onMounted(() => {
       scroll
       width-class="max-w-[960px]"
     >
+      <template #ftp>
+        <FtpChannels :sdk="sdk" />
+      </template>
       <template #distribution>
         <YdSettingsSection
           title="分发开关"

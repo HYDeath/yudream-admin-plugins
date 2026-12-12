@@ -84,6 +84,7 @@ public class YmclMipPacksController {
             List.of("neoforge", "forge", "fabric-loader", "quilt-loader", "cleanroom");
 
     private final online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access;
+    private final FtpChannelsController channels;
     private final PluginFileStore files;
     private final PluginDocumentStore documents;
     private final YmclEventBus eventBus;
@@ -110,6 +111,14 @@ public class YmclMipPacksController {
     public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus,
             java.util.function.Supplier<YmclPdsMirrorService> mirrors,
             online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access) {
+        this(files, documents, eventBus, mirrors, access, null);
+    }
+
+    public YmclMipPacksController(PluginFileStore files, PluginDocumentStore documents, YmclEventBus eventBus,
+            java.util.function.Supplier<YmclPdsMirrorService> mirrors,
+            online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess access,
+            FtpChannelsController channels) {
+        this.channels = channels;
         this.access = access;
         this.files = files;
         this.documents = documents;
@@ -173,7 +182,6 @@ public class YmclMipPacksController {
             MrpackParsed parsed = parseMrpack(archive.data(), origin);
             applyMipJson(parsed);
             manifestFiles = parsed.entries;
-            distribute(packId, manifestFiles);
             features = parsed.features;
             externalRefs = parsed.externalRefs;
             minecraftVersion = parsed.minecraftVersion;
@@ -207,7 +215,8 @@ public class YmclMipPacksController {
         }
         files.put(packArchiveKey(packId, version), new ByteArrayInputStream(delivery),
                 delivery.length, "application/x-modrinth-modpack+zip");
-        saveVersion(packId, version, channel, manifest, notes);
+        try { publishVersion(packId, version, channel, manifest, notes, manifestFiles); }
+        catch (IllegalArgumentException error) { return badRequest("distribution_failed", error.getMessage()); }
         registerPackVersion(packId, version, channel, notes);
 
         // 一键推送的绑定语义（YAP §7）：part "bind" {serverId, updatePolicy,
@@ -272,8 +281,9 @@ public class YmclMipPacksController {
         if (channel == null || channel.isBlank()) channel = "stable";
         String origin = YmclCapabilitiesController.resolveOrigin(request);
         Map<String, Object> manifest;
+        List<Map<String, Object>> newEntries = new ArrayList<>();
         try {
-            manifest = composeDeltaManifest(packId, baseManifest, body, request, origin);
+            manifest = composeDeltaManifest(packId, baseManifest, body, request, origin, newEntries);
         } catch (MissingObjectException error) {
             return badRequest("missing_object", String.valueOf(error.getMessage()));
         } catch (RuntimeException error) {
@@ -305,7 +315,8 @@ public class YmclMipPacksController {
             files.put(packArchiveKey(packId, version), new ByteArrayInputStream(archive), archive.length,
                     "application/x-modrinth-modpack+zip");
         } catch (Exception error) { return badRequest("invalid_pack", "增量整包生成失败"); }
-        saveVersion(packId, version, channel, manifest, str(body, "notes"));
+        try { publishVersion(packId, version, channel, manifest, str(body, "notes"), newEntries); }
+        catch (IllegalArgumentException error) { return badRequest("distribution_failed", error.getMessage()); }
         registerPackVersion(packId, version, channel, str(body, "notes"));
 
         if (bind != null) {
@@ -1492,7 +1503,7 @@ public class YmclMipPacksController {
      */
     private Map<String, Object> composeDeltaManifest(
             String packId, Map<String, Object> baseManifest, Map<String, Object> body,
-            PluginHttpRequest request, String origin) {
+            PluginHttpRequest request, String origin, List<Map<String, Object>> newEntries) {
         Map<String, Object> files = new LinkedHashMap<>();
         Object baseFilesObj = baseManifest.get("files");
         if (baseFilesObj instanceof List<?> baseFiles) {
@@ -1522,7 +1533,6 @@ public class YmclMipPacksController {
             }
         }
         int partIndex = 0;
-        List<Map<String, Object>> newEntries = new ArrayList<>();
         for (Object item : listParam(body, "changed")) {
             if (item instanceof Map<?, ?> change) {
                 Map<String, Object> stored = storeDeltaEntry(castMap(change), request, partIndex++, origin);
@@ -1538,7 +1548,6 @@ public class YmclMipPacksController {
             }
         }
         List<Map<String, Object>> features = applyDeltaDeclarations(baseManifest, body, newEntries);
-        distribute(packId, newEntries);
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("files", new ArrayList<>(files.values()));
         if (!features.isEmpty()) {
@@ -1699,25 +1708,29 @@ public class YmclMipPacksController {
         return entry;
     }
 
-    private void distribute(String packId, List<Map<String, Object>> entries) {
-        if (access.packRestricted(packId)) return;
-        var settings = FtpDistribution.settings();
-        if (settings == null) return;
-        for (var entry : entries) {
-            var sources = castMapList(entry.get("sources"));
-            if (sources.stream().noneMatch(s -> "cas".equals(s.get("type")))) continue;
-            String hash = str(entry, "sha512");
-            var stored = files.get(CAS_PREFIX + hash);
-            try (var input = stored.inputStream()) {
-                String url = FtpDistribution.publish(settings, input, ((Number) entry.get("size")).longValue(), hash);
-                List<Map<String, Object>> ordered = new ArrayList<>();
-                ordered.add(Map.of("type", "http", "url", url, "distribution", "ftp"));
-                ordered.addAll(sources);
-                entry.put("sources", ordered);
-            } catch (IOException error) {
-                throw new IllegalArgumentException("读取待分发文件失败", error);
-            }
+    private void publishVersion(String packId, String version, String channel, Map<String,Object> manifest,
+                                String notes, List<Map<String,Object>> entries) {
+        var settings = channels == null || access.packRestricted(packId) ? null : channels.activeSettings();
+        if (settings == null) {
+            saveVersion(packId, version, channel, manifest, notes);
+            return;
         }
+        try (var release = new FtpDistribution(settings)) {
+            for (var entry : entries) {
+                var sources = castMapList(entry.get("sources"));
+                if (sources.stream().noneMatch(source -> "cas".equals(source.get("type")))) continue;
+                String hash = str(entry, "sha512");
+                try (var input = files.get(CAS_PREFIX + hash).inputStream()) {
+                    String url = release.publish(input, ((Number) entry.get("size")).longValue(), hash);
+                    var ordered = new ArrayList<Map<String,Object>>();
+                    ordered.add(Map.of("type", "http", "url", url, "distribution", "ftp"));
+                    ordered.addAll(sources);
+                    entry.put("sources", ordered);
+                }
+            }
+            saveVersion(packId, version, channel, manifest, notes);
+            release.commit();
+        } catch (IOException e) { throw new IllegalArgumentException("读取待分发文件失败", e); }
     }
 
     /** delta 条目声明了摘要但 CAS 与 part 都没有对应字节。 */

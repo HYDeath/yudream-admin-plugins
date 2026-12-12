@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.23.1";
+	public static final String VERSION = "0.24.0";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -297,8 +297,10 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         context.registerHttpController(new YmclEventsController(eventBus, distributionAccess));
         var serversController = new YmclMipController(aggregator, documents, eventBus, p2pLink, distributionAccess);
         context.registerHttpController(serversController);
+        var ftpChannels = new online.yudream.base.plugin.ymcl.interfaces.controller.FtpChannelsController(context.secrets());
+        context.registerHttpController(ftpChannels);
         var packsController = new YmclMipPacksController(files, documents, eventBus,
-                () -> pdsSettings.current().mirrors(), distributionAccess);
+                () -> pdsSettings.current().mirrors(), distributionAccess, ftpChannels);
         context.registerHttpController(packsController);
         var releaseUploads = new online.yudream.base.plugin.ymcl.application.service.YmclReleaseUploads(documents, files);
         new online.yudream.base.plugin.ymcl.interfaces.mcp.YmclReleaseMcpTools(packsController, serversController,

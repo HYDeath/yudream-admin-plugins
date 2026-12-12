@@ -539,3 +539,22 @@ export interface PdsCachePage {
   page: number
   size: number
 }
+
+export interface FtpChannel {
+  id: string
+  name: string
+  root: string
+  download: string
+  user: string
+}
+export interface FtpState {
+  revision: string
+  active: string
+  channels: FtpChannel[]
+}
+export type FtpChange = Partial<FtpChannel> & {
+  action: 'save' | 'test' | 'select' | 'remove'
+  revision: string
+  id: string
+  secret?: string
+}

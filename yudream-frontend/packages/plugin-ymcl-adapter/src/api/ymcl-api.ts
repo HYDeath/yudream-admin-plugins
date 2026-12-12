@@ -29,6 +29,7 @@ import type {
   ThemeConfigView,
   ThemeProfile,
 } from '../types'
+import type { FtpState, FtpChange } from '../types'
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 
 function apiBase(sdk: YuDreamPluginSdk) {
@@ -82,6 +83,8 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
   }
 
   return {
+    ftpChannels: () => sdk.http.get<FtpState>('/v1/admin/ftp'),
+    changeFtp: (data: FtpChange) => sdk.http.post<FtpState>('/v1/admin/ftp', data),
     rawGet,
     rawPut,
     capabilities: () => rawGet<Capabilities>('/v1/capabilities'),
