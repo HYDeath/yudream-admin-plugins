@@ -109,18 +109,16 @@ public class UpdatePublicController {
     @PluginHttpEndpoint(method = "GET", path = "/v1/update/latest", wrapResult = false)
     public PluginHttpResponse latest(PluginHttpRequest request) {
         String channel = UpdateHttpSupport.queryOrHeader(request, "channel", "X-YMCL-Channel", "release");
-        String origin = UpdateHttpSupport.normalizeOrigin(request);
         Optional<UpdateRelease> release = updates.latestForChannel(channel);
-        if (release.isEmpty()) {
-            return PluginHttpResponse.rawJson(200, Map.of(
-                    "apiVersion", API_VERSION,
-                    "channel", UpdateHttpSupport.normalizeChannel(channel),
-                    "version", null));
-        }
-        UpdateRelease value = release.get();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("apiVersion", API_VERSION);
         payload.put("channel", UpdateHttpSupport.normalizeChannel(channel));
+        if (release.isEmpty()) {
+            payload.put("version", null);
+            return PluginHttpResponse.rawJson(200, payload);
+        }
+        String origin = UpdateHttpSupport.normalizeOrigin(request);
+        UpdateRelease value = release.get();
         payload.put("version", value.version());
         payload.put("title", value.resolvedTitle());
         payload.put("publishedAt", value.publishedAt());
