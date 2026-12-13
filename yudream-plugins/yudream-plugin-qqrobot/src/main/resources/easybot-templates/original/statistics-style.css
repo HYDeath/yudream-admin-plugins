@@ -932,3 +932,5 @@ h1 {
 .theme-liquid .stat-card i {
   color: rgba(255, 255, 255, 0.07);
 }
+
+.poster-bg[hidden], img[data-avatar][hidden] { display: none; }

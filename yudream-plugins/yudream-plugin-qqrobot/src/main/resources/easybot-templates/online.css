@@ -31,7 +31,7 @@ body {
 .poster {
   position: relative;
   width: 900px;
-  min-height: 0;
+  min-height: 620px;
   padding: 36px;
   overflow: hidden;
   background:

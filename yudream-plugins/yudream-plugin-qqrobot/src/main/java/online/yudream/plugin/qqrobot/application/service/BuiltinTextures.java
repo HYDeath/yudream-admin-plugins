@@ -110,7 +110,7 @@ public class BuiltinTextures {
             byte[] tinted = tint == 0 ? png : tinted(png, tint);
             // 方块贴图常见整块透明（空潜影盒只有边框），渲染器里衬一层中性底，
             // 否则透明区域会直接透出卡片背景，看起来像缺图。
-            return dataUri(HOLLOW.contains(body(key)) ? backed(tinted) : tinted);
+            return dataUri(HOLLOW.contains(body(key)) && !body(key).endsWith("shulker_box") ? backed(tinted) : tinted);
         }).orElse("");
         if (cache.size() < CACHE_LIMIT) {
             cache.put(key, uri);
@@ -127,6 +127,11 @@ public class BuiltinTextures {
     private Optional<byte[]> load(String key) {
         String plain = key.contains("#") ? key.substring(0, key.indexOf('#')) : key;
         String body = plain.substring(plain.indexOf(':') + 1);
+        if (plain.startsWith("minecraft:") && (body.equals("shulker_box") || body.endsWith("_shulker_box"))) {
+            try (var stream = getClass().getResourceAsStream("/inventory-icons/" + body + ".png")) {
+                if (stream != null) return Optional.of(stream.readAllBytes());
+            } catch (IOException ignored) { }
+        }
         String alias = ALIASES.get(body);
         if (alias != null) {
             byte[] png = archive().get(alias + ".png");

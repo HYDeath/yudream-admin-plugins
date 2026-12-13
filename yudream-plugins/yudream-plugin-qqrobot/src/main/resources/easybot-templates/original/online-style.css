@@ -46,7 +46,7 @@ body {
 .poster {
   position: relative;
   width: 900px;
-  min-height: 0;
+  min-height: 620px;
   padding: 36px;
   overflow: hidden;
   background:
@@ -259,6 +259,8 @@ h1 {
   background: rgba(255, 255, 255, 0.1);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
+.player:not(:has(img)) {grid-template-columns:minmax(0,1fr)}
+.server-card:has(.player-grid:not(:has(.player))) .server-header {margin-bottom:0}
 
 .player strong {
   display: block;
@@ -718,3 +720,5 @@ h1 {
 .theme-liquid.liquid-static-refraction .meta-row strong {
   text-shadow: 0 2px 9px rgba(0, 0, 0, 0.78);
 }
+
+.poster-bg[hidden], img[data-avatar][hidden] { display: none; }

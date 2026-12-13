@@ -77,7 +77,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.23";
+	public static final String VERSION = "0.9.26";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -105,8 +105,7 @@ public class QqRobotPlugin implements YuDreamPlugin {
         RenderSupport render = new RenderSupport(context.framework().render());
         ResourceService resources = new ResourceService(context.documents(), context.files(), render);
         ItemCardRenderer itemRenderer = new ItemCardRenderer(render);
-        AvatarService avatars = new AvatarService(true);
-        InventoryPreview preview = new InventoryPreview(itemRenderer, avatars);
+
         NoticeService notices = new NoticeService(context.documents());
         bridge = new BridgeHub(settings, codes, bindings, groups, itemRenderer, context.secrets(),
                 message -> {
@@ -117,6 +116,8 @@ public class QqRobotPlugin implements YuDreamPlugin {
                     String title = "令牌".equals(category) ? "QQ机器人 令牌变更" : "QQ机器人 桥接状态";
                     notices.publish("令牌".equals(category) ? "warning" : "info", title, body);
                 });
+        AvatarService avatars = bridge.avatars();
+        InventoryPreview preview = new InventoryPreview(itemRenderer, avatars);
         TemplateService templates = new TemplateService(context.documents(), context.files(), render,
                 "/api/plugins/qqrobot/templates", avatars);
         templates.seedDefaults();

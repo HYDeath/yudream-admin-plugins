@@ -115,6 +115,6 @@ public final class MinecraftServerDirectory implements ServerListData.ServerDire
     }
 
     private static int integer(Object target, String getter) {
-        return call(target, getter) instanceof Number number ? number.intValue() : 0;
+        return call(target, getter) instanceof Number number ? number.intValue() : -1;
     }
 }

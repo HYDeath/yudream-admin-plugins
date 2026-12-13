@@ -80,11 +80,41 @@ public class TemplateService {
         // 按 id 逐个补齐：旧环境可能只留下部分内置模板（例如运营删掉过「玩家信息卡」），
         // 只要集合非空就整体跳过会让缺失的模板永远回不来。自定义模板仍不受影响。
         for (ImageTemplate template : bundledTemplates()) {
-            if (find(template.id()).isEmpty()) {
+            var saved = find(template.id());
+            if (saved.isPresent() && template.id().startsWith("easybot-")) {
+                var old = saved.get();
+                var settings = new LinkedHashMap<>(template.settings());
+                settings.putAll(old.settings());
+                if (!old.background().isBlank() && !old.settings().containsKey("backgroundSource")) settings.put("backgroundSource", "url");
+                String html = !template.html().equals(old.html()) && originalHtml(old.html()) ? template.html() : old.html();
+                int width = old.width() == 880 && html.equals(template.html()) ? template.width() : old.width();
+                if (!html.equals(old.html()) || !settings.equals(old.settings()) || width != old.width()) {
+                    documents.save(COLLECTION, old.id(), new ImageTemplate(old.id(), old.name(),
+                            old.version(), old.description(), old.author(), old.category(), old.tags(), old.cover(), old.background(),
+                            html, width, settings, old.createdAt(), Instant.now()).toDocument());
+                }
+            }
+            if (saved.isEmpty()) {
                 documents.save(COLLECTION, template.id(), template.toDocument());
             }
         }
         upgradeBuiltinServerList();
+    }
+
+    // Fingerprints of the three previously bundled HTML resources, including their inlined CSS.
+    private static boolean originalHtml(String html) {
+        try {
+            byte[] bytes = html.replace("\r\n", "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+            return java.util.Set.of("d5b4c351abee8333be9b767ea15d576a12d4a63999afe703cd9bd4169519c74f",
+                    "462c9b0f8c9457e32b7be2662e6dc855656f2f2ac454fc878cb372c99bfd9834",
+                    "fbb2077bdbec9cc1cc493d278a342e55d7bf5708239bc8d626851f0c8941debf",
+                    "07984a743c975bb47e4a5981f1cd19f2a70c9e86e54a79bb7d981809d767c292",
+                    "e0559a9e08b8a43ce2571b3eb4782f17476dd49f4bb72a5bf892dcf88f27c620",
+                    "d3ca7ef7ddd22435c4f8f47b961dcb759700c928bb6b51c22d01ea33e93709ae",
+                    "c5c9682f53c38c800aece146613b77f3b99dad5a07ef9c0ee89a4b54dd6075c6",
+                    "fae3a251091dfa7a532fb4776eea59f001d58f4708c9e1fc6286200c25433ab5").contains(hash);
+        } catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
     }
 
     private static List<ImageTemplate> bundledTemplates() {
@@ -287,7 +317,7 @@ public class TemplateService {
         scope = fillAvatars(scope);
         scope = fillPlaceholders(scope);
         if (EasyBotImageTemplates.STATISTICS.equals(id)) scope = EasyBotImageTemplates.statistics(scope);
-        String html = apply(template.html(), scope);
+        String html = apply(EasyBotImageTemplates.outputLayout(template), scope);
         PluginRenderedImage image = render.html(html, "#template-root", "图片模板");
         return image;
     }
@@ -330,6 +360,18 @@ public class TemplateService {
     }
 
     static String randomBackgroundUrl(Map<String, Object> settings) {
+        // EasyBot's own form supports a category path, a query suffix, and {category}.
+        if (settings.get("originalOptions") instanceof Map<?, ?> original && original.containsKey("randomBackgroundApi")) {
+            String base = String.valueOf(original.get("randomBackgroundApi")).strip().replaceAll("/+$", "");
+            if (base.isBlank()) base = ServerListSchema.DEFAULT_RANDOM_API;
+            Object option = original.get("randomBackgroundCategory");
+            String category = option == null ? ServerListSchema.DEFAULT_RANDOM_CATEGORY : String.valueOf(option);
+            if ("custom".equals(category)) category = java.util.Objects.toString(original.get("randomBackgroundCustomCategory"), "").strip();
+            if (base.contains("{category}")) return base.replace("{category}", java.net.URLEncoder.encode(category,
+                    java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"));
+            if (category.isBlank()) return base;
+            return "?#&".indexOf(category.charAt(0)) >= 0 ? base + category : base + "/" + category.replaceFirst("^/+", "");
+        }
         String api = String.valueOf(settings.getOrDefault("backgroundApi", "")).strip();
         String category = String.valueOf(settings.getOrDefault("backgroundCategory", "")).strip();
         if (api.isBlank()) api = ServerListSchema.DEFAULT_RANDOM_API;
@@ -510,6 +552,7 @@ public class TemplateService {
     @SuppressWarnings("unchecked")
     Map<String, Object> fillAvatars(Map<String, Object> variables) {
         Map<String, Object> result = new LinkedHashMap<>(variables);
+        String server = String.valueOf(result.getOrDefault("serverId", ""));
         for (Map.Entry<String, Object> entry : result.entrySet()) {
             if (entry.getValue() instanceof List<?> list) {
                 List<Object> rows = new ArrayList<>(list.size());
@@ -519,7 +562,7 @@ public class TemplateService {
                         Object name = row.get("name");
                         if (name != null && !String.valueOf(name).isBlank()
                                 && String.valueOf(row.getOrDefault("avatar", "")).isBlank()) {
-                            row.put("avatar", avatars.head(String.valueOf(name)));
+                            row.put("avatar", avatars.head(String.valueOf(row.getOrDefault("serverId", server)), String.valueOf(name)));
                         }
                         rows.add(row);
                     } else {
@@ -531,8 +574,8 @@ public class TemplateService {
         }
         Object player = result.get("player");
         if (player != null && !String.valueOf(player).isBlank()) {
-            result.putIfAbsent("skin", avatars.body(String.valueOf(player)));
-            result.putIfAbsent("avatar", avatars.head(String.valueOf(player)));
+            if (String.valueOf(result.getOrDefault("skin", "")).isBlank()) result.put("skin", avatars.body(server, String.valueOf(player)));
+            if (String.valueOf(result.getOrDefault("avatar", "")).isBlank()) result.put("avatar", avatars.head(server, String.valueOf(player)));
         }
         return result;
     }
@@ -550,7 +593,7 @@ public class TemplateService {
             return Optional.of(memory);
         }
         try {
-            PluginStoredFile file = files.get(COVER_PREFIX + id + "-sample-preview.png");
+            PluginStoredFile file = files.get(previewPath(id));
             if (file == null || file.inputStream() == null) {
                 return Optional.empty();
             }
@@ -564,11 +607,15 @@ public class TemplateService {
     private void cachePreview(String id, PluginRenderedImage image) {
         memoryCovers.put(id, image.content());
         try {
-            files.put(COVER_PREFIX + id + "-sample-preview.png", new ByteArrayInputStream(image.content()),
+            files.put(previewPath(id), new ByteArrayInputStream(image.content()),
                     image.content().length, "image/png");
         } catch (RuntimeException ignored) {
             // 缓存失败不影响本次返回。
         }
+    }
+
+    private static String previewPath(String id) {
+        return COVER_PREFIX + id + (id.startsWith("easybot-") ? "-sample-preview-v2.png" : "-sample-preview.png");
     }
 
     /** 模板里出现的变量名，前端据此生成填写表单。 */

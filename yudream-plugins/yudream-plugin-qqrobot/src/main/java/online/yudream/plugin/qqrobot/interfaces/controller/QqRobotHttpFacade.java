@@ -594,7 +594,7 @@ public class QqRobotHttpFacade {
             var snapshots = bridge == null ? List.of() : bridge.snapshot().stream()
                     .map(row -> {
                         var metrics = new LinkedHashMap<String, Object>();
-                        for (String key : List.of("serverId", "serverName", "tps", "mspt", "heapUsedMiB", "online", "onlinePlayers")) {
+                        for (String key : List.of("serverId", "serverName", "tps", "mspt", "folia", "systemCpu", "processCpu", "heapUsedMiB", "heapMaxMiB", "processRssMiB", "online", "onlinePlayers")) {
                             if (row.containsKey(key)) metrics.put(key, row.get(key));
                         }
                         return metrics;

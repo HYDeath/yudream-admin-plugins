@@ -231,7 +231,7 @@ public final class ServerListSchema {
         schema.put("resolutions", named(RESOLUTIONS,
                 Map.of("standard", "标准 1×（900px）", "high", "高清 1.2×（1080px）", "ultra", "极清 1.6×（1440px）",
                         "xlarge", "超清 2×（1800px）", "custom", "自定义宽度（900–1920px）")));
-        schema.put("avatarSources", named(AVATAR_SOURCES, Map.of("mojang", "正版头像", "none", "不显示头像")));
+        schema.put("avatarSources", named(AVATAR_SOURCES, Map.of("mojang", "游戏内头像", "none", "不显示头像")));
         schema.put("backgroundSources", named(BACKGROUND_SOURCES,
                 Map.of("url", "固定图片", "random", "随机图片 API", "none", "不设置")));
         return schema;

@@ -8,7 +8,8 @@
 
   <style>
 /* TEMPLATE_CSS */
-.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+.poster-bg:not([src^="data:image/"]) {display:none}
+.poster .poster-bg[src^="data:image/"] {display:block;opacity:1}
 .poster { min-height: 0; }
 .summary:has(#playerAvatar[src=""]) { display: none; }
 </style>

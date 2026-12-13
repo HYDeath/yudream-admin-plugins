@@ -85,8 +85,8 @@
         from_server_token: "preview",
         from_user_id: "preview",
         is_bind: false,
-        first_player_name: settings.previewPlayerName || "Steve",
-        player_name_list: [settings.previewPlayerName || "Steve"]
+        first_player_name: window.__yudreamPreviewPlayer || settings.previewPlayerName || "Steve",
+        player_name_list: [window.__yudreamPreviewPlayer || settings.previewPlayerName || "Steve"]
       };
     }
     try {
@@ -106,7 +106,7 @@
     const candidate = firstName && firstName !== "unknown" ? firstName : listName;
     return candidate && candidate !== "unknown"
       ? candidate
-      : String(settings.previewPlayerName || "Steve").trim() || "Steve";
+      : String(window.__yudreamPreviewPlayer || settings.previewPlayerName || "Steve").trim() || "Steve";
   }
 
   function normalizeMinecraftCodes(value) {
@@ -340,6 +340,7 @@
   }
 
   async function applySettings() {
+    if (settings.minOutputHeight) elements.poster.style.minHeight = `${settings.minOutputHeight / settings.renderScale}px`;
     const theme = settings.theme === "liquid" ? "liquid" : "classic";
     const liquidAppearance = settings.liquidAppearance === "tinted" ? "tinted" : "clear";
     elements.poster.classList.toggle("theme-liquid", theme === "liquid");
@@ -578,47 +579,10 @@
   }
 
   async function loadAvatarWithFallback(image, playerName) {
-    const candidates = configApi.buildAvatarCandidates(playerName, settings);
-    const timeoutMs = Math.max(1, Number(settings.avatarSourceTimeoutSeconds) || 3) * 1000;
-    const startedAt = Date.now();
-    image.style.visibility = "hidden";
-
-    for (let index = 0; index < candidates.length; index += 1) {
-      const candidate = candidates[index];
-      configApi.debug("avatar:attempt", {
-        playerName,
-        index: index + 1,
-        total: candidates.length,
-        provider: candidate.provider,
-        url: candidate.url,
-        timeoutMs
-      });
-      try {
-        const result = candidate.detectMissingPlayer
-          ? await loadVerifiedImgdAvatar(image, candidate, timeoutMs)
-          : await loadAvatarSource(image, candidate.url, timeoutMs);
-        configApi.debug("avatar:source-success", {
-          playerName,
-          provider: candidate.provider,
-          url: candidate.url,
-          resolvedUrl: result.resolvedUrl || image.currentSrc || image.src,
-          durationMs: Date.now() - startedAt
-        });
-        image.style.visibility = "visible";
-        return;
-      } catch (error) {
-        configApi.debug("avatar:source-failed", {
-          playerName,
-          provider: candidate.provider,
-          url: candidate.url,
-          reason: error && error.message ? error.message : String(error),
-          durationMs: Date.now() - startedAt
-        });
-      }
-    }
-
-    configApi.debug("avatar:all-sources-failed", { playerName, durationMs: Date.now() - startedAt });
-    image.removeAttribute("src");
+    const head = window.__yudreamPlayerHead?.(playerName);
+    image.hidden = !head;
+    if (head) image.src = head;
+    else image.removeAttribute("src");
   }
 
   async function loadVerifiedImgdAvatar(image, candidate, timeoutMs) {
@@ -726,7 +690,7 @@
       image.addEventListener("load", finish, { once: true });
       image.addEventListener("error", finish, { once: true });
       image.src = url;
-      if (image.complete) finish();
+      if (image.complete && image.naturalWidth > 0) finish();
       setTimeout(() => finish({ type: "timeout" }), 8000);
     });
   }
@@ -1133,6 +1097,12 @@
             reason: "webgl-context-unavailable",
             renderer: "liquidGL"
           });
+          if (image === elements.posterBackground) {
+            const loaded = image.naturalWidth > 0;
+            image.hidden = !loaded;
+            elements.poster.classList.toggle("has-custom-bg", loaded);
+            if (!loaded) image.removeAttribute("src");
+          }
           resolve();
         }
       } catch (error) {

@@ -43,6 +43,7 @@
     serverMetricProfiles: {},
     theme: "classic",
     renderScale: 1.5,
+    minOutputHeight: "",
     fontFamily: "system",
     liquidAppearance: "clear",
     liquidEdgeRefractionRange: 100,
@@ -206,6 +207,7 @@
         settings.queryPlayerName
       ),
       theme: ["classic", "liquid"].includes(settings.theme) ? settings.theme : defaultSettings.theme,
+      minOutputHeight: Number(settings.minOutputHeight) > 0 ? Math.min(4000, Math.round(Number(settings.minOutputHeight))) : "",
       renderScale: [1, 1.5, 2, 2.5, 3].includes(Number(settings.renderScale))
         ? Number(settings.renderScale)
         : defaultSettings.renderScale,

@@ -106,6 +106,7 @@
         server: server.server_name || server.name || "未命名服务器",
         players,
         isOnline: Boolean(server.is_online),
+        onlineKnown: server.onlineKnown !== false,
         error
       };
     }));
@@ -153,6 +154,7 @@
   }
 
   async function applySettings() {
+    if (settings.minOutputHeight) elements.poster.style.minHeight = `${settings.minOutputHeight / settings.renderScale}px`;
     const theme = settings.theme === "liquid" ? "liquid" : "classic";
     const liquidAppearance = settings.liquidAppearance === "tinted" ? "tinted" : "clear";
     elements.poster.classList.toggle("theme-liquid", theme === "liquid");
@@ -241,6 +243,7 @@
 
   function formatTime() {
     return new Date().toLocaleTimeString("zh-CN", {
+      timeZone: "Asia/Shanghai",
       hour12: false,
       hour: "2-digit",
       minute: "2-digit"
@@ -250,10 +253,12 @@
   async function render() {
     const total = countPlayers(state.servers);
     const hasServerErrors = state.servers.some((item) => item.error);
-    elements.totalOnline.textContent = hasServerErrors ? `${total}+` : String(total);
+    const reported = state.servers.filter(item => item.onlineKnown !== false && !item.error).length;
+    const partial = reported < state.servers.length;
+    elements.totalOnline.textContent = partial ? (reported ? `${total}+` : "—") : String(total);
     elements.serverCount.textContent = String(state.servers.length);
     elements.updateTime.textContent = formatTime();
-    elements.statusText.textContent = state.error ? "异常" : hasServerErrors ? "部分异常" : "正常";
+    elements.statusText.textContent = state.error ? "异常" : hasServerErrors ? "部分异常" : partial ? `${reported}/${state.servers.length} 服已上报` : "正常";
 
     if (state.loading) {
       elements.serverList.innerHTML = '<div class="loading">正在获取在线玩家...</div>';
@@ -265,16 +270,13 @@
       return;
     }
 
-    if (!state.servers.length || (total === 0 && !hasServerErrors)) {
+    if (!state.servers.length) {
       elements.serverList.innerHTML = '<div class="empty">当前没有在线玩家</div>';
       return;
     }
 
     elements.serverList.innerHTML = state.servers.map(renderServer).join("");
-    const avatarImages = document.querySelectorAll("[data-avatar]");
-    await Promise.all(Array.from(avatarImages).map((image) => {
-      return loadAvatarWithFallback(image, image.getAttribute("data-player-name") || "Steve");
-    }));
+
   }
 
   async function applyFontSettings() {
@@ -320,47 +322,6 @@
         message: error.message
       });
     }
-  }
-
-  async function loadAvatarWithFallback(image, playerName) {
-    const candidates = configApi.buildAvatarCandidates(playerName, settings);
-    const timeoutMs = Math.max(1, Number(settings.avatarSourceTimeoutSeconds) || 3) * 1000;
-    const startedAt = Date.now();
-
-    for (let index = 0; index < candidates.length; index += 1) {
-      const candidate = candidates[index];
-      configApi.debug("avatar:attempt", {
-        playerName,
-        index: index + 1,
-        total: candidates.length,
-        provider: candidate.provider,
-        url: candidate.url,
-        timeoutMs
-      });
-      try {
-        const result = candidate.detectMissingPlayer
-          ? await loadVerifiedImgdAvatar(image, candidate, timeoutMs)
-          : await loadAvatarSource(image, candidate.url, timeoutMs);
-        configApi.debug("avatar:source-success", {
-          playerName,
-          provider: candidate.provider,
-          url: candidate.url,
-          resolvedUrl: result.resolvedUrl || image.currentSrc || image.src,
-          durationMs: Date.now() - startedAt
-        });
-        return;
-      } catch (error) {
-        configApi.debug("avatar:source-failed", {
-          playerName,
-          provider: candidate.provider,
-          url: candidate.url,
-          reason: error && error.message ? error.message : String(error),
-          durationMs: Date.now() - startedAt
-        });
-      }
-    }
-
-    configApi.debug("avatar:all-sources-failed", { playerName, durationMs: Date.now() - startedAt });
   }
 
   async function loadVerifiedImgdAvatar(image, candidate, timeoutMs) {
@@ -462,7 +423,7 @@
       image.addEventListener("load", finish, { once: true });
       image.addEventListener("error", finish, { once: true });
       image.src = url;
-      if (image.complete) finish();
+      if (image.complete && image.naturalWidth > 0) finish();
       setTimeout(() => finish({ type: "timeout" }), 8000);
     });
   }
@@ -872,6 +833,12 @@
             reason: "webgl-context-unavailable",
             renderer: "liquidGL"
           });
+          if (image === elements.posterBackground) {
+            const loaded = image.naturalWidth > 0;
+            image.hidden = !loaded;
+            elements.poster.classList.toggle("has-custom-bg", loaded);
+            if (!loaded) image.removeAttribute("src");
+          }
           resolve();
         }
       } catch (error) {
@@ -887,7 +854,7 @@
       <article class="server-card">
         <header class="server-header">
           <h2>${escapeHtml(serverItem.server)}</h2>
-          <span>${serverItem.error ? "查询失败" : `${Math.max(players.length, Number(serverItem?.players?.online_count) || 0)} 人在线`}</span>
+          <span>${serverItem.error ? "查询失败" : serverItem.onlineKnown === false ? "等待人数上报" : `${Math.max(players.length, Number(serverItem?.players?.online_count) || 0)} 人在线`}</span>
         </header>
         <div class="player-grid">
           ${serverItem.error ? `<p class="empty">${escapeHtml(serverItem.error)}</p>` : players.map(renderPlayer).join("")}
@@ -904,7 +871,7 @@
 
     return `
       <div class="player">
-        <img data-avatar data-player-name="${escapeHtml(name)}" alt="${escapeHtml(name)}" />
+        ${player.avatar?.startsWith("data:image/png;base64,") ? `<img data-avatar src="${escapeHtml(player.avatar)}" alt="" />` : ""}
         <div>
           <strong>${escapeHtml(name)}</strong>
           ${badge}

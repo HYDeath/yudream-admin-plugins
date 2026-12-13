@@ -11,6 +11,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ServerListSchemaTest {
     @Test
+    void unreportedPopulationDoesNotCountAsAnEmptyServer() {
+        var waiting = new ServerListData.ServerEntry("waiting", "旧桥接", "Java", true, List.of());
+        var empty = new ServerListData.ServerEntry("empty", "空服", "Java", true,
+                List.of(new ServerListData.SubServer("main", 0)));
+        var visible = Map.<String, Object>of("showOnlyOnline", false);
+        var data = new ServerListData(() -> List.of(waiting, empty)).variables(visible);
+        var rows = (List<?>) data.get("servers");
+        assertEquals(false, ((Map<?, ?>) rows.get(0)).get("onlineKnown"));
+        assertEquals("0", ((Map<?, ?>) rows.get(1)).get("online"));
+        assertEquals("1/2 服已上报", data.get("status"));
+        assertEquals("0+", data.get("total"));
+        assertEquals("—", new ServerListData(() -> List.of(waiting)).variables(visible).get("total"));
+        assertEquals("0", new ServerListData(() -> List.of(empty)).variables(visible).get("total"));
+    }
+
+    @Test
     void defaultsUseLiquidGlassAndStandardWidth() {
         Map<String, Object> settings = ServerListSchema.defaults();
         String html = ServerListSchema.html(settings);

@@ -26,13 +26,13 @@ public class InventoryPreview {
     }
 
     public CompletableFuture<PluginRenderedImage> sample() {
-        return renderer.inventory("背包预览", sampleItems(), avatars.views("Steve"),
-                "Steve · 瑶光天工", sampleContainers());
+        return renderer.inventory("背包预览", sampleItems(), SkinViews.SAMPLE.views(),
+                "Steve", sampleContainers());
     }
 
     /** 只出容器页：对齐服务端 /末影箱、/潜影盒 的上报形态（items 为空）。 */
     public CompletableFuture<PluginRenderedImage> containerSample() {
-        return renderer.inventory("容器预览", List.of(), avatars.views("Steve"),
+        return renderer.inventory("容器预览", List.of(), SkinViews.SAMPLE.views(),
                 "末影箱 + 2 个潜影盒", sampleContainers());
     }
 

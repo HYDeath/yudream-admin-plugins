@@ -861,6 +861,8 @@ public class QqBotService {
                 options.forEach(option -> labels.add(option.asText()));
                 Choice choice = new Choice(CommandSettings.ACTION_SHULKER, List.copyOf(labels), player, 0, System.currentTimeMillis() + 120_000);
                 choices.put(choiceKey, choice);
+                String preview = result.path("image").asText("");
+                if (preview.startsWith("base64://")) return Result.image(Base64.getDecoder().decode(preview.substring(9)), choicePrompt(choice));
                 return Result.text(choicePrompt(choice));
             }
             String image = result.path("image").asText("");

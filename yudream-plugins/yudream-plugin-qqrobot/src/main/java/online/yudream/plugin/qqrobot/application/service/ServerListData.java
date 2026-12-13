@@ -80,6 +80,7 @@ public class ServerListData {
 
         List<Map<String, Object>> servers = new ArrayList<>();
         int total = 0;
+        int reported = 0;
         for (ServerEntry entry : entries.values()) {
             if (!entry.enabled() || matches(excluded, entry)) {
                 continue;
@@ -88,50 +89,53 @@ public class ServerListData {
                 continue;
             }
             var snapshot = snapshots.getOrDefault(entry.id(), Map.of());
-            List<Map<String, Object>> players = showPlayers ? players(snapshot) : List.of();
-            int online = onlineCount(entry, players, snapshot);
+            Object roster = snapshot.getOrDefault("onlinePlayers", snapshot.get("players"));
+            List<String> names = roster instanceof List<?> list ? list.stream()
+                    .filter(String.class::isInstance).map(String.class::cast)
+                    .map(String::strip).filter(name -> !name.isEmpty()).toList() : List.of();
+            List<Map<String, Object>> players = showPlayers ? names.stream()
+                    .map(name -> Map.<String, Object>of("name", name, "avatar", bridge == null ? ""
+                            : bridge.avatars().head(entry.id(), name))).toList() : List.of();
+            Integer online = onlineCount(entry, roster instanceof List<?>, names.size(), snapshot);
             boolean connected = snapshots.containsKey(entry.id());
-            if (onlyOnline && !connected && online <= 0) {
+            if (onlyOnline && !connected && (online == null || online == 0)) {
                 continue;
             }
-            total += online;
+            if (online != null) {
+                total += online;
+                reported++;
+            }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", entry.id());
             row.put("name", entry.name());
-            row.put("online", String.valueOf(online));
+            row.put("online", online == null ? "—" : online.toString());
+            row.put("onlineKnown", online != null);
             row.put("connected", connected);
             row.put("edition", entry.edition());
-            row.put("stateClass", online > 0 ? "on" : "off");
+            row.put("stateClass", online != null && online > 0 ? "on" : "off");
             row.put("players", players);
             // 模板里没有 if/else，空名册用一行提示占位，避免空白卡片。
-            row.put("emptyHint", players.isEmpty() && showPlayers ? "暂无玩家在线" : "");
+            row.put("emptyHint", players.isEmpty() && showPlayers && online != null
+                    ? (online == 0 ? "暂无玩家在线" : "暂无玩家名单") : "");
             servers.add(row);
         }
 
         Map<String, Object> variables = new LinkedHashMap<>();
         variables.put("title", text(config, "title", "服务器在线列表"));
         variables.put("site", text(config, "site", ""));
-        variables.put("total", String.valueOf(total));
+        boolean partial = reported < servers.size();
+        variables.put("total", partial ? (reported == 0 ? "—" : total + "+") : String.valueOf(total));
+        variables.put("serverCount", servers.size());
         variables.put("servers", servers);
-        variables.put("updated", LocalTime.now().format(TIME));
-        variables.put("status", servers.isEmpty() ? "无在线" : "正常");
+        variables.put("updated", LocalTime.now(EasyBotImageTemplates.BEIJING).format(TIME));
+        variables.put("status", partial ? reported + "/" + servers.size() + " 服已上报" : servers.isEmpty() ? "无在线" : "正常");
         return variables;
     }
 
-    /** 以桥接快照为准补齐玩家名；没有桥接时只保留人数，名册留空。 */
-    private static List<Map<String, Object>> players(Map<String, Object> session) {
-        Object names = session.getOrDefault("onlinePlayers", session.get("players"));
-        if (!(names instanceof List<?> list)) return List.of();
-        return list.stream().filter(String.class::isInstance).map(String.class::cast)
-                .map(String::strip).filter(name -> !name.isEmpty())
-                .map(name -> Map.<String, Object>of("name", name)).toList();
-    }
-
-    private static int onlineCount(ServerEntry entry, List<Map<String, Object>> players, Map<String, Object> snapshot) {
-        if (snapshot.get("online") instanceof Number count) return Math.max(0, count.intValue());
-        if (!players.isEmpty()) {
-            return players.size();
-        }
+    private static Integer onlineCount(ServerEntry entry, boolean hasRoster, int rosterSize, Map<String, Object> snapshot) {
+        if (snapshot.get("online") instanceof Number count && count.intValue() >= 0) return count.intValue();
+        if (hasRoster) return rosterSize;
+        if (entry.subServers().isEmpty() || entry.subServers().stream().anyMatch(sub -> sub.online() < 0)) return null;
         return entry.subServers().stream().mapToInt(SubServer::online).sum();
     }
 

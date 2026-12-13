@@ -106,40 +106,33 @@ public class ItemCardRenderer {
             return page("<div id=\"inventory-card\" class=\"inventory-containers\">"
                     + String.join("", containers(normalized, containers)) + "</div>");
         }
-        List<ContainerView> boxes = new java.util.ArrayList<>();
-        if (containers != null) containers.stream().filter(box -> "shulker".equals(box.kind())).forEach(boxes::add);
-        for (int index = 0; index < normalized.size(); index++) {
-            ItemView item = normalized.get(index);
-            String source = slotLabel(index);
-            if (item.openedContainer() && boxes.stream().noneMatch(box -> source.equals(box.sourceSlot())))
-                boxes.add(new ContainerView("shulker", displayName(item), source, item.container()));
-        }
         StringBuilder storage = new StringBuilder(), hotbar = new StringBuilder(), equipment = new StringBuilder();
-        for (int index = 9; index < 36; index++) storage.append(markedSlot(itemAt(normalized, index), index, boxes));
+        for (int index = 9; index < 36; index++) storage.append(slot(itemAt(normalized, index), 1));
         for (int index = 0; index < 9; index++) hotbar.append("<div class=\"hotbar-cell\"><span class=\"hotkey\">" + (index + 1)
-                + "</span>" + markedSlot(itemAt(normalized, index), index, boxes) + "</div>");
+                + "</span>" + slot(itemAt(normalized, index), 1) + "</div>");
         for (int index = 39; index >= 36; index--) equipment.append(equipSlot(itemAt(normalized, index), slotLabel(index)));
         String skin = skinDataUri != null && skinDataUri.startsWith("data:image/")
                 ? "<img class=\"skin\" src=\"" + escape(skinDataUri) + "\" alt=\"玩家皮肤正背面\">" : "<div class=\"skin-empty\">皮肤暂不可用</div>";
-        String summary = boxes.isEmpty() ? "该玩家背包中未发现潜影盒" : "潜影盒共 " + boxes.size() + " 个 · 发送「潜影盒」按编号打开";
         return page("<div id=\"inventory-card\" class=\"inventory-main\" style=\"background-image:linear-gradient(180deg,rgba(8,11,16,.18),rgba(8,11,16,.84)),url('"
                 + background(MAIN_BACKGROUNDS, title) + "')\"><div class=\"head\"><span class=\"title\">" + escape(title)
                 + "</span><span class=\"subtitle\">" + escape(subtitle) + "</span></div>"
                 + "<div class=\"player\"><div class=\"equip left\">" + equipment + "</div><div class=\"figure\">" + skin
                 + "</div><div class=\"offhand\">" + equipSlot(itemAt(normalized, 40), "副手") + "</div></div>"
-                + "<div class=\"grid storage\">" + storage + "</div><div class=\"grid hotbar\">" + hotbar + "</div>"
-                + "<div class=\"box-summary\">" + escape(summary) + "</div><div class=\"inventory-footer\">瑶光天工 · 背包预览 · 快捷栏 1–9</div></div>");
+                + "<div class=\"grid storage\">" + storage + "</div><div class=\"grid hotbar\" aria-label=\"快捷栏\">" + hotbar + "</div>"
+                + "</div>");
     }
 
-    private String markedSlot(ItemView item, int index, List<ContainerView> boxes) {
-        String marker = "";
-        for (int box = 0; box < boxes.size(); box++) {
-            if (slotLabel(index).equals(boxes.get(box).sourceSlot())) {
-                marker = "<span class=\"box-index\">" + (box + 1) + "</span>";
-                break;
-            }
+    public CompletableFuture<PluginRenderedImage> shulkerChoices(List<ContainerView> boxes, List<ItemView> icons) {
+        StringBuilder rows = new StringBuilder();
+        for (int index = 0; index < boxes.size(); index++) {
+            ContainerView box = boxes.get(index);
+            rows.append("<div class=\"choice\">").append(icon(icons.get(index), SLOT_ICON_SIZE))
+                    .append("<b>").append(index + 1).append(". ").append(escape(box.label())).append("</b><span>")
+                    .append(escape(box.sourceSlot())).append("</span></div>");
         }
-        return "<div class=\"numbered-slot\">" + slot(item, 1) + marker + "</div>";
+        String html = page("<div id=\"inventory-card\" class=\"choices\"><div class=\"title\">我的潜影盒</div>" + rows
+                + "<small>回复序号打开，或回复「取消」</small></div>");
+        return safely(() -> render.html(html, "#inventory-card", "潜影盒选择"), "潜影盒选择");
     }
 
     private static final int ARMOR_OFFSET = STORAGE_SLOTS + HOTBAR_SLOTS;
@@ -279,16 +272,8 @@ public class ItemCardRenderer {
         if (item == null || item.empty()) {
             return "<div class=\"slot empty\"></div>";
         }
-        StringBuilder extra = new StringBuilder();
-        if (!item.enchantments().isEmpty()) {
-            extra.append("<div class=\"glint\"></div>");
-        }
-        if (item.openedContainer()) {
-            extra.append("<span class=\"opened\"></span>");
-        }
         String count = item.count() > 1 ? "<span class=\"count\">" + item.count() + "</span>" : "";
-        String durability = "";
-        durability = durabilityBar(item);
+        String durability = durabilityBar(item);
         String tooltip = "<div class=\"tooltip\"><div class=\"tt-name " + rarityClass(item.rarity()) + "\">"
                 + styled(displayName(item)) + "</div>"
                 + item.lore().stream().map(line -> "<div class=\"tt-lore\">" + styled(line) + "</div>")
@@ -298,13 +283,14 @@ public class ItemCardRenderer {
                 + "</div>";
         String label = depth == 0
                 ? "<span class=\"label\">" + escape(stripColors(displayName(item))) + "</span>" : "";
-        return "<div class=\"cell\"><div class=\"slot\">" + extra + icon(item, SLOT_ICON_SIZE) + count
+        return "<div class=\"cell\"><div class=\"slot\">" + icon(item, SLOT_ICON_SIZE) + count
                 + durability + tooltip + "</div>" + label + "</div>";
     }
 
     private String icon(ItemView item, int size) {
+        String effect = item.enchantments().isEmpty() ? "icon" : "icon enchanted";
         if (!item.iconDataUri().isBlank()) {
-            return "<img class=\"icon\" style=\"width:" + size + "px;height:" + size + "px\" src=\""
+            return "<img class=\"" + effect + "\" style=\"width:" + size + "px;height:" + size + "px\" src=\""
                     + item.iconDataUri() + "\" alt=\"\">";
         }
         if ("shield".equals(item.shortId())) {
@@ -313,7 +299,7 @@ public class ItemCardRenderer {
         // 服务端没上报（后台预览），或该物品在资源包里没命中：用内置原版纹理。
         var fallbackIcon = builtin.icon(item.itemId(), BuiltinTextures.defaultLeatherColor(item.itemId()));
         if (fallbackIcon.isPresent()) {
-            return "<img class=\"icon\" style=\"width:" + size + "px;height:" + size + "px\" src=\""
+            return "<img class=\"" + effect + "\" style=\"width:" + size + "px;height:" + size + "px\" src=\""
                     + fallbackIcon.get() + "\" alt=\"\">";
         }
         String label = prettify(item.shortId());
@@ -358,6 +344,7 @@ public class ItemCardRenderer {
                 .slot:hover{outline:2px solid #8c8cff;z-index:5}
                 .grid.hotbar{margin-top:2px}
                 .icon{image-rendering:pixelated;filter:drop-shadow(0 4px 6px rgba(0,0,0,.45))}
+                .icon.enchanted{filter:drop-shadow(0 0 2px #a879cb)}
                 .fallback{display:flex;align-items:center;justify-content:center;border-radius:8px;
                   background:#2c2c38;color:#9a9ab0;font-size:20px;font-weight:700}
                 .count{position:absolute;right:6px;bottom:4px;font-size:15px;font-weight:700;
@@ -367,14 +354,6 @@ public class ItemCardRenderer {
                   background:linear-gradient(90deg,#3ddc84,#a3e635)}
                 .label{display:block;width:72px;text-align:center;font-size:10px;line-height:1.2;
                   color:#8b8ba0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-                /* 附魔光效：一条 1px 斜向高光 + 极淡内辉光。整块填色会变成紫色方块。 */
-                .glint{position:absolute;left:50%;top:50%;width:44px;height:44px;transform:translate(-50%,-50%);
-                  border-radius:8px;pointer-events:none;
-                  background:linear-gradient(115deg,
-                    transparent 38%,rgba(216,190,255,.55) 47%,rgba(216,190,255,.55) 53%,transparent 62%);
-                  box-shadow:inset 0 0 6px rgba(170,120,255,.35)}
-                .opened{position:absolute;left:5px;top:5px;width:7px;height:7px;border-radius:50%;
-                  background:#79c0ff;box-shadow:0 0 6px #79c0ff}
                 .tooltip{display:none;position:absolute;left:50%;bottom:calc(100% + 10px);transform:translateX(-50%);
                   min-width:160px;max-width:260px;padding:10px 12px;border-radius:8px;background:rgba(12,12,18,.97);
                   border:1px solid #4a4a68;text-align:left;z-index:20;pointer-events:none}
@@ -382,6 +361,8 @@ public class ItemCardRenderer {
                 .tt-name{font-size:13px;font-weight:700;margin-bottom:4px;white-space:nowrap}
                 .tt-lore{font-size:11px;color:#a6a6b8;line-height:1.5;white-space:pre-wrap}
                 .tt-ench{font-size:11px;color:#b392f0}
+                .choices{min-width:350px;max-width:680px}.choice{display:flex;align-items:center;gap:12px;margin:6px 0}
+                .choice span,.choices small{color:#b6bcc8}.choice span{margin-left:auto}
                 .single{display:flex;gap:28px;align-items:center;padding:24px;border-radius:16px;
                   background:linear-gradient(145deg,#22222c,#16161d);border:1px solid #34343f}
                 .single-tip{display:flex;flex-direction:column;gap:6px}
@@ -391,7 +372,7 @@ public class ItemCardRenderer {
                 .lore{font-size:13px;color:#a6a6b8;line-height:1.5}
                 .ench{font-size:13px;color:#b392f0}
 
-                #inventory-card.inventory-main{position:relative;width:710px;height:714px;padding:0;border-radius:8px;overflow:hidden;background-size:cover;color:#eae2d0}
+                #inventory-card.inventory-main{position:relative;width:710px;height:666px;padding:0;border-radius:8px;overflow:hidden;background-size:cover;color:#eae2d0}
                 .inventory-main .head{position:absolute;top:8px;left:26px;max-width:658px;margin:0;padding:6px 10px;border-radius:6px;background:rgba(10,12,16,.72);white-space:nowrap;overflow:hidden}
                 .inventory-main .title{font-size:16px;margin:0;color:#d6b266}.inventory-main .subtitle{font-size:11px;color:#b9bdc5}
                 .inventory-main .player{position:absolute;left:26px;top:62px;width:658px;height:298px;margin:0;padding:0;border:0;background:none;display:block}
@@ -408,9 +389,6 @@ public class ItemCardRenderer {
                 .inventory-main .cell,.inventory-main .slot{width:65px;height:65px}.inventory-main .cell{gap:0}
                 .inventory-main .slot,.inventory-containers .slot{border-radius:6px;background:rgba(14,17,22,.66);border:1px solid rgba(126,134,146,.47);box-shadow:none}
                 .inventory-main .label,.inventory-containers .label{display:none}.numbered-slot,.hotbar-cell{position:relative}.hotkey{position:absolute;z-index:2;top:3px;left:5px;color:#969ea8;font-size:11px}
-                .box-index{position:absolute;top:2px;right:3px;padding:1px 5px;border-radius:5px;background:#d6b266;color:#101318;font-size:13px;font-weight:700}
-                .inventory-main .box-summary{position:absolute;top:660px;left:38px;right:38px;font-size:12px;color:#eae2d0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-                .inventory-footer{position:absolute;top:689px;left:38px;font-size:11px;color:#969ea8}
                 #inventory-card.inventory-containers{width:708px;padding:0;background:transparent;border-radius:8px}
                 .inventory-containers .section.container{position:relative;width:708px;height:349px;margin:0;padding:0;border:0;border-radius:8px;background-size:cover;overflow:hidden}
                 .inventory-containers .section-label{position:absolute;left:22px;top:10px;max-width:660px;padding:7px 12px;font-size:14px;color:#eae2d0;background:rgba(10,12,16,.6);border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

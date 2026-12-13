@@ -80,6 +80,8 @@ public class BridgeHub {
     private final java.util.function.Consumer<String> notice;
     private final online.yudream.plugin.qqrobot.application.service.AvatarService avatars = new online.yudream.plugin.qqrobot.application.service.AvatarService(true);
 
+    public online.yudream.plugin.qqrobot.application.service.AvatarService avatars() { return avatars; }
+
     public BridgeHub(SettingsService settings, BindCodeService codes, BindingService bindings,
                      GroupService groups, ItemCardRenderer items, PluginSecretStore secrets,
                      java.util.function.Consumer<String> notice) {
@@ -194,6 +196,7 @@ public class BridgeHub {
                 case "bind.unbind" -> handleUnbind(session, requestId, data);
                 case "bind.query" -> handleQuery(session, requestId, data);
                 case "bind.admission" -> handleAdmission(session, requestId, data);
+                case "player.skin" -> avatars.remember(session.serverId(), text(data, "player"), text(data, "texture"), data.path("slim").asBoolean());
                 case "player.quit" -> handleQuit(session, data);
                 case "player.card" -> handleCard(session, data);
                 case "chat.game" -> groups.relayFromGame(session.serverId(), text(data, "player"), text(data, "message"));
@@ -367,6 +370,10 @@ public class BridgeHub {
     }
 
     private void handleState(BridgeSession session, JsonNode data) {
+        // Each state report is a new measurement. An unavailable sample expires the previous value.
+        for (String key : List.of("systemCpu", "processCpu", "heapUsedMiB", "heapMaxMiB", "processRssMiB")) {
+            if (!data.hasNonNull(key)) session.state(key, null);
+        }
         data.fields().forEachRemaining(entry -> {
             JsonNode value = entry.getValue();
             Object plain = value.isNumber() ? value.numberValue()
@@ -705,7 +712,11 @@ public class BridgeHub {
         String title = text(data, "title");
         String subtitle = text(data, "subtitle");
         String skin = text(data, "skin");
-        if (!skin.isBlank() && !skin.startsWith("data:image/")) skin = avatars.views(skin);
+        if (!skin.isBlank() && !skin.startsWith("data:image/")) {
+            String texture = text(data, "skinTexture");
+            if (!texture.isEmpty()) avatars.remember(session.serverId(), skin, texture, data.path("slim").asBoolean());
+            skin = avatars.views(session.serverId(), skin);
+        }
         List<ItemView> items = new ArrayList<>();
         JsonNode array = data.path("items");
         if (array.isArray()) {
@@ -735,7 +746,17 @@ public class BridgeHub {
                 result.put("message", "该玩家背包中未发现潜影盒。");
                 var options = result.putArray("choices");
                 boxes.forEach(box -> options.add(box.label() + " · " + box.sourceSlot()));
-                waiting.complete(result);
+                if (boxes.isEmpty()) { waiting.complete(result); return; }
+                var icons = new ArrayList<ItemView>();
+                for (var node : reported) if ("shulker".equals(text(node, "kind"))) {
+                    String id = text(node, "itemId");
+                    icons.add(new ItemView(id.isBlank() ? "minecraft:shulker_box" : id, 1, 0, 0,
+                            "", List.of(), List.of(), text(node, "icon"), "common", 0, List.of()).normalized());
+                }
+                this.items.shulkerChoices(boxes, icons).whenComplete((image, error) -> {
+                    if (error == null && image != null) result.put("image", "base64://" + Base64.getEncoder().encodeToString(image.content()));
+                    waiting.complete(result);
+                });
             }
             return;
         }

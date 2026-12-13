@@ -8,7 +8,12 @@
 
   <style>
 /* TEMPLATE_CSS */
-.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+.poster-bg:not([src^="data:image/"]) {display:none}
+.poster .poster-bg[src^="data:image/"] {display:block;opacity:1}
+img[data-avatar]:not([src^="data:image/"]) {display:none}
+.player:has(img[data-avatar]:not([src^="data:image/"])) {grid-template-columns:minmax(0,1fr)}
+.server-card:has(.player-grid:not(:has(.player))) .server-header {margin-bottom:0}
+.server-header [data-known="false"] .count,.server-header [data-known]:not([data-known="false"]) .pending {display:none}
 </style>
   </head>
   <body>
@@ -31,7 +36,7 @@
           <strong id="serverCount">{{serverCount}}</strong>
         </div>
         <div data-option="showCurrentTime">
-          <span>更新时间</span>
+          <span>更新时间（北京时间）</span>
           <strong id="updateTime">{{updated}}</strong>
         </div>
         <div data-option="showOnlineStatus">
@@ -43,11 +48,11 @@
       <section class="server-list" id="serverList">
         {{#each servers}}
         <article class="server-card">
-          <header class="server-header"><h2>{{name}}</h2><span>{{online}} 人在线</span></header>
+          <header class="server-header"><h2>{{name}}</h2><span data-known="{{onlineKnown}}"><bdi class="count">{{online}} 人在线</bdi><bdi class="pending">等待人数上报</bdi></span></header>
           <div class="player-grid">{{#each players}}
-            <div class="player"><strong>{{name}}</strong></div>
+            <div class="player"><img data-avatar src="{{avatar}}" alt=""><strong>{{name}}</strong></div>
           {{/each}}</div>
-          <p>{{emptyHint}}</p>
+          
         </article>
         {{/each}}
       </section>

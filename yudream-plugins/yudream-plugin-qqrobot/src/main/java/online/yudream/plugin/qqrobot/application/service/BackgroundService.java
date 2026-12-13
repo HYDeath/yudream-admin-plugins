@@ -53,6 +53,7 @@ public class BackgroundService {
             }
         }
         String value = fetch(url);
+        if (value.isEmpty()) return cache.getOrDefault(url, "");
         cache.put(url, value);
         return value;
     }

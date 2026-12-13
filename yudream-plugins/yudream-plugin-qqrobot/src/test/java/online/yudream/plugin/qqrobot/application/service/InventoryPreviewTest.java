@@ -43,9 +43,11 @@ class InventoryPreviewTest {
         assertTrue(html.contains("快捷栏"));
         assertTrue(html.contains("class=\"player\""));
         assertTrue(html.contains("equip-slot"));
-        assertTrue(html.contains("潜影盒"));
+        assertFalse(html.contains("发送「潜影盒」"));
         assertTrue(html.contains("durability"));
-        assertTrue(html.contains("class=\"glint\""));
+        assertTrue(html.contains("class=\"icon enchanted\""));
+        assertFalse(html.contains("class=\"box-index\""));
+        assertFalse(html.contains("inventory-footer"));
         assertTrue(html.contains("战利品箱"));
     }
 

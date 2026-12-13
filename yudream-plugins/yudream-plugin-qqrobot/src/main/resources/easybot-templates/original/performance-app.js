@@ -226,6 +226,9 @@
     return {
       name: server && (server.server_name || server.name) || "未命名服务器",
       token,
+      folia: server?.folia === true,
+      heapMaxMiB: server?.heapMaxMiB,
+      processRssMiB: server?.processRssMiB,
       isOnline: Boolean(server && server.is_online)
     };
   }
@@ -277,8 +280,19 @@
 
   async function fetchServerDashboard(server, baseContext) {
     const profile = getServerProfile(server.token);
-    const displayServer = { ...server, name: profile.displayName || server.name };
-    const metricDefinitions = parseMetricConfig(profile.metricConfig);
+    const displayServer = { ...server, name: (profile.displayName || server.name) + (server.folia ? " · Folia" : "") };
+    const metricDefinitions = parseMetricConfig(profile.metricConfig).filter(metric => !server.folia ||
+      !["%server_tps_1%", "%server:tps%", "%spark_tickduration_10s%", "%server:mspt%"].includes(metric.placeholder));
+    if (server.folia) {
+      for (const metric of metricDefinitions) {
+        if (["%server_ram_used%", "%server:used_ram%"].includes(metric.placeholder)) {
+          metric.label = "JVM 已用堆内存";
+          metric.unit = "MiB";
+        }
+      }
+      if (server.heapMaxMiB != null) metricDefinitions.push(...parseMetricConfig("JVM 堆上限|%bridge_heap_max%|MiB|neutral||"));
+      if (server.processRssMiB != null) metricDefinitions.push(...parseMetricConfig("进程驻留内存|%bridge_rss%|MiB|neutral||"));
+    }
     if (!server.isOnline) {
       configApi.debug("performance:server-offline", { server });
       return buildUnavailableDashboard(displayServer, metricDefinitions, new Error("服务器当前离线"));
@@ -404,6 +418,7 @@
   }
 
   async function applySettings() {
+    if (settings.minOutputHeight) elements.poster.style.minHeight = `${settings.minOutputHeight / settings.renderScale}px`;
     const theme = settings.theme === "liquid" ? "liquid" : "classic";
     const liquidAppearance = settings.liquidAppearance === "tinted" ? "tinted" : "clear";
     elements.poster.classList.toggle("theme-liquid", theme === "liquid");
@@ -469,15 +484,15 @@
       return;
     }
     const dashboards = state.dashboards;
-    const totalMetricCount = dashboards.reduce((total, dashboard) => total + dashboard.diagnostics.metricCount, 0);
+    const totalMetricCount = dashboards.reduce((total, dashboard) => total + dashboard.diagnostics.resolvedCount, 0);
     const latestUpdate = dashboards.reduce((latest, dashboard) => Math.max(latest, Number(dashboard.updatedAt) || 0), 0);
     elements.serverName.textContent = `${dashboards.length} 台`;
     elements.updateTime.textContent = latestUpdate
-      ? new Date(latestUpdate).toLocaleTimeString("zh-CN", { hour12: false })
+      ? new Date(latestUpdate).toLocaleTimeString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false })
       : "--:--:--";
     elements.metricCount.textContent = `${totalMetricCount} 项`;
     elements.serverList.innerHTML = dashboards.length
-      ? dashboards.map(renderServerDashboard).join("")
+      ? [...dashboards].sort((a, b) => Number(!a.diagnostics.resolvedCount) - Number(!b.diagnostics.resolvedCount)).map(renderServerDashboard).join("")
       : '<div class="empty"><span>当前没有选择要显示的服务器，请前往配置页勾选</span></div>';
     applyHealthSummary(dashboards);
   }
@@ -494,14 +509,19 @@
   function renderServerDashboard(dashboard) {
     const diagnostics = dashboard.diagnostics;
     const severity = getDashboardSeverity(dashboard);
+    if (!diagnostics.resolvedCount) {
+      const message = !dashboard.server.isOnline ? "离线" : dashboard.error ? "读取失败"
+        : diagnostics.metricCount ? "已连接，等待性能数据" : "尚未配置性能指标";
+      return `<article class="server-card metrics-panel server-health-${severity}">
+        <header class="server-header compact"><h2>${minecraftTextToHtml(dashboard.server.name)}</h2>
+        <span class="server-result-badge is-${severity}">${message}</span></header></article>`;
+    }
     const statusText = !dashboard.server.isOnline
       ? "离线"
       : dashboard.error
         ? "读取失败"
         : `${diagnostics.resolvedCount}/${diagnostics.metricCount} 可用`;
-    const metrics = dashboard.metrics.length
-      ? dashboard.metrics.map(renderMetric).join("")
-      : '<div class="empty"><span>该服务器尚未配置性能指标</span></div>';
+    const metrics = dashboard.metrics.filter(metric => metric.value !== "--").map(renderMetric).join("");
     return `
       <article class="server-card metrics-panel server-health-${severity}">
         <header class="server-header">
@@ -517,6 +537,12 @@
   }
 
   function applyHealthSummary(dashboards) {
+    if (!dashboards.some(dashboard => dashboard.server.isOnline)) {
+      elements.healthSummary.className = "summary health-unknown";
+      elements.healthText.textContent = "离线";
+      elements.healthDetail.textContent = "暂无在线服务器";
+      return;
+    }
     let severity = "unknown";
     if (dashboards.length) {
       const severities = dashboards.map(getDashboardSeverity);
@@ -602,7 +628,7 @@
       image.addEventListener("load", finish, { once: true });
       image.addEventListener("error", finish, { once: true });
       image.src = url;
-      if (image.complete) finish();
+      if (image.complete && image.naturalWidth > 0) finish();
       setTimeout(() => finish({ type: "timeout" }), 8000);
     });
   }
@@ -997,6 +1023,12 @@
             reason: "webgl-context-unavailable",
             renderer: "liquidGL"
           });
+          if (image === elements.posterBackground) {
+            const loaded = image.naturalWidth > 0;
+            image.hidden = !loaded;
+            elements.poster.classList.toggle("has-custom-bg", loaded);
+            if (!loaded) image.removeAttribute("src");
+          }
           resolve();
         }
       } catch (error) {

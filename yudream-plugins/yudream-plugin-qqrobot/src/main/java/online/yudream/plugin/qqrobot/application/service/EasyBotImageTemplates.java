@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 public final class EasyBotImageTemplates {
+    static final java.time.ZoneId BEIJING = java.time.ZoneId.of("Asia/Shanghai");
     static final String ONLINE = "easybot-online";
     static final String STATISTICS = "easybot-statistics";
     static final String PERFORMANCE = "easybot-performance";
@@ -51,7 +52,26 @@ public final class EasyBotImageTemplates {
         String html = read(resource + ".html").replace("/* TEMPLATE_CSS */", read(resource + ".css"));
         return new ImageTemplate(id, name, version, description + " · 基于 EasyBot Image Templates",
                 "BaiZhouziYou", "EasyBot 图库", List.of("EasyBot", "原版主题"),
-                "", "", html, 880, Map.of("sourceUrl", SOURCE), Instant.EPOCH, Instant.EPOCH);
+                "", "", html, 900, Map.of("sourceUrl", SOURCE, "backgroundSource", "random", "backgroundApi", ServerListSchema.DEFAULT_RANDOM_API,
+                        "backgroundCategory", ServerListSchema.DEFAULT_RANDOM_CATEGORY), Instant.EPOCH, Instant.EPOCH);
+    }
+
+    // EasyBot's resolution presets scale its 900 CSS pixel layout only once, at capture.
+    static String outputLayout(ImageTemplate template) {
+        String html = template.html();
+        if (!List.of(ONLINE, STATISTICS, PERFORMANCE).contains(template.id())) return html;
+        Map<?, ?> options = template.settings().get("originalOptions") instanceof Map<?, ?> saved ? saved : Map.of();
+        double scale = number(options.get("renderScale"), 1.5);
+        if (!List.of(1.0, 1.5, 2.0, 2.5, 3.0).contains(scale)) scale = 1.5;
+        double minHeight = number(options.get("minOutputHeight"), 0);
+        String minimum = minHeight > 0 && minHeight <= 4000 ? "min-height:" + minHeight / scale + "px;" : "";
+        String layout = "<style>html{zoom:" + scale + "}#template-root{" + minimum + "}</style>";
+        return html.replace("</head>", layout + "</head>");
+    }
+
+    private static double number(Object value, double fallback) {
+        try { return Double.parseDouble(String.valueOf(value)); }
+        catch (NumberFormatException ignored) { return fallback; }
     }
 
     static Map<String, Object> statistics(Map<String, Object> variables) {
@@ -84,21 +104,34 @@ public final class EasyBotImageTemplates {
     }
 
     static Map<String, Object> performance(List<Map<String, Object>> state) {
-        var servers = state.stream().map(server -> Map.of(
-                "name", server.getOrDefault("serverName", "服务器"),
-                "online", server.getOrDefault("online", "—"),
-                "metrics", List.of(
-                        metric("TPS", server.get("tps"), ""),
-                        metric("平均刻耗时", server.get("mspt"), "ms"),
-                        metric("堆内存", server.get("heapUsedMiB"), "MiB"),
-                        metric("在线人数", server.get("online"), "人")))).toList();
-        return Map.of("servers", servers, "status", servers.isEmpty() ? "桥接离线" : "已连接",
-                "updated", LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")),
-                "metricCount", 4, "serverCount", servers.size());
+        var servers = new java.util.ArrayList<Map<String, Object>>();
+        int count = 0;
+        for (var server : state) {
+            boolean folia = Boolean.TRUE.equals(server.get("folia"));
+            var metrics = new java.util.ArrayList<Map<String, Object>>();
+            if (!folia) {
+                metrics.add(metric("TPS", server.get("tps"), ""));
+                metrics.add(metric("平均刻耗时", server.get("mspt"), "ms"));
+            }
+            metrics.add(metric("系统 CPU", server.get("systemCpu"), "%"));
+            metrics.add(metric("进程 CPU", server.get("processCpu"), "%"));
+            metrics.add(metric("JVM 已用堆内存", server.get("heapUsedMiB"), "MiB"));
+            metrics.add(metric("JVM 堆上限", server.get("heapMaxMiB"), "MiB"));
+            metrics.add(metric("进程驻留内存", server.get("processRssMiB"), "MiB"));
+            metrics.add(metric("在线人数", server.get("online"), "人"));
+            metrics.removeIf(point -> List.of("—", "--").contains(point.get("value")));
+            count += metrics.size();
+            servers.add(Map.of("name", server.getOrDefault("serverName", "服务器") + (folia ? " · Folia" : ""),
+                    "online", server.getOrDefault("online", "—"), "metrics", metrics));
+        }
+        servers.sort(java.util.Comparator.comparing(row -> ((List<?>) row.get("metrics")).isEmpty()));
+        return Map.of("servers", servers, "status", servers.isEmpty() ? "离线" : "已连接",
+                "updated", LocalTime.now(BEIJING).format(DateTimeFormatter.ofPattern("HH:mm:ss")),
+                "metricCount", count, "serverCount", servers.size());
     }
 
     private static Map<String, Object> metric(String label, Object value, String unit) {
-        return Map.of("label", label, "value", value == null || String.valueOf(value).isBlank() ? "—" : value, "unit", unit);
+        return Map.of("label", label, "value", value == null || String.valueOf(value).isBlank() ? "—" : value, "unit", value == null || String.valueOf(value).isBlank() ? "" : unit);
     }
 
     private static String read(String file) {

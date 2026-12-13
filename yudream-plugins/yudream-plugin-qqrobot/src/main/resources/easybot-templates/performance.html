@@ -8,7 +8,14 @@
 
   <style>
 /* TEMPLATE_CSS */
-.poster:has(.poster-bg[src^="data:image/"]) .poster-bg {opacity:1}
+.poster-bg:not([src^="data:image/"]) {display:none}
+.poster .poster-bg[src^="data:image/"] {display:block;opacity:1}
+.stats-grid:has(> :nth-child(4):last-child) {grid-template-columns:repeat(2,minmax(0,1fr))}
+.stats-grid .stat-card small {margin-left:.35em;font-size:.65em;font-weight:500;opacity:.85}
+.server-header .waiting, .server-header [data-online="—"], .server-header [data-online=""] {display:none}
+.server-card:not(:has(.stat-card)) .stats-grid {display:none}
+.server-card:not(:has(.stat-card)) .server-header {margin-bottom:0}
+.server-card:not(:has(.stat-card)) .waiting {display:inline}
 </style>
   </head>
   <body>
@@ -33,7 +40,7 @@
           <strong id="serverName">{{serverCount}} 台</strong>
         </div>
         <div>
-          <span>更新时间</span>
+          <span>更新时间（北京时间）</span>
           <strong id="updateTime">{{updated}}</strong>
         </div>
         <div>
@@ -45,9 +52,9 @@
       <section class="server-list" id="serverList">
         {{#each servers}}
         <article class="server-card">
-          <header class="server-header"><h2>{{name}}</h2><span>{{online}} 人在线</span></header>
+          <header class="server-header"><h2>{{name}}</h2><span data-online="{{online}}">{{online}} 人在线</span><span class="waiting">已连接，等待性能数据</span></header>
           <div class="stats-grid">{{#each metrics}}
-            <article class="stat-card"><span>{{label}}</span><strong>{{value}}</strong><i>{{unit}}</i></article>
+            <article class="stat-card"><span>{{label}}</span><strong>{{value}}<small>{{unit}}</small></strong></article>
           {{/each}}</div>
         </article>
         {{/each}}

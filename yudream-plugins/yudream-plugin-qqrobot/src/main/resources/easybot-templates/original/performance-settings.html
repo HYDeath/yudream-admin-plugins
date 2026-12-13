@@ -46,6 +46,7 @@
                   </select>
                   <small class="field-help">只提高输出像素，不改变排版；档位越高，性能占用和渲染耗时越高。</small>
                 </label>
+                <label class="field full"><span>最小成图高度（像素）</span><input name="minOutputHeight" type="number" min="1" max="4000" placeholder="使用模板默认高度" /></label>
                 <label class="field full"><span>字体</span><select name="fontFamily"><option value="system">系统默认（加载最快）</option><option value="noto-sans-sc">Noto Sans SC（内置）</option><option value="source-han-sans">Source Han Sans SC / 思源黑体（内置）</option></select></label>
                 <label class="field full" data-theme-field="liquid"><span>液态玻璃外观</span><select name="liquidAppearance"><option value="clear">清澈（背景更通透）</option><option value="tinted">着色（对比度更高）</option></select></label>
                 <label class="field full" data-theme-field="liquid"><span>边缘折射范围：<output data-range-value="liquidEdgeRefractionRange">100%</output></span><input name="liquidEdgeRefractionRange" type="range" min="50" max="150" step="5" /></label>
