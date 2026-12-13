@@ -153,7 +153,7 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
     packVersion: (packId: string, version: string) =>
       sdk.http.get<PackManifest>(`/v1/admin/packs/${encodeURIComponent(packId)}/manifest/${encodeURIComponent(version)}`),
     servers: (page = 1, size = 20) => sdk.http.get<{ servers: ServerView[], total: number }>(`/v1/admin/servers?page=${page}&size=${size}`),
-    saveBinding: (serverId: string, binding: { packId: string, channel: string, pinnedVersion: string | null, updatePolicy: string }) =>
+    saveBinding: (serverId: string, binding: ServerBinding) =>
       rawPut<ServerBinding>(`/mip/api/servers/${encodeURIComponent(serverId)}/binding`, binding),
     bundles: () => sdk.http.get<{ bundles: BundleDoc[] }>('/v1/admin/bundles'),
     statsSummary: (days = 14) =>

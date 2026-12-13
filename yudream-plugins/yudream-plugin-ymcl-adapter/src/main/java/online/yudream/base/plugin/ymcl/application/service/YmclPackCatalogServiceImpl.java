@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * MIP 整合包目录聚合（YmclPackCatalogService 实现）：
- * packs × versions（每 pack 取最新 releasedAt 且未 yank）× bindings
+ * 依据服务器绑定的渠道和固定版本选择整合包
  * （必装绑定 packId 才进目录；optionalPackId 增强包不进）。
  * 整包 sha512 现场从归档计算并缓存于版本文档（archiveSha512）。
  */
@@ -42,34 +42,14 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
 
     @Override
     public List<Map<String, Object>> catalog() {
-        Map<String, Map<String, Object>> packs = scan(PACKS);
-        Map<String, Map<String, Object>> versions = scan(VERSIONS);
-
-        // 每 pack 最新发布版本（releasedAt 最大、未 yank）
-        Map<String, Map<String, Object>> latest = new LinkedHashMap<>();
-        for (Map<String, Object> version : versions.values()) {
-            if (num(version.get("yanked")) > 0) {
-                continue;
-            }
-            String packId = text(version.get("packId"));
-            if (packId == null) {
-                continue;
-            }
-            Map<String, Object> current = latest.get(packId);
-            if (current == null || num(version.get("releasedAt")) > num(current.get("releasedAt"))) {
-                latest.put(packId, version);
-            }
-        }
-
         List<Map<String, Object>> catalog = new ArrayList<>();
-        for (Map<String, Object> binding : documents.findAll(BINDINGS, 1, 200)) {
+        for (Map<String, Object> binding : access.scan(BINDINGS)) {
             String packId = text(binding.get("packId"));
             String serverId = text(binding.get("serverId"));
             if (packId == null || serverId == null || access.packRestricted(packId) || !access.serverVisible(serverId, null)) {
                 continue;
             }
-            Map<String, Object> version = resolveVersion(latest, versions, packId,
-                    text(binding.get("pinnedVersion")));
+            Map<String, Object> version = access.releaseFor(binding).orElse(null);
             if (version == null) {
                 continue;
             }
@@ -78,7 +58,7 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
                 // 绑定的服务器已关闭/删除：条目整体不进目录（mc-interop 导入与启动器 /v1/data 同源生效）
                 continue;
             }
-            catalog.add(entry(packs.get(packId), binding, version, server));
+            catalog.add(entry(documents.findById(PACKS, packId).orElse(null), binding, version, server));
         }
         return catalog;
     }
@@ -117,16 +97,6 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
         entry.put("serverName", text(server.get("name")));
         entry.put("serverAddress", text(server.get("mcAddress")));
         return entry;
-    }
-
-    /** pinnedVersion 优先；否则取该 pack 最新版。 */
-    private Map<String, Object> resolveVersion(Map<String, Map<String, Object>> latest,
-                                               Map<String, Map<String, Object>> versions,
-                                               String packId, String pinnedVersion) {
-        if (pinnedVersion != null && !pinnedVersion.isBlank()) {
-            return versions.get(packId + "@" + pinnedVersion);
-        }
-        return latest.get(packId);
     }
 
     /** 整包 sha512：优先读版本文档缓存，未缓存则现场计算并回写。 */
@@ -203,39 +173,9 @@ public class YmclPackCatalogServiceImpl implements YmclPackCatalogService {
         return null;
     }
 
-    private Map<String, Map<String, Object>> scan(String collection) {
-        Map<String, Map<String, Object>> result = new LinkedHashMap<>();
-        int page = 1;
-        while (true) {
-            List<Map<String, Object>> batch = documents.findAll(collection, page, 200);
-            for (Map<String, Object> document : batch) {
-                String id = text(document.get("id"));
-                if (id != null) {
-                    result.put(id, document);
-                }
-            }
-            if (batch.size() < 200) {
-                return result;
-            }
-            page++;
-        }
-    }
-
     @SuppressWarnings("unchecked")
     private static Map<String, Object> cast(Object value) {
         return value instanceof Map ? (Map<String, Object>) value : null;
-    }
-
-    private static long num(Object value) {
-        return value instanceof Number number ? number.longValue() : parse(value);
-    }
-
-    private static long parse(Object value) {
-        try {
-            return value == null ? 0L : Long.parseLong(String.valueOf(value));
-        } catch (NumberFormatException ignored) {
-            return 0L;
-        }
     }
 
     private static String text(Object value) {

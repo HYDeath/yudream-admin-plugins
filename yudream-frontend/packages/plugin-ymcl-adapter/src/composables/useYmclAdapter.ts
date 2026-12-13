@@ -11,6 +11,7 @@ import type {
   NavigationPageInfo,
   PackDoc,
   PackVersionDoc,
+  ServerBinding,
   ServerView,
   ThemeProfile,
 } from '../types'
@@ -233,7 +234,7 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
     })
   }
 
-  async function saveBinding(serverId: string, binding: { packId: string, channel: string, pinnedVersion: string | null, updatePolicy: string }) {
+  async function saveBinding(serverId: string, binding: ServerBinding) {
     saving.value = true
     try {
       await api.saveBinding(serverId, binding)

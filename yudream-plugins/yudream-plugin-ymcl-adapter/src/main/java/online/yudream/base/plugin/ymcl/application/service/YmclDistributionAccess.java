@@ -4,6 +4,8 @@ import online.yudream.base.plugin.spi.system.security.PluginPrincipal;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Optional;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,11 +80,44 @@ public final class YmclDistributionAccess {
         return !packRestricted(packId) || has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD);
     }
 
+    /** 管理端预览和公开目录按同一绑定取版本。撤回的版本已从发布列表移除。 */
+    public Optional<Map<String, Object>> releaseFor(Map<String, Object> binding) {
+        String packId = text(binding.get("packId"));
+        if (packId == null || packId.isBlank()) return Optional.empty();
+        String pinned = text(binding.get("pinnedVersion"));
+        String channel = binding.get("channel") == null ? "stable" : text(binding.get("channel"));
+        Object versions = documents.findById("ymcl_packs", packId).map(pack -> pack.get("versions")).orElse(null);
+        if (!(versions instanceof List<?> list)) return Optional.empty();
+        return list.stream().filter(Map.class::isInstance).map(item -> (Map<?, ?>) item)
+                .filter(item -> item.get("version") != null)
+                .filter(item -> channel.equals(item.get("channel") == null ? "stable" : item.get("channel")))
+                .filter(item -> pinned == null || pinned.isBlank() || pinned.equals(item.get("version")))
+                .max(Comparator.comparingLong(item -> releasedAt(item.get("releasedAt"))))
+                .flatMap(item -> documents.findById("ymcl_pack_versions", packId + "@" + item.get("version")))
+                .filter(doc -> !Boolean.TRUE.equals(doc.get("yanked")) && releasedAt(doc.get("yanked")) == 0);
+    }
+
+    private static long releasedAt(Object value) {
+        try { return Long.parseLong(String.valueOf(value)); }
+        catch (NumberFormatException ignored) { return 0L; }
+    }
+
+    /** 保留旧版已经共享的绑定。新绑定使用独立包，防止单服发布时连带更新其他服。 */
+    public void validatePrimaryPack(String serverId, String packId) {
+        if (documents.findById("ymcl_bindings", serverId).filter(row -> packId.equals(row.get("packId"))).isPresent()) return;
+        var owners = scan("ymcl_bindings").stream().filter(row -> packId.equals(row.get("packId")))
+                .map(row -> row.get("serverId")).toList();
+        if (!owners.isEmpty() && serverViews().stream().anyMatch(server -> owners.contains(server.get("serverId")))) {
+            throw new IllegalArgumentException("该整合包已有绑定，请为此服务器发布独立整合包");
+        }
+    }
+
     /** 验证与保护在发布之前完成，MCP 与网页共用同一调用。 */
     public void preparePublication(String packId, Map<String, Object> binding, boolean testOnly) {
         String serverId = binding == null ? null : text(binding.get("serverId"));
         if (binding != null) {
             validateBinding(serverId, List.of(packId));
+            if (!Boolean.TRUE.equals(binding.get("optional"))) validatePrimaryPack(serverId, packId);
             if (testOnly && !testServer(serverId)) throw new IllegalArgumentException("测试客户端不能绑定公开服务器");
         }
         if (testOnly || serverId != null && testServer(serverId) || packRestricted(packId)) {

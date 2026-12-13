@@ -139,6 +139,33 @@ class YmclDistributionSecurityTest {
         assertTrue(JSON.writeValueAsString(delivered).contains("public-pack"));
     }
 
+    @Test
+    void independentServersKeepPinnedAndLatestReleasesAcrossPublications() throws Exception {
+        servers.add(Map.of("serverId", "second", "testServer", false));
+        publish("alpha", "1", "public");
+        publish("beta", "1", "second");
+        var bindings = new YmclMipController(null, documents, events, null, access);
+        String path = "/mip/api/servers/public/binding";
+        var pinned = Map.of("packId", "alpha", "channel", "stable", "pinnedVersion", "1", "updatePolicy", "launch-only");
+        assertEquals(200, bindings.putBinding(new PluginHttpRequest("PUT", path, Map.of(), Map.of(),
+                JSON.writeValueAsString(pinned), principal("*"))).status());
+        publish("alpha", "2", "public");
+        publish("beta", "3", "second");
+        var first = documents.findById("ymcl_bindings", "public").orElseThrow();
+        var second = documents.findById("ymcl_bindings", "second").orElseThrow();
+        assertEquals("launch-only", first.get("updatePolicy"));
+        assertEquals("1", access.releaseFor(first).orElseThrow().get("version"));
+        assertEquals("3", access.releaseFor(second).orElseThrow().get("version"));
+        assertEquals("2", access.releaseFor(Map.of("packId", "alpha")).orElseThrow().get("version"));
+        for (var invalid : List.of(Map.of("packId", "beta"), Map.of("packId", "alpha", "channel", "beta"),
+                Map.of("packId", "alpha", "pinnedVersion", "9"))) {
+            assertEquals(400, bindings.putBinding(new PluginHttpRequest("PUT", path, Map.of(), Map.of(),
+                    JSON.writeValueAsString(invalid), principal("*"))).status());
+        }
+        assertEquals(first, documents.findById("ymcl_bindings", "public").orElseThrow());
+        assertEquals(second, documents.findById("ymcl_bindings", "second").orElseThrow());
+    }
+
     private void publish(String pack, String version, String server) throws Exception {
         byte[] archive = zip(Map.of("modrinth.index.json", JSON.writeValueAsBytes(Map.of("formatVersion", 1, "game", "minecraft", "name", pack,
                         "versionId", version, "dependencies", Map.of("minecraft", "26.3", "fabric-loader", "0.19.5"), "files", List.of())),

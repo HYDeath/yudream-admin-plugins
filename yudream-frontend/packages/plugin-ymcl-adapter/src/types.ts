@@ -191,6 +191,10 @@ export interface PackVersionDoc {
 }
 
 export interface ServerBinding {
+  targetVersion?: string
+  optionalPackId?: string
+  optionalChannel?: string
+  optionalPinnedVersion?: string | null
   packId?: string
   mcVersion?: string | null
   channel?: string

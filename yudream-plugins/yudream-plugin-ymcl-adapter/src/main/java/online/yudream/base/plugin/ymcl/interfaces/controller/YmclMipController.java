@@ -68,7 +68,7 @@ public class YmclMipController {
         for (var view : access.serverViews()) {
             if (Boolean.FALSE.equals(view.get("enabled"))) continue;
             String id = String.valueOf(view.get("serverId"));
-            if (admin || access.serverVisible(id, request.principal())) appendServer(visible, view);
+            if (admin || access.serverVisible(id, request.principal())) appendServer(visible, view, admin);
         }
         int page = Math.max(1, YmclDataController.intParam(request, "page", 1));
         int size = Math.max(1, Math.min(200, YmclDataController.intParam(request, "size", 20)));
@@ -77,7 +77,7 @@ public class YmclMipController {
                 "application/json", Map.of("servers", records, "total", visible.size()), admin);
     }
 
-    private void appendServer(List<Map<String, Object>> servers, Object item) {
+    private void appendServer(List<Map<String, Object>> servers, Object item, boolean admin) {
         if (!(item instanceof Map<?, ?> serverView)) {
             return;
         }
@@ -89,6 +89,9 @@ public class YmclMipController {
         if (serverId != null) {
             Map<String, Object> bindingView = bindingView(String.valueOf(serverId));
             if (bindingView != null) {
+                if (admin) {
+                    access.releaseFor(bindingView).ifPresent(release -> bindingView.put("targetVersion", release.get("version")));
+                }
                 view.put("binding", bindingView);
             }
         }
@@ -156,6 +159,7 @@ public class YmclMipController {
         if (stored.get("mcVersion") != null) {
             binding.put("mcVersion", stored.get("mcVersion"));
         }
+        binding.put("updatedAt", stored.get("updatedAt"));
         binding.put("channel", stored.getOrDefault("channel", "stable"));
         binding.put("pinnedVersion", stored.get("pinnedVersion"));
         binding.put("updatePolicy", stored.getOrDefault("updatePolicy", "prompt"));
@@ -188,6 +192,10 @@ public class YmclMipController {
             return PluginHttpResponse.rawJson(400, YmclSessionController.error(
                     "invalid_body", "Request body must be a JSON binding"));
         }
+        if (binding == null || access.serverViews().stream().noneMatch(view -> serverId.equals(view.get("serverId"))
+                && !Boolean.FALSE.equals(view.get("enabled")))) {
+            return PluginHttpResponse.rawJson(400, YmclSessionController.error("invalid_binding", "请选择已启用的服务器"));
+        }
         String packId = binding.get("packId") == null ? null : String.valueOf(binding.get("packId")).trim();
         String mcVersion = binding.get("mcVersion") == null ? null : String.valueOf(binding.get("mcVersion")).trim();
         boolean hasPack = packId != null && !packId.isEmpty();
@@ -196,19 +204,33 @@ public class YmclMipController {
             return PluginHttpResponse.rawJson(400, YmclSessionController.error(
                     "invalid_body", "either packId or mcVersion is required"));
         }
+        binding.keySet().retainAll(List.of("packId", "mcVersion", "pinnedVersion", "channel", "updatePolicy",
+                "optionalPackId", "optionalChannel", "optionalPinnedVersion"));
         binding.put("serverId", serverId);
-        if (!hasPack) {
-            binding.remove("packId");
+        if (hasPack) binding.put("packId", packId);
+        else binding.remove("packId");
+        if (hasVersion) binding.put("mcVersion", mcVersion);
+        else binding.remove("mcVersion");
+        synchronized (access) {
+            return saveBinding(serverId, binding, packId, hasPack);
         }
-        if (!hasVersion) {
-            binding.remove("mcVersion");
-        }
+    }
+
+    private PluginHttpResponse saveBinding(String serverId, Map<String, Object> binding, String packId, boolean hasPack) {
         try {
             List<String> packs = new ArrayList<>();
             for (String key : List.of("packId", "optionalPackId")) {
                 if (binding.get(key) instanceof String id && !id.isBlank()) packs.add(id);
             }
             access.validateBinding(serverId, packs);
+            if (hasPack) {
+                binding.putIfAbsent("channel", "stable");
+                if ("".equals(binding.get("pinnedVersion"))) binding.remove("pinnedVersion");
+                access.validatePrimaryPack(serverId, packId);
+                if (access.releaseFor(binding).isEmpty()) {
+                    throw new IllegalArgumentException("所选整合包、渠道或固定版本没有可下发的版本");
+                }
+            }
             access.sealBinding(binding);
         } catch (IllegalArgumentException error) {
             return PluginHttpResponse.rawJson(400, YmclSessionController.error("invalid_binding", error.getMessage()));

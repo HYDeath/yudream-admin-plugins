@@ -223,9 +223,11 @@ public class YmclMipPacksController {
         // optional}，发布即投放，与 delta 保持对称；optional=true 合并写为
         // 原版增强包（玩家可选），缺省覆盖写为必装包。
         if (bind != null) {
-            saveBinding(packId, version, channel, str(bind, "serverId"),
-                    String.valueOf(bind.getOrDefault("updatePolicy", "prompt")),
-                    Boolean.TRUE.equals(bind.get("optional")));
+            synchronized (access) {
+                saveBinding(packId, version, channel, str(bind, "serverId"),
+                        String.valueOf(bind.getOrDefault("updatePolicy", "prompt")),
+                        Boolean.TRUE.equals(bind.get("optional")));
+            }
         }
 
         eventBus.publish(YmclEventBus.TYPE_PACK_PUBLISHED,
@@ -320,9 +322,11 @@ public class YmclMipPacksController {
         registerPackVersion(packId, version, channel, str(body, "notes"));
 
         if (bind != null) {
-            saveBinding(packId, version, channel, str(bind, "serverId"),
-                    String.valueOf(bind.getOrDefault("updatePolicy", "prompt")),
-                    Boolean.TRUE.equals(bind.get("optional")));
+            synchronized (access) {
+                saveBinding(packId, version, channel, str(bind, "serverId"),
+                        String.valueOf(bind.getOrDefault("updatePolicy", "prompt")),
+                        Boolean.TRUE.equals(bind.get("optional")));
+            }
         }
 
         eventBus.publish(YmclEventBus.TYPE_PACK_PUBLISHED,
@@ -1775,10 +1779,12 @@ public class YmclMipPacksController {
                     Map.of("serverId", serverId, "packId", packId, "optional", true));
             return;
         }
+        // 同一服务器再次推送该包时，保留管理员设置的渠道、固定版本和更新策略。
+        if (documents.findById(BINDING_COLLECTION, serverId)
+                .filter(row -> packId.equals(row.get("packId"))).isPresent()) return;
         Map<String, Object> binding = new LinkedHashMap<>();
         binding.put("packId", packId);
         binding.put("channel", channel);
-        binding.put("pinnedVersion", version);
         binding.put("updatePolicy", updatePolicy);
         binding.put("serverId", serverId);
         binding.put("updatedAt", String.valueOf(System.currentTimeMillis()));
