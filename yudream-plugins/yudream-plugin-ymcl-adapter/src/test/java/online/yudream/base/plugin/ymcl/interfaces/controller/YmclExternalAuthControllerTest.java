@@ -51,17 +51,42 @@ class YmclExternalAuthControllerTest {
     @AfterEach
     void stop() { host.stop(0); }
 
+    private static final String LAUNCHER_IP = "203.0.113.5";
+    private static final String OTHER_IP = "198.51.100.7";
+
     private PluginHttpRequest request(String path, Map<String, List<String>> query) {
-        return new PluginHttpRequest("GET", "/v1/auth/external/" + path, Map.of(), query, null, null);
+        return request(path, query, LAUNCHER_IP);
+    }
+
+    private PluginHttpRequest request(String path, Map<String, List<String>> query, String ip) {
+        Map<String, List<String>> headers = ip == null ? Map.of() : Map.of("X-Real-IP", List.of(ip));
+        return new PluginHttpRequest("GET", "/v1/auth/external/" + path, headers, query, null, null);
+    }
+
+    private Map<?, ?> beginBody() {
+        return (Map<?, ?>) controller.begin(request("qq-oauth/begin", Map.of())).body();
     }
 
     private String begin() {
-        var body = (Map<?, ?>) controller.begin(request("qq-oauth/begin", Map.of())).body();
-        return (String) body.get("flow_id");
+        return (String) beginBody().get("flow_id");
     }
 
     private PluginHttpRequest callback(String state) {
-        return request("landing", Map.of("state", List.of(state), "code", List.of("test")));
+        return callback(state, LAUNCHER_IP);
+    }
+
+    private PluginHttpRequest callback(String state, String ip) {
+        return request("landing", Map.of("state", List.of(state), "code", List.of("test")), ip);
+    }
+
+    private String confirmToken(String body) {
+        var matcher = java.util.regex.Pattern.compile("name=\"t\" value=\"([0-9a-f]{32})\"").matcher(body);
+        assertTrue(matcher.find(), body);
+        return matcher.group(1);
+    }
+
+    private PluginHttpRequest confirm(String token, String code, String ip) {
+        return request("confirm", Map.of("t", List.of(token), "code", List.of(code)), ip);
     }
 
     private Map<?, ?> poll(String id) {
@@ -119,5 +144,81 @@ class YmclExternalAuthControllerTest {
         controller.clearExpiredFlows();
         assertEquals(0, documents.count("ymcl_external_flows"));
         assertEquals(Map.of("owned", false), controller.flowOwner(callback("launcher")).body());
+    }
+
+    // ---- 登录安全审计发现 13：别人转发来的授权链接不能把会话交给发起者 ----
+
+    @Test
+    void beginReturnsLauncherConfirmationCode() {
+        var body = beginBody();
+        assertTrue(String.valueOf(body.get("user_code")).matches("[A-HJ-NP-Z2-9]{6}"), String.valueOf(body));
+    }
+
+    @Test
+    void forwardedAuthorizeLinkFromAnotherNetworkCannotCompleteWithoutLauncherCode() {
+        String id = begin();
+        var landing = controller.landing(callback("launcher", OTHER_IP));
+        assertEquals(200, landing.status());
+        String token = confirmToken((String) landing.body());
+        assertEquals(0, exchanges.get(), "QQ code must not be exchanged before confirmation");
+        var pending = poll(id);
+        assertEquals("pending", pending.get("status"));
+        assertNull(pending.get("access_token"));
+        // 回调重放与猜码都拿不到会话
+        assertEquals(410, controller.landing(callback("launcher", OTHER_IP)).status());
+        for (int i = 1; i < YmclExternalAuthController.MAX_CONFIRM_ATTEMPTS; i++) {
+            assertEquals(400, controller.confirm(confirm(token, "AAAAAA", OTHER_IP)).status());
+        }
+        assertEquals(403, controller.confirm(confirm(token, "AAAAAA", OTHER_IP)).status());
+        assertEquals(0, exchanges.get());
+        assertEquals("error", poll(id).get("status"));
+        assertEquals(410, controller.confirm(confirm(token, "AAAAAA", OTHER_IP)).status());
+    }
+
+    @Test
+    void ownerEnteringLauncherCodeCompletesOnceFromAnyNetwork() {
+        var begun = beginBody();
+        String id = (String) begun.get("flow_id");
+        String code = (String) begun.get("user_code");
+        String token = confirmToken((String) controller.landing(callback("launcher", OTHER_IP)).body());
+        assertEquals(400, controller.confirm(confirm(token, "ZZZZZZ", OTHER_IP)).status());
+        String typed = code.substring(0, 3).toLowerCase() + "-" + code.substring(3);
+        assertEquals(200, controller.confirm(confirm(token, typed, OTHER_IP)).status());
+        assertEquals(1, exchanges.get());
+        assertEquals("fixture", poll(id).get("access_token"));
+        assertEquals(410, controller.confirm(confirm(token, code, OTHER_IP)).status());
+        assertEquals(1, exchanges.get());
+        assertEquals(0, documents.count("ymcl_external_flows"));
+    }
+
+    @Test
+    void missingClientAddressAlwaysAsksForCode() {
+        var begun = (Map<?, ?>) controller.begin(request("qq-oauth/begin", Map.of(), null)).body();
+        var landing = controller.landing(callback("launcher", null));
+        assertEquals(200, landing.status());
+        assertEquals(0, exchanges.get());
+        assertEquals(200, controller.confirm(confirm(confirmToken((String) landing.body()),
+                (String) begun.get("user_code"), null)).status());
+        assertEquals("fixture", poll((String) begun.get("flow_id")).get("access_token"));
+    }
+
+    @Test
+    void domainCanRequireLauncherCodeEvenOnTheSameNetwork() {
+        documents.save("ymcl_config", "domain", Map.of("qq_only", true,
+                YmclExternalAuthController.CODE_REQUIRED_KEY, true));
+        begin();
+        var landing = controller.landing(callback("launcher"));
+        assertTrue(((String) landing.body()).contains("name=\"code\""));
+        assertEquals(0, exchanges.get());
+    }
+
+    @Test
+    void clientAddressIgnoresClientSuppliedForwardedForPrefix() {
+        var spoofed = new PluginHttpRequest("GET", "/", Map.of("x-forwarded-for", List.of(LAUNCHER_IP + ", " + OTHER_IP)),
+                Map.of(), null, null);
+        assertEquals(OTHER_IP, YmclExternalAuthController.clientAddress(spoofed));
+        var real = new PluginHttpRequest("GET", "/", Map.of("X-Real-IP", List.of(OTHER_IP),
+                "X-Forwarded-For", List.of(LAUNCHER_IP)), Map.of(), null, null);
+        assertEquals(OTHER_IP, YmclExternalAuthController.clientAddress(real));
     }
 }

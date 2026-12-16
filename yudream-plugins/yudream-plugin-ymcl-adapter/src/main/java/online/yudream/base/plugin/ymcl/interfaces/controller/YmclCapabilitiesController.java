@@ -207,6 +207,8 @@ public class YmclCapabilitiesController {
         method.put("type", "external");
         method.put("title", "第三方账号登录");
         method.put("providers_endpoint", origin + "/api/plugins/ymcl-adapter/v1/auth/external/providers");
+        // begin 响应带 user_code：启动器等待授权时应显示，浏览器与启动器不在同一网络时需要输入。
+        method.put("confirmation", "user_code");
         return method;
     }
 

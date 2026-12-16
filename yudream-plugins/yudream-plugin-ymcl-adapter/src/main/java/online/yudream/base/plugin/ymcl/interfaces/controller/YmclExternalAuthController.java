@@ -13,6 +13,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,11 +29,23 @@ import java.util.UUID;
  * 第三方授权后，站点回调页通过 flow-owner 确认归属再转给 landing。
  * 兼容提供方直接回调 landing 的站点：未知 state 转回网页回调页。
  * landing 调宿主 callback 换取会话后写入 flow，启动器 poll 即可完成登录。
+ *
+ * <p>防钓鱼（登录安全审计发现 13）：flowId 只在发起的启动器手里，但授权链接
+ * 可以被转发给别人——受害者在自己浏览器里同意 QQ 授权后，发起者 poll 就拿走
+ * 受害者的会话。因此 begin 记录启动器的来源地址并生成 6 位确认码
+ * （{@code user_code}，新版启动器显示，旧版忽略该字段）；landing 时浏览器与
+ * 启动器不在同一来源地址，或域身份开启了 {@code launcher_login_code_required}，
+ * 就先把授权凭据暂存在 flow 里，要求在浏览器里输入启动器显示的确认码，
+ * 输错 5 次作废。确认前 poll 仍只返回 pending，旧启动器协议不变。
  */
 public class YmclExternalAuthController {
 
     private static final String FLOW_COLLECTION = "ymcl_external_flows";
     private static final long FLOW_TTL_SECONDS = 600;
+    static final String CODE_REQUIRED_KEY = "launcher_login_code_required";
+    static final int MAX_CONFIRM_ATTEMPTS = 5;
+    private static final String CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -134,6 +148,10 @@ public class YmclExternalAuthController {
             flow.put("status", "pending");
             flow.put("createdAt", Instant.now().toEpochMilli());
             flow.put("state", hostState);
+            String userCode = userCode();
+            flow.put("user_code", userCode);
+            String launcherAddress = clientAddress(request);
+            if (launcherAddress != null) flow.put("launcher_address", launcherAddress);
             documents.save(FLOW_COLLECTION, flowId, flow);
             try {
                 documents.save(FLOW_COLLECTION, "state:" + hostState, Map.of("flowId", flowId));
@@ -143,7 +161,9 @@ public class YmclExternalAuthController {
             }
             return privateJson(Map.of(
                     "flow_id", flowId,
-                    "authorize_url", authorizationUrl
+                    "authorize_url", authorizationUrl,
+                    // 新版启动器在等待授权时显示；浏览器与启动器不在同一网络时需要输入。
+                    "user_code", userCode
             ));
         } catch (Exception error) {
             return badRequest(502, "authorize_failed", "暂时无法发起授权，请稍后重试。");
@@ -165,6 +185,12 @@ public class YmclExternalAuthController {
         }
         String status = String.valueOf(flow.getOrDefault("status", "pending"));
         Map<String, Object> body = new LinkedHashMap<>();
+        if ("confirming".equals(status)) {
+            // 旧启动器只认识 pending/completed/bind_required/error。
+            body.put("status", "pending");
+            body.put("confirmation_required", true);
+            return privateJson(body);
+        }
         body.put("status", status);
         if ("completed".equals(status)) {
             body.put("access_token", flow.get("access_token"));
@@ -223,8 +249,71 @@ public class YmclExternalAuthController {
             return redirect(origin + "/external-login/callback" + queryString(request));
         }
         String flowId = (String) flow.get("id");
+        if (!allowed(flow)) return html(400, "此站点仅支持 QQ 登录，请重新发起授权。");
+        if (confirmationRequired(flow, request)) {
+            String token = UUID.randomUUID().toString().replace("-", "");
+            flow.put("status", "confirming");
+            flow.put("confirm_token", token);
+            flow.put("confirm_attempts", 0);
+            flow.put("pending_credential", credential);
+            if (provider != null && !provider.isBlank()) flow.put("pending_provider", provider);
+            if (type != null && !type.isBlank()) flow.put("pending_type", type);
+            documents.save(FLOW_COLLECTION, flowId, flow);
+            documents.save(FLOW_COLLECTION, "confirm:" + token, Map.of("flowId", flowId));
+            return confirmPage(200, token, null);
+        }
+        return exchange(origin, flowId, flow, state, credential, provider, type);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /v1/auth/external/confirm?t=&code= — 浏览器输入启动器确认码
+    // ------------------------------------------------------------------
+    @PluginHttpEndpoint(method = "GET", path = "/v1/auth/external/confirm", wrapResult = false)
+    public PluginHttpResponse confirm(PluginHttpRequest request) {
+        String token = firstQuery(request, "t");
+        String code = firstQuery(request, "code");
+        if (token == null || !token.matches("[0-9a-f]{32}")) return html(400, "确认链接无效，请回到启动器重新登录。");
+        Map<String, Object> flow;
+        String credential;
+        String provider;
+        String type;
+        synchronized (this) {
+            String id = documents.findById(FLOW_COLLECTION, "confirm:" + token)
+                    .map(doc -> (String) doc.get("flowId")).orElse(null);
+            flow = id == null ? null : activeFlow(id);
+            if (flow == null || !"confirming".equals(flow.get("status")) || !token.equals(flow.get("confirm_token"))) {
+                documents.delete(FLOW_COLLECTION, "confirm:" + token);
+                return html(410, "授权已失效，请回到启动器重新登录。");
+            }
+            if (code == null || code.isBlank()) return confirmPage(200, token, null);
+            if (!codeMatches(String.valueOf(flow.get("user_code")), code)) {
+                int attempts = MAPPER.valueToTree(flow.get("confirm_attempts")).asInt(0) + 1;
+                if (attempts >= MAX_CONFIRM_ATTEMPTS) {
+                    documents.delete(FLOW_COLLECTION, "confirm:" + token);
+                    failedLogin((String) flow.get("id"), flow);
+                    return html(403, "确认码错误次数过多，本次授权已作废。如果你没有在自己的启动器里发起登录，请忽略本页。");
+                }
+                flow.put("confirm_attempts", attempts);
+                documents.save(FLOW_COLLECTION, (String) flow.get("id"), flow);
+                return confirmPage(400, token, "确认码不正确，还可以再试 " + (MAX_CONFIRM_ATTEMPTS - attempts) + " 次。");
+            }
+            // 确认码只能用一次：先消费索引、清掉暂存凭据再请求上游。
+            documents.delete(FLOW_COLLECTION, "confirm:" + token);
+            credential = String.valueOf(flow.remove("pending_credential"));
+            provider = (String) flow.remove("pending_provider");
+            type = (String) flow.remove("pending_type");
+            flow.remove("confirm_token");
+            flow.remove("confirm_attempts");
+            flow.put("status", "pending");
+            documents.save(FLOW_COLLECTION, (String) flow.get("id"), flow);
+        }
+        return exchange(capabilities.resolveEffectiveOrigin(request), (String) flow.get("id"), flow,
+                String.valueOf(flow.get("state")), credential, provider, type);
+    }
+
+    private PluginHttpResponse exchange(String origin, String flowId, Map<String, Object> flow, String state,
+                                        String credential, String provider, String type) {
         try {
-            if (!allowed(flow)) return html(400, "此站点仅支持 QQ 登录，请重新发起授权。");
             boolean qqFlow = "qq-oauth".equals(flow.get("provider")) && capabilities.qqOnly();
             StringBuilder url = new StringBuilder(origin)
                     .append(qqFlow ? "/api/external-login/qq-oauth/oauth2/callback?state=" : "/api/external-login/callback?state=")
@@ -289,6 +378,76 @@ public class YmclExternalAuthController {
         }
     }
 
+    /** 同一来源地址视为启动器所在电脑的浏览器；取不到地址或开启强制确认时一律要求确认码。 */
+    private boolean confirmationRequired(Map<String, Object> flow, PluginHttpRequest request) {
+        boolean forced = documents.findById("ymcl_config", "domain")
+                .map(config -> Boolean.TRUE.equals(config.get(CODE_REQUIRED_KEY))).orElse(false);
+        Object launcher = flow.get("launcher_address");
+        String browser = clientAddress(request);
+        return forced || launcher == null || browser == null || !launcher.equals(browser);
+    }
+
+    /**
+     * 只认最近一层反向代理写入的地址：X-Real-IP（代理用 $remote_addr 覆盖），
+     * 没有时取 X-Forwarded-For 的最后一段（由最近一层代理追加）。第一段可被
+     * 客户端伪造，不能用来做同机判断。
+     */
+    static String clientAddress(PluginHttpRequest request) {
+        String real = header(request, "x-real-ip");
+        if (real != null && !real.isBlank()) return real.trim();
+        String forwarded = header(request, "x-forwarded-for");
+        if (forwarded == null || forwarded.isBlank()) return null;
+        String[] hops = forwarded.split(",");
+        String last = hops[hops.length - 1].trim();
+        return last.isEmpty() ? null : last;
+    }
+
+    private static String header(PluginHttpRequest request, String name) {
+        if (request.headers() == null) return null;
+        for (var entry : request.headers().entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)
+                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
+                return entry.getValue().get(entry.getValue().size() - 1);
+            }
+        }
+        return null;
+    }
+
+    static String userCode() {
+        StringBuilder code = new StringBuilder(6);
+        for (int i = 0; i < 6; i++) code.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
+        return code.toString();
+    }
+
+    static boolean codeMatches(String expected, String input) {
+        String normalized = input.replaceAll("[\\s-]", "").toUpperCase(java.util.Locale.ROOT);
+        return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), normalized.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static PluginHttpResponse confirmPage(int status, String token, String error) {
+        String html = "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>YMCL 登录确认</title></head><body style=\"font-family:system-ui,sans-serif;"
+                + "display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;"
+                + "background:#0f172a;color:#e2e8f0\"><main style=\"max-width:30rem;padding:2rem;line-height:1.6\">"
+                + "<h1 style=\"font-size:1.25rem;margin:0 0 1rem\">确认是你本人在登录启动器</h1>"
+                + "<p style=\"margin:0 0 .75rem\">请输入<b>你自己电脑上</b> YMCL 启动器登录窗口里显示的 6 位确认码。</p>"
+                + "<p style=\"margin:0 0 1rem;color:#fca5a5\">如果你没有刚刚在自己的启动器里点「QQ 登录」，或者确认码是别人发给你的，"
+                + "请直接关闭本页——有人在尝试冒用你的 QQ 登录。</p>"
+                + (error == null ? "" : "<p style=\"margin:0 0 1rem;color:#fbbf24\">" + error + "</p>")
+                + "<form method=\"get\" action=\"confirm\" autocomplete=\"off\">"
+                + "<input type=\"hidden\" name=\"t\" value=\"" + token + "\">"
+                + "<input name=\"code\" maxlength=\"9\" required autofocus placeholder=\"确认码\" "
+                + "style=\"font:inherit;font-size:1.25rem;letter-spacing:.3em;text-transform:uppercase;padding:.5rem;width:10rem;"
+                + "border-radius:.5rem;border:1px solid #475569;background:#1e293b;color:inherit\"> "
+                + "<button style=\"font:inherit;padding:.5rem 1.25rem;border:0;border-radius:.5rem;background:#34d399;"
+                + "color:#064e3b;cursor:pointer\">确认登录</button></form>"
+                + "<p style=\"margin:1rem 0 0;font-size:.85rem;color:#94a3b8\">旧版启动器不显示确认码：请在运行启动器的同一台电脑、"
+                + "同一网络下完成 QQ 授权，或升级启动器后重试。</p></main></body></html>";
+        return new PluginHttpResponse(status, Map.of("Cache-Control", "no-store", "Referrer-Policy", "no-referrer",
+                "X-Frame-Options", "DENY"), "text/html; charset=utf-8", html, false);
+    }
+
     private boolean allowed(Map<String, Object> flow) {
         return !capabilities.qqOnly() || ("qq-oauth".equals(flow.get("provider")) && "oauth2".equals(flow.get("type")));
     }
@@ -310,6 +469,7 @@ public class YmclExternalAuthController {
     private void deleteFlow(String id, Map<String, Object> flow) {
         documents.delete(FLOW_COLLECTION, id);
         if (flow.get("state") != null) documents.delete(FLOW_COLLECTION, "state:" + flow.get("state"));
+        if (flow.get("confirm_token") != null) documents.delete(FLOW_COLLECTION, "confirm:" + flow.get("confirm_token"));
     }
 
     /** 关闭启动器后不会再有轮询。倒序分页回收无人领取的授权结果和索引。 */
