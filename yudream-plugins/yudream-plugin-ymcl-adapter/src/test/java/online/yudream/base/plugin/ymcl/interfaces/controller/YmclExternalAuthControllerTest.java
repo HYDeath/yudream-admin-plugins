@@ -146,26 +146,49 @@ class YmclExternalAuthControllerTest {
         assertEquals(Map.of("owned", false), controller.flowOwner(callback("launcher")).body());
     }
 
-    // ---- 登录安全审计发现 13：别人转发来的授权链接不能把会话交给发起者 ----
+    // ---- 登录安全审计发现 13：确认码默认关闭，只在域身份开启时生效 ----
 
-    @Test
-    void beginReturnsLauncherConfirmationCode() {
-        var body = beginBody();
-        assertTrue(String.valueOf(body.get("user_code")).matches("[A-HJ-NP-Z2-9]{6}"), String.valueOf(body));
+    private void requireCode() {
+        documents.save("ymcl_config", "domain", Map.of("qq_only", true,
+                YmclExternalAuthController.CODE_REQUIRED_KEY, true));
     }
 
     @Test
-    void forwardedAuthorizeLinkFromAnotherNetworkCannotCompleteWithoutLauncherCode() {
+    void beginOmitsConfirmationCodeByDefault() {
+        assertFalse(beginBody().containsKey("user_code"));
+    }
+
+    @Test
+    void landingFromAnotherNetworkCompletesDirectlyByDefault() {
         String id = begin();
-        var landing = controller.landing(callback("launcher", OTHER_IP));
+        assertEquals(200, controller.landing(callback("launcher", OTHER_IP)).status());
+        assertEquals(1, exchanges.get());
+        assertEquals("fixture", poll(id).get("access_token"));
+    }
+
+    @Test
+    void landingWithoutClientAddressCompletesDirectlyByDefault() {
+        String id = (String) ((Map<?, ?>) controller.begin(request("qq-oauth/begin", Map.of(), null)).body()).get("flow_id");
+        assertEquals(200, controller.landing(callback("launcher", null)).status());
+        assertEquals(1, exchanges.get());
+        assertEquals("fixture", poll(id).get("access_token"));
+    }
+
+    @Test
+    void enabledCodeBlocksForwardedLinkEvenOnTheSameNetwork() {
+        requireCode();
+        var begun = beginBody();
+        assertTrue(String.valueOf(begun.get("user_code")).matches("[A-HJ-NP-Z2-9]{6}"), String.valueOf(begun));
+        String id = (String) begun.get("flow_id");
+        var landing = controller.landing(callback("launcher"));
         assertEquals(200, landing.status());
         String token = confirmToken((String) landing.body());
         assertEquals(0, exchanges.get(), "QQ code must not be exchanged before confirmation");
         var pending = poll(id);
         assertEquals("pending", pending.get("status"));
+        assertEquals(true, pending.get("confirmation_required"));
         assertNull(pending.get("access_token"));
-        // 回调重放与猜码都拿不到会话
-        assertEquals(410, controller.landing(callback("launcher", OTHER_IP)).status());
+        assertEquals(410, controller.landing(callback("launcher")).status());
         for (int i = 1; i < YmclExternalAuthController.MAX_CONFIRM_ATTEMPTS; i++) {
             assertEquals(400, controller.confirm(confirm(token, "AAAAAA", OTHER_IP)).status());
         }
@@ -176,7 +199,8 @@ class YmclExternalAuthControllerTest {
     }
 
     @Test
-    void ownerEnteringLauncherCodeCompletesOnceFromAnyNetwork() {
+    void enabledCodeCompletesOnceWhenOwnerTypesIt() {
+        requireCode();
         var begun = beginBody();
         String id = (String) begun.get("flow_id");
         String code = (String) begun.get("user_code");
@@ -192,33 +216,30 @@ class YmclExternalAuthControllerTest {
     }
 
     @Test
-    void missingClientAddressAlwaysAsksForCode() {
-        var begun = (Map<?, ?>) controller.begin(request("qq-oauth/begin", Map.of(), null)).body();
-        var landing = controller.landing(callback("launcher", null));
-        assertEquals(200, landing.status());
-        assertEquals(0, exchanges.get());
-        assertEquals(200, controller.confirm(confirm(confirmToken((String) landing.body()),
-                (String) begun.get("user_code"), null)).status());
-        assertEquals("fixture", poll((String) begun.get("flow_id")).get("access_token"));
+    void flowStartedBeforeCodeWasEnabledStillCompletes() {
+        String id = begin();
+        requireCode();
+        assertEquals(200, controller.landing(callback("launcher", OTHER_IP)).status());
+        assertEquals("fixture", poll(id).get("access_token"));
     }
 
     @Test
-    void domainCanRequireLauncherCodeEvenOnTheSameNetwork() {
-        documents.save("ymcl_config", "domain", Map.of("qq_only", true,
-                YmclExternalAuthController.CODE_REQUIRED_KEY, true));
-        begin();
-        var landing = controller.landing(callback("launcher"));
-        assertTrue(((String) landing.body()).contains("name=\"code\""));
-        assertEquals(0, exchanges.get());
+    void capabilitiesAdvertiseConfirmationOnlyWhenEnabled() {
+        var caps = new YmclCapabilitiesController("ymcl-adapter", "test", documents, () -> "测试站",
+                () -> "http://127.0.0.1", () -> false, () -> false, () -> false);
+        assertFalse(externalMethod(caps).containsKey("confirmation"));
+        requireCode();
+        assertEquals("user_code", externalMethod(caps).get("confirmation"));
     }
 
-    @Test
-    void clientAddressIgnoresClientSuppliedForwardedForPrefix() {
-        var spoofed = new PluginHttpRequest("GET", "/", Map.of("x-forwarded-for", List.of(LAUNCHER_IP + ", " + OTHER_IP)),
-                Map.of(), null, null);
-        assertEquals(OTHER_IP, YmclExternalAuthController.clientAddress(spoofed));
-        var real = new PluginHttpRequest("GET", "/", Map.of("X-Real-IP", List.of(OTHER_IP),
-                "X-Forwarded-For", List.of(LAUNCHER_IP)), Map.of(), null, null);
-        assertEquals(OTHER_IP, YmclExternalAuthController.clientAddress(real));
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> externalMethod(YmclCapabilitiesController caps) {
+        var body = caps.buildCapabilities("http://127.0.0.1");
+        var auth = (Map<String, Object>) body.get("auth");
+        for (Object method : (List<?>) auth.get("methods")) {
+            var map = (Map<String, Object>) method;
+            if ("external".equals(map.get("type"))) return map;
+        }
+        throw new AssertionError("no external method: " + body);
     }
 }

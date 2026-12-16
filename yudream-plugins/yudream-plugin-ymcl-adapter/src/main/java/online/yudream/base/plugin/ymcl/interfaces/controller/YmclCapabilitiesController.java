@@ -77,7 +77,10 @@ public class YmclCapabilitiesController {
             methods.add(passwordMethod(origin));
         }
         if (!qqOnly) methods.add(oauthWebMethod(origin));
-        methods.add(externalMethod(origin));
+        Map<String, Object> external = externalMethod(origin);
+        // 确认码默认关闭；开启后 begin 响应带 user_code，启动器应在等待授权时显示。
+        if (Boolean.TRUE.equals(config.get("launcher_login_code_required"))) external.put("confirmation", "user_code");
+        methods.add(external);
 
         Map<String, Object> auth = new LinkedHashMap<>();
         auth.put("required", true);
@@ -207,8 +210,6 @@ public class YmclCapabilitiesController {
         method.put("type", "external");
         method.put("title", "第三方账号登录");
         method.put("providers_endpoint", origin + "/api/plugins/ymcl-adapter/v1/auth/external/providers");
-        // begin 响应带 user_code：启动器等待授权时应显示，浏览器与启动器不在同一网络时需要输入。
-        method.put("confirmation", "user_code");
         return method;
     }
 

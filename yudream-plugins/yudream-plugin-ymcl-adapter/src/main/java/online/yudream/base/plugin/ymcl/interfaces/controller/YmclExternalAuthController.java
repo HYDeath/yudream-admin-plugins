@@ -30,13 +30,12 @@ import java.util.UUID;
  * 兼容提供方直接回调 landing 的站点：未知 state 转回网页回调页。
  * landing 调宿主 callback 换取会话后写入 flow，启动器 poll 即可完成登录。
  *
- * <p>防钓鱼（登录安全审计发现 13）：flowId 只在发起的启动器手里，但授权链接
- * 可以被转发给别人——受害者在自己浏览器里同意 QQ 授权后，发起者 poll 就拿走
- * 受害者的会话。因此 begin 记录启动器的来源地址并生成 6 位确认码
- * （{@code user_code}，新版启动器显示，旧版忽略该字段）；landing 时浏览器与
- * 启动器不在同一来源地址，或域身份开启了 {@code launcher_login_code_required}，
- * 就先把授权凭据暂存在 flow 里，要求在浏览器里输入启动器显示的确认码，
- * 输错 5 次作废。确认前 poll 仍只返回 pending，旧启动器协议不变。
+ * <p>可选确认码（登录安全审计发现 13，默认关闭）：授权链接可以被转发给别人，
+ * 受害者同意 QQ 授权后发起者 poll 就会拿到受害者的会话。域身份开启
+ * {@code launcher_login_code_required} 后，begin 额外返回 6 位确认码
+ * （{@code user_code}），landing 先把授权凭据暂存在 flow 里，要求在浏览器输入
+ * 启动器显示的确认码，输错 5 次作废；确认前 poll 仍返回 pending。
+ * 默认不开启，QQ 授权后直接完成登录，不按来源 IP 做任何判断。
  */
 public class YmclExternalAuthController {
 
@@ -148,10 +147,8 @@ public class YmclExternalAuthController {
             flow.put("status", "pending");
             flow.put("createdAt", Instant.now().toEpochMilli());
             flow.put("state", hostState);
-            String userCode = userCode();
-            flow.put("user_code", userCode);
-            String launcherAddress = clientAddress(request);
-            if (launcherAddress != null) flow.put("launcher_address", launcherAddress);
+            String userCode = codeRequired() ? userCode() : null;
+            if (userCode != null) flow.put("user_code", userCode);
             documents.save(FLOW_COLLECTION, flowId, flow);
             try {
                 documents.save(FLOW_COLLECTION, "state:" + hostState, Map.of("flowId", flowId));
@@ -159,12 +156,12 @@ public class YmclExternalAuthController {
                 documents.delete(FLOW_COLLECTION, flowId);
                 throw e;
             }
-            return privateJson(Map.of(
-                    "flow_id", flowId,
-                    "authorize_url", authorizationUrl,
-                    // 新版启动器在等待授权时显示；浏览器与启动器不在同一网络时需要输入。
-                    "user_code", userCode
-            ));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("flow_id", flowId);
+            body.put("authorize_url", authorizationUrl);
+            // 仅在域身份开启确认码时返回；启动器等待授权时显示，浏览器里需要输入。
+            if (userCode != null) body.put("user_code", userCode);
+            return privateJson(body);
         } catch (Exception error) {
             return badRequest(502, "authorize_failed", "暂时无法发起授权，请稍后重试。");
         }
@@ -250,7 +247,7 @@ public class YmclExternalAuthController {
         }
         String flowId = (String) flow.get("id");
         if (!allowed(flow)) return html(400, "此站点仅支持 QQ 登录，请重新发起授权。");
-        if (confirmationRequired(flow, request)) {
+        if (flow.get("user_code") != null && codeRequired()) {
             String token = UUID.randomUUID().toString().replace("-", "");
             flow.put("status", "confirming");
             flow.put("confirm_token", token);
@@ -378,39 +375,10 @@ public class YmclExternalAuthController {
         }
     }
 
-    /** 同一来源地址视为启动器所在电脑的浏览器；取不到地址或开启强制确认时一律要求确认码。 */
-    private boolean confirmationRequired(Map<String, Object> flow, PluginHttpRequest request) {
-        boolean forced = documents.findById("ymcl_config", "domain")
+    /** 域身份开启 launcher_login_code_required 时才要求确认码；默认关闭。 */
+    private boolean codeRequired() {
+        return documents.findById("ymcl_config", "domain")
                 .map(config -> Boolean.TRUE.equals(config.get(CODE_REQUIRED_KEY))).orElse(false);
-        Object launcher = flow.get("launcher_address");
-        String browser = clientAddress(request);
-        return forced || launcher == null || browser == null || !launcher.equals(browser);
-    }
-
-    /**
-     * 只认最近一层反向代理写入的地址：X-Real-IP（代理用 $remote_addr 覆盖），
-     * 没有时取 X-Forwarded-For 的最后一段（由最近一层代理追加）。第一段可被
-     * 客户端伪造，不能用来做同机判断。
-     */
-    static String clientAddress(PluginHttpRequest request) {
-        String real = header(request, "x-real-ip");
-        if (real != null && !real.isBlank()) return real.trim();
-        String forwarded = header(request, "x-forwarded-for");
-        if (forwarded == null || forwarded.isBlank()) return null;
-        String[] hops = forwarded.split(",");
-        String last = hops[hops.length - 1].trim();
-        return last.isEmpty() ? null : last;
-    }
-
-    private static String header(PluginHttpRequest request, String name) {
-        if (request.headers() == null) return null;
-        for (var entry : request.headers().entrySet()) {
-            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)
-                    && entry.getValue() != null && !entry.getValue().isEmpty()) {
-                return entry.getValue().get(entry.getValue().size() - 1);
-            }
-        }
-        return null;
     }
 
     static String userCode() {
@@ -442,8 +410,8 @@ public class YmclExternalAuthController {
                 + "border-radius:.5rem;border:1px solid #475569;background:#1e293b;color:inherit\"> "
                 + "<button style=\"font:inherit;padding:.5rem 1.25rem;border:0;border-radius:.5rem;background:#34d399;"
                 + "color:#064e3b;cursor:pointer\">确认登录</button></form>"
-                + "<p style=\"margin:1rem 0 0;font-size:.85rem;color:#94a3b8\">旧版启动器不显示确认码：请在运行启动器的同一台电脑、"
-                + "同一网络下完成 QQ 授权，或升级启动器后重试。</p></main></body></html>";
+                + "<p style=\"margin:1rem 0 0;font-size:.85rem;color:#94a3b8\">启动器里看不到确认码时，"
+                + "请升级启动器后重试，或联系管理员。</p></main></body></html>";
         return new PluginHttpResponse(status, Map.of("Cache-Control", "no-store", "Referrer-Policy", "no-referrer",
                 "X-Frame-Options", "DENY"), "text/html; charset=utf-8", html, false);
     }
