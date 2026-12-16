@@ -108,4 +108,9 @@ public class YuDreamSkinAdminController {
     public PluginHttpResponse migrationEvents() {
         return http.migrationEvents();
     }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/admin/players/{name}/premium", permission = YuDreamSkinPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse linkPremium(PluginHttpRequest request) {
+        return http.adminLinkPremium(request);
+    }
 }

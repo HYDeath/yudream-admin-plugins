@@ -38,7 +38,7 @@ import java.util.concurrent.CompletionStage;
 @PluginSpec(
         code = YuDreamSkinPlugin.CODE,
         name = "yudream-skin",
-        version = "1.7.5",
+        version = "1.7.6",
         description = "基于 YuDream 插件运行时实现的 Minecraft 皮肤站，支持角色、材质、衣柜、CustomSkinAPI、Blessing Skin 数据迁移与正版账号绑定。"
 )
 @PluginPermissions({
@@ -225,6 +225,11 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
         // 皮肤库登录开关：registration-provision 写 YGLogin user_profiles.skinId。
         appService.bindGameLogins(() -> context.extensions(
                 online.yudream.base.plugin.skin.api.PluginSkinGameLogin.class));
+        // 正版皮肤：登记了正版 UUID 的角色默认跟随正版皮肤（sessionserver 按需同步 + 定时核对，见 PremiumSkinResolver）
+        online.yudream.base.plugin.skin.infrastructure.official.PremiumSkinResolver premiumSkins =
+                new online.yudream.base.plugin.skin.infrastructure.official.PremiumSkinResolver(repository);
+        appService.bindPremiumSkinResolver(premiumSkins);
+        context.onDispose(premiumSkins::shutdown);
         context.exposeService(PluginSkinService.class, appService);
         YuDreamSkinHttpFacade http = new YuDreamSkinHttpFacade(appService, context.framework());
         context.registerHttpController(new YuDreamSkinPublicController(http));
@@ -268,6 +273,20 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
                         failure.getClass().getSimpleName());
             }
         }, 5, 360, java.util.concurrent.TimeUnit.MINUTES);
+        // 正版皮肤定时核对：每小时处理超过 6 小时未核对的正版角色（每轮至多 150 个，间隔 400ms 防限流）
+        officialSync.scheduleWithFixedDelay(() -> {
+            try {
+                Map<String, Object> stats = premiumSkins.refreshStale(150,
+                        online.yudream.base.plugin.skin.infrastructure.official.PremiumSkinResolver.SCHEDULED_STALE_MS);
+                if (((Number) stats.get("failed")).intValue() > 0) {
+                    System.getLogger(YuDreamSkinPlugin.class.getName()).log(System.Logger.Level.WARNING,
+                            "Premium skin refresh completed with failures: {0}", stats);
+                }
+            } catch (RuntimeException failure) {
+                System.getLogger(YuDreamSkinPlugin.class.getName()).log(System.Logger.Level.WARNING,
+                        "Premium skin refresh failed ({0}); next run will retry", failure.getClass().getSimpleName());
+            }
+        }, 3, 60, java.util.concurrent.TimeUnit.MINUTES);
         context.onDispose(officialSync::shutdownNow);
     }
 

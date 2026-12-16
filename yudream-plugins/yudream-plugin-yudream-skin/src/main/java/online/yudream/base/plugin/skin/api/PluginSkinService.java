@@ -72,4 +72,19 @@ public interface PluginSkinService {
     default Map<String, Object> refreshOfficialProfile(String officialUuid) {
         throw new UnsupportedOperationException("当前 yudream-skin 版本不支持正版档案刷新");
     }
+
+    /**
+     * 登记 / 解除角色的正版（Mojang）UUID：审核时登记了正版账号的玩家由 registration 流程调用，
+     * 管理员也可在后台关联。登记后该角色默认使用正版皮肤（sessionserver 按需同步），
+     * 玩家在皮肤库选用材质即覆盖，可随时切回正版皮肤。premiumUuid 为空 = 解除。
+     * 同一正版 UUID 只能关联一个角色，冲突时抛 {@link IllegalArgumentException}。
+     */
+    default void linkPremiumUuid(String profileUuid, String premiumUuid) {
+        throw new UnsupportedOperationException("当前 yudream-skin 版本不支持登记正版 UUID");
+    }
+
+    /** 角色的正版 UUID（正版绑定官方角色 = 自身 UUID；否则为登记值）；没有则为空。 */
+    default Optional<String> premiumUuid(String profileUuid) {
+        return Optional.empty();
+    }
 }

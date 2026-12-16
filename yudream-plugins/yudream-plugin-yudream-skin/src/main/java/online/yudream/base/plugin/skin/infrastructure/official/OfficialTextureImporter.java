@@ -35,12 +35,21 @@ public class OfficialTextureImporter {
 
     /** 导入失败只返回空，正版身份绑定/续签仍可继续；下次续签会重试。 */
     public Optional<String> importOfficialSkin(String skinUrl, String model, String ownerId, String playerName) {
-        if (!isOfficialTextureUrl(skinUrl)) {
+        return importOfficialTexture(skinUrl, "skin", model, ownerId, playerName);
+    }
+
+    /**
+     * 导入正版材质（skin / cape）。导入的材质默认不公开：只供该正版角色自身使用，不出现在公共皮肤库，
+     * 但材质文件端点按哈希公开读取（游戏客户端需要）。已存在同哈希材质时直接复用。
+     */
+    public Optional<String> importOfficialTexture(String url, String type, String model, String ownerId, String playerName) {
+        if (!isOfficialTextureUrl(url)) {
             return Optional.empty();
         }
+        boolean cape = "cape".equalsIgnoreCase(type);
         try {
             HttpResponse<byte[]> response = client.send(HttpRequest.newBuilder()
-                            .uri(URI.create(skinUrl))
+                            .uri(URI.create(url))
                             .timeout(Duration.ofSeconds(10))
                             .header("Accept", "image/png")
                             .GET()
@@ -58,13 +67,13 @@ public class OfficialTextureImporter {
                 String objectKey = repository.saveTextureFile(hash, bytes, "image/png");
                 repository.saveTexture(new SkinTexture(
                         hash,
-                        "正版皮肤：" + playerName,
-                        "skin",
-                        "slim".equalsIgnoreCase(model) ? "slim" : "default",
+                        (cape ? OFFICIAL_CAPE_PREFIX : OFFICIAL_SKIN_PREFIX) + playerName,
+                        cape ? "cape" : "skin",
+                        cape ? "default" : ("slim".equalsIgnoreCase(model) ? "slim" : "default"),
                         "image/png",
                         (long) bytes.length,
                         ownerId,
-                        true,
+                        false,
                         objectKey,
                         null,
                         System.currentTimeMillis()
@@ -74,6 +83,15 @@ public class OfficialTextureImporter {
         } catch (Exception ignored) {
             return Optional.empty();
         }
+    }
+
+    /** 正版导入材质的名称前缀：公共皮肤库据此排除（旧版本导入时曾标记为公开）。 */
+    public static final String OFFICIAL_SKIN_PREFIX = "正版皮肤：";
+    public static final String OFFICIAL_CAPE_PREFIX = "正版披风：";
+
+    public static boolean isOfficialImport(SkinTexture texture) {
+        String name = texture == null ? null : texture.name();
+        return name != null && (name.startsWith(OFFICIAL_SKIN_PREFIX) || name.startsWith(OFFICIAL_CAPE_PREFIX));
     }
 
     static boolean isOfficialTextureUrl(String url) {

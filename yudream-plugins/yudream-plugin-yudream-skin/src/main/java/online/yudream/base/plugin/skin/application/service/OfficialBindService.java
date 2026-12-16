@@ -552,14 +552,38 @@ public class OfficialBindService {
     /** keepSkinWhenUnknown：仅按 UUID 查询公开档案改名时没有皮肤信息，保留现有皮肤而不是清空。 */
     private void syncOfficialPlayer(String ownerId, MicrosoftIdentityChain.OfficialProfile profile, long now,
                                     boolean keepSkinWhenUnknown) {
-        java.util.function.Supplier<String> existingSkin = () ->
-                players.findPlayerByUuid(profile.id()).map(SkinPlayer::skinHash).orElse(null);
-        String skinHash = profile.skinUrl() == null || profile.skinUrl().isBlank()
-                ? (keepSkinWhenUnknown ? existingSkin.get() : null)
-                : textureImporter.importOfficialSkin(profile.skinUrl(), profile.skinModel(), ownerId, profile.name())
-                .orElseGet(existingSkin);
+        // 1.7.6：正版皮肤写入 official_textures 缓存（生效与否由角色的皮肤来源决定），
+        // 角色自身的 skinHash / capeHash 只保存玩家在皮肤库的选择，续签不再覆盖。
+        SkinPlayer existing = players.findPlayerByUuid(profile.id()).orElse(null);
+        if (profile.skinUrl() != null && !profile.skinUrl().isBlank()) {
+            String officialUuid = normalizeUuid(profile.id());
+            var cached = players.findOfficialTextures(officialUuid).orElse(null);
+            String model = "slim".equalsIgnoreCase(profile.skinModel()) ? "slim" : "default";
+            String skinHash = cached != null && profile.skinUrl().equals(cached.skinUrl()) && cached.skinHash() != null
+                    ? cached.skinHash()
+                    : textureImporter.importOfficialSkin(profile.skinUrl(), model, ownerId, profile.name()).orElse(null);
+            if (skinHash != null) {
+                boolean changed = cached == null || !skinHash.equals(cached.skinHash()) || !model.equals(cached.skinModel());
+                players.saveOfficialTextures(new online.yudream.base.plugin.skin.domain.valobj.OfficialTextures(
+                        officialUuid, profile.name(), skinHash, model, profile.skinUrl(),
+                        cached == null ? null : cached.capeHash(), cached == null ? null : cached.capeUrl(),
+                        now, changed ? Long.valueOf(now) : cached.changedAt(), null));
+            }
+        } else if (!keepSkinWhenUnknown) {
+            // 官方档案已没有自定义皮肤：缓存记为无皮肤（游戏内显示默认 Steve/Alex），不改玩家自选材质
+            String officialUuid = normalizeUuid(profile.id());
+            var cached = players.findOfficialTextures(officialUuid).orElse(null);
+            boolean changed = cached == null || cached.skinHash() != null;
+            players.saveOfficialTextures(new online.yudream.base.plugin.skin.domain.valobj.OfficialTextures(
+                    officialUuid, profile.name(), null, null, null,
+                    cached == null ? null : cached.capeHash(), cached == null ? null : cached.capeUrl(),
+                    now, changed ? Long.valueOf(now) : cached.changedAt(), null));
+        }
         players.savePlayer(new SkinPlayer(profile.id(), ownerId, profile.name(),
-                profile.name().toLowerCase(java.util.Locale.ROOT), skinHash, null, null, now,
+                profile.name().toLowerCase(java.util.Locale.ROOT),
+                existing == null ? null : existing.skinHash(),
+                existing == null ? null : existing.capeHash(),
+                existing == null ? null : existing.migratedPid(), now,
                 SkinPlayer.KIND_OFFICIAL, null));
     }
 
