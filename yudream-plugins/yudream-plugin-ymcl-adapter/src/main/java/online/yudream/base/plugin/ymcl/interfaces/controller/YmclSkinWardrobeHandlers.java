@@ -202,7 +202,7 @@ final class YmclSkinWardrobeHandlers {
         }
         String data = textOrNull(body.get("data"));
         if (data == null || data.isBlank()) {
-            return badRequest(400, "invalid_body", "data (base64 PNG) is required");
+            return badRequest(400, "invalid_body", "请选择要上传的 PNG 文件（data 字段为空）");
         }
         String name = textOrNull(body.get("name"));
         // 启动器发 "classic"|"slim"，皮肤站 SkinTextureType.from 两者都认。
@@ -240,7 +240,7 @@ final class YmclSkinWardrobeHandlers {
         }
         String data = textOrNull(body.get("data"));
         if (data == null || data.isBlank()) {
-            return badRequest(400, "invalid_body", "data (base64 PNG) is required");
+            return badRequest(400, "invalid_body", "请选择要上传的 PNG 文件（data 字段为空）");
         }
         String name = textOrNull(body.get("name"));
         PluginSkinClosetItem item;

@@ -394,7 +394,6 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     public SkinTexture uploadOwnTexture(TextureUploadCmd cmd, String ownerId, Long currentUserId) {
         String userId = requireText(ownerId, "用户不能为空");
-        TextureImages.validate(cmd.base64(), "cape".equalsIgnoreCase(cmd.type()));
         SkinTexture texture = saveUploadedTexture(cmd, userId);
         repository.saveClosetItem(userId, texture.hash(), texture.name());
         galleryIndex = null;
@@ -473,12 +472,10 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     private SkinTexture saveUploadedTexture(TextureUploadCmd cmd, String uploaderId) {
-        byte[] bytes = Base64.getDecoder().decode(requireText(cmd.base64(), "材质 base64 不能为空"));
-        if (!isPng(bytes)) {
-            throw new IllegalArgumentException("材质必须是 PNG 图像");
-        }
-        String hash = HashSupport.sha256(bytes);
         SkinTextureType type = SkinTextureType.from(hasText(cmd.type()) ? cmd.type() : cmd.model());
+        // 所有上传入口统一校验：≤200KB、PNG 文件头、可解码、皮肤 / 披风尺寸
+        byte[] bytes = TextureImages.validate(cmd.base64(), "cape".equalsIgnoreCase(type.yggdrasilType()));
+        String hash = HashSupport.sha256(bytes);
         String contentType = "image/png";
         String objectKey = repository.saveTextureFile(hash, bytes, contentType);
         boolean publicAccess = settings().publicUploadEnabled() && (cmd.publicAccess() == null || cmd.publicAccess());
@@ -734,8 +731,10 @@ public class YuDreamSkinAppService implements PluginSkinService {
     public void setProfileTexture(String uuid, String textureType, String textureHash) {
         SkinPlayer player = repository.findPlayerByUuid(uuid)
                 .orElseThrow(() -> new SkinPlayerNotFoundException(uuid));
-        SkinTexture texture = requireTexture(textureHash);
-        if ("cape".equalsIgnoreCase(textureType)) {
+        boolean cape = "cape".equalsIgnoreCase(textureType);
+        // authlib / Yggdrasil 绑定：材质类型必须与槽位一致（披风不能当皮肤，反之亦然）
+        SkinTexture texture = cape ? requireCapeTexture(textureHash) : requireSkinTexture(textureHash);
+        if (cape) {
             repository.savePlayer(player.withTextures(player.skinHash(), texture.hash()));
             return;
         }

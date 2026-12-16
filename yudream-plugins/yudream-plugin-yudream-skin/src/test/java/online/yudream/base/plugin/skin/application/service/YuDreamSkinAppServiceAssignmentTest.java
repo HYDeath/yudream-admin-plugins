@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class YuDreamSkinAppServiceAssignmentTest {
 
@@ -149,6 +150,32 @@ class YuDreamSkinAppServiceAssignmentTest {
         assertEquals(YuDreamSkinPlugin.USER_PERMISSION, endpoint.permission());
         assertEquals("/me/players/{name}/textures", endpoint.path());
         assertEquals("PUT", endpoint.method());
+    }
+
+    @Test
+    void everyUploadPathRefusesNonSkinFilesBeforeStoring() throws Exception {
+        String jpeg = TextureImagesTest.b64(TextureImagesTest.image("jpg", 64, 64, false));
+        var launcher = assertThrows(IllegalArgumentException.class, () -> service.uploadClosetSkin(OWNER, "x", "classic", jpeg));
+        assertTrue(launcher.getMessage().contains("不是 PNG"), launcher.getMessage());
+        String square = TextureImagesTest.b64(TextureImagesTest.image("png", 64, 64, false));
+        var cape = assertThrows(IllegalArgumentException.class, () -> service.uploadClosetCape(OWNER, "x", square));
+        assertTrue(cape.getMessage().contains("披风尺寸"), cape.getMessage());
+        String odd = TextureImagesTest.b64(TextureImagesTest.image("png", 100, 100, false));
+        var admin = assertThrows(IllegalArgumentException.class, () -> service.uploadTexture(
+                new online.yudream.base.plugin.skin.application.cmd.TextureUploadCmd("x", null, "classic", "image/png", odd, true), 1L));
+        assertTrue(admin.getMessage().contains("64×64 或 64×32"), admin.getMessage());
+    }
+
+    @Test
+    void yggdrasilBindingRequiresMatchingTextureType() {
+        assertThrows(IllegalArgumentException.class, () -> service.setProfileTexture("alice-uuid", "skin", NEW_CAPE));
+        assertThrows(IllegalArgumentException.class, () -> service.setProfileTexture("alice-uuid", "cape", NEW_SKIN));
+        assertOriginalOutfit();
+        service.setProfileTexture("alice-uuid", "skin", NEW_SKIN);
+        service.setProfileTexture("alice-uuid", "cape", NEW_CAPE);
+        SkinPlayer player = repository.findPlayerByName(PLAYER).orElseThrow();
+        assertEquals(NEW_SKIN, player.skinHash());
+        assertEquals(NEW_CAPE, player.capeHash());
     }
 
     private void saveTexture(String hash, String type) {
