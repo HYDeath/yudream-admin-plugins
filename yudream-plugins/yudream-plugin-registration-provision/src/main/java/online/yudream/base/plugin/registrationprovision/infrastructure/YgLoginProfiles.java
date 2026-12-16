@@ -87,10 +87,203 @@ public final class YgLoginProfiles {
     public java.util.Optional<String> officialNameConflict(String officialUuid, String name) {
         String uuid = plain(officialUuid);
         try (var db = connect()) {
-            return nameConflict(db, gameIdForOfficial(db, uuid, false), name, false);
+            return nameConflict(db, linkedGameId(db, uuid, false).orElse(uuid), name, false);
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
         }
+    }
+
+    /** 正版账号的游戏档案归属其他官网账号（不自动迁移：映射表没有 owner 列更新权限，也不应自动转移档案）。 */
+    static final String FOREIGN_OWNER = "该正版账号的游戏档案仍归属另一个官网账号，需管理员迁移后才能绑定到本账号";
+    /** 官网映射中「已解除」的角色名前缀：# 不是合法游戏名字符，不会与真实角色名或名称查询冲突。 */
+    static final String RELEASED_PREFIX = "#";
+    private static final String[] MAPPING_TABLES = {"website_primary_profiles", "website_alt_profiles"};
+
+    static String releasedName(String profileUuid) {
+        return RELEASED_PREFIX + plain(profileUuid).substring(0, 15);
+    }
+
+    static boolean isReleased(String mappedName) {
+        return mappedName != null && mappedName.startsWith(RELEASED_PREFIX);
+    }
+
+    private record Mapping(String table, String owner, String playerName) {
+    }
+
+    /** 已关联该官方 UUID 的游戏档案（premiumId 或 uniqueId 等于官方 UUID）；没有时为空。 */
+    private static Optional<String> linkedGameId(Connection db, String officialUuid, boolean lock) throws SQLException {
+        String sql = "SELECT uniqueId FROM user_profiles WHERE REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=?";
+        try (var query = db.prepareStatement(sql + (lock ? " FOR UPDATE" : ""))) {
+            query.setString(1, officialUuid);
+            query.setString(2, officialUuid);
+            try (var rows = query.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                String gameId = plain(rows.getString(1));
+                if (rows.next()) throw new IllegalStateException("正版 UUID 对应多个游戏档案，请联系管理员");
+                return Optional.of(gameId);
+            }
+        }
+    }
+
+    private static Optional<Mapping> mapping(Connection db, String profileUuid, boolean lock) throws SQLException {
+        Mapping found = null;
+        for (String table : MAPPING_TABLES) {
+            try (var q = db.prepareStatement("SELECT owner_id, player_name FROM " + table + " WHERE profile_uuid=?" + (lock ? " FOR UPDATE" : ""))) {
+                q.setString(1, profileUuid);
+                try (var rows = q.executeQuery()) {
+                    if (rows.next()) {
+                        if (found != null) throw new IllegalStateException("游戏档案同时存在主号与小号映射，请联系管理员");
+                        found = new Mapping(table, rows.getString(1), rows.getString(2));
+                    }
+                }
+            }
+        }
+        return Optional.ofNullable(found);
+    }
+
+    /** 离线角色转正版候选：owner 名下名为 name、已开通游戏登录的档案（返回 uniqueId 与当前 premiumId）。 */
+    private static Optional<String[]> convertible(Connection db, String owner, String name, boolean lock) throws SQLException {
+        try (var q = db.prepareStatement("SELECT p.uniqueId, p.premiumId " + OWNED + " WHERE m.player_name=?" + (lock ? " FOR UPDATE" : ""))) {
+            q.setString(1, owner);
+            q.setString(2, owner);
+            q.setString(3, name);
+            try (var rows = q.executeQuery()) {
+                if (!rows.next()) return Optional.empty();
+                String[] found = {plain(rows.getString(1)), plain(rows.getString(2))};
+                if (rows.next()) throw new IllegalStateException("同名游戏档案不唯一，请联系管理员");
+                return Optional.of(found);
+            }
+        }
+    }
+
+    /**
+     * 正版绑定 / 改名前的只读核对（含归属）：正版档案归属其他官网账号、离线转正版的档案已关联其他正版，
+     * 或新名称被他人占用时返回原因。无法核对时抛异常（fail-closed）。
+     */
+    public Optional<String> officialBindConflict(String owner, String officialUuid, String name) {
+        String official = plain(officialUuid);
+        try (var db = connect()) {
+            Optional<String> linked = linkedGameId(db, official, false);
+            String subject = official;
+            if (linked.isPresent()) {
+                subject = linked.get();
+                Optional<Mapping> mapped = mapping(db, subject, false);
+                if (mapped.isPresent() && !mapped.get().owner().equals(owner)) return Optional.of(FOREIGN_OWNER);
+            } else {
+                Optional<String[]> candidate = convertible(db, owner, name, false);
+                if (candidate.isPresent()) {
+                    if (!candidate.get()[1].isEmpty()) return Optional.of("你的游戏档案「" + name + "」已关联其他正版账号，请联系管理员");
+                    subject = candidate.get()[0];
+                }
+            }
+            return nameConflict(db, subject, name, false);
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /** 该官方 UUID 已关联到 owner 名下另一个（非官方 UUID 的）角色档案时返回其 UUID，例如离线角色已转正版。 */
+    public Optional<String> linkedRoleUuid(String owner, String officialUuid) {
+        String official = plain(officialUuid);
+        try (var db = connect()) {
+            Optional<String> linked = linkedGameId(db, official, false).filter(id -> !id.equals(official));
+            if (linked.isEmpty()) return Optional.empty();
+            Optional<Mapping> mapped = mapping(db, linked.get(), false);
+            return mapped.filter(m -> m.owner().equals(owner) && !isReleased(m.playerName())).map(m -> linked.get());
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /** owner 的角色 roleUuid 是否已经或可以承载该正版身份（离线角色转正版：只写 premiumId，进服 UUID 不变）。 */
+    public boolean canAttach(String owner, String officialUuid, String roleUuid) {
+        String official = plain(officialUuid);
+        String role = plain(roleUuid);
+        if (!role.matches("[0-9a-f]{32}")) return false;
+        try (var db = connect()) {
+            Optional<String> linked = linkedGameId(db, official, false);
+            if (linked.isPresent() && !linked.get().equals(role)) return false;
+            Optional<Mapping> mapped = mapping(db, role, false);
+            if (mapped.isEmpty() || !mapped.get().owner().equals(owner) || isReleased(mapped.get().playerName())) return false;
+            try (var q = db.prepareStatement("SELECT premiumId FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+                q.setString(1, role);
+                try (var rows = q.executeQuery()) {
+                    if (!rows.next()) return false;
+                    String premium = plain(rows.getString(1));
+                    return premium.isEmpty() || premium.equals(official);
+                }
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /** 解除结果：NONE 无关联档案；FOREIGN 档案不属于该用户（不动）；PREMIUM_CLEARED 离线档案清除 premiumId；DISABLED 官方角色档案停用。 */
+    public enum Release { NONE, FOREIGN, PREMIUM_CLEARED, DISABLED }
+
+    /**
+     * 正版绑定解除（官方 UUID 不再属于该用户）：
+     * <ul>
+     *   <li>离线档案（uniqueId ≠ 官方 UUID，只带 premiumId）：清除 premiumId，离线档案与密码照常保留；</li>
+     *   <li>官方角色档案（uniqueId = 官方 UUID）：清除 premiumId 与 skinId，游戏密码重置为随机不可知值（锁定），官网映射名改为「#…」停用
+     *       （不再列入游戏角色、不能改密；名称仍由档案占用）。同一账号重新绑定同一正版时自动恢复。</li>
+     * </ul>
+     * 只需要已授予的列级 UPDATE 权限。失败时抛异常且不写入。
+     */
+    public Release releaseOfficial(String owner, String officialUuid) {
+        String official = plain(officialUuid);
+        if (!official.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("正版 UUID 无效");
+        try (Connection db = connect()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                Release result = release(db, owner, official);
+                db.commit();
+                return result;
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "YGLogin official release SQLState={0}, vendorCode={1}", error.getSQLState(), error.getErrorCode());
+            throw new IllegalStateException("游戏档案正版信息清除失败，请稍后重试或联系管理员", error);
+        }
+    }
+
+    private static Release release(Connection db, String owner, String official) throws SQLException {
+        Optional<String> linked = linkedGameId(db, official, true);
+        if (linked.isEmpty()) return Release.NONE;
+        String gameId = linked.get();
+        Optional<Mapping> mapped = mapping(db, gameId, true);
+        if (mapped.isEmpty() || !mapped.get().owner().equals(owner)) return Release.FOREIGN;
+        if (!gameId.equals(official)) {
+            try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=NULL WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+                update.setString(1, gameId);
+                if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+            }
+            return Release.PREMIUM_CLEARED;
+        }
+        String clearSkin = hasSkinColumn(db) ? ", skinId=NULL" : "";
+        // 不能置 NULL：无密码无 premiumId 的档案在游戏内可被任何人 /register 抢占（官方 UUID 的背包随之泄露）。
+        // 改为随机不可知密码：档案锁定，同一账号重新绑定同一正版时恢复 premiumId 走正版验证。
+        byte[] lock = new byte[32];
+        RANDOM.nextBytes(lock);
+        try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=NULL, hashedPassword=?" + clearSkin
+                + " WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+            update.setString(1, hash(HexFormat.of().formatHex(lock)));
+            update.setString(2, gameId);
+            if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+        }
+        if (!isReleased(mapped.get().playerName())) {
+            try (var update = db.prepareStatement("UPDATE " + mapped.get().table() + " SET player_name=? WHERE owner_id=? AND profile_uuid=?")) {
+                update.setString(1, releasedName(gameId));
+                update.setString(2, owner);
+                update.setString(3, gameId);
+                if (update.executeUpdate() != 1) throw new IllegalStateException("官网角色映射已变化，请稍后重试");
+            }
+        }
+        return Release.DISABLED;
     }
 
     /**
@@ -121,38 +314,25 @@ public final class YgLoginProfiles {
         }
     }
 
-    private static String gameIdForOfficial(Connection db, String officialUuid, boolean lock) throws SQLException {
-        String sql = "SELECT uniqueId FROM user_profiles WHERE REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=?";
-        try (var query = db.prepareStatement(sql + (lock ? " FOR UPDATE" : ""))) {
-            query.setString(1, officialUuid);
-            query.setString(2, officialUuid);
-            try (var rows = query.executeQuery()) {
-                if (!rows.next()) return officialUuid;
-                String gameId = plain(rows.getString(1));
-                if (rows.next()) throw new IllegalStateException("正版 UUID 对应多个游戏档案，请联系管理员");
-                return gameId;
-            }
-        }
-    }
-
     private static Optional<String> writeOfficial(Connection db, String owner, String officialUuid, String name) throws SQLException {
-        String uuid = gameIdForOfficial(db, officialUuid, true);
-        String table = null;
-        String mappedName = null;
-        for (String candidate : new String[]{"website_primary_profiles", "website_alt_profiles"}) {
-            try (var q = db.prepareStatement("SELECT owner_id, player_name FROM " + candidate + " WHERE profile_uuid=? FOR UPDATE")) {
-                q.setString(1, uuid);
-                try (var rows = q.executeQuery()) {
-                    if (rows.next()) {
-                        if (!owner.equals(rows.getString(1))) throw new IllegalStateException("游戏档案归属与正版绑定不一致，请联系管理员");
-                        if (table != null) throw new IllegalStateException("游戏档案同时存在主号与小号映射，请联系管理员");
-                        table = candidate;
-                        mappedName = rows.getString(2);
-                    }
-                }
-            }
+        Optional<String> linked = linkedGameId(db, officialUuid, true);
+        String uuid;
+        boolean converting = false;
+        if (linked.isPresent()) {
+            uuid = linked.get();
+        } else {
+            // 离线角色转正版：owner 名下同名、已开通游戏登录且未关联正版的档案只写入 premiumId，进服 UUID 不变。
+            Optional<String[]> candidate = convertible(db, owner, name, true);
+            if (candidate.isEmpty()) return Optional.empty();
+            if (!candidate.get()[1].isEmpty()) throw new IllegalStateException("你的游戏档案「" + name + "」已关联其他正版账号，请联系管理员");
+            uuid = candidate.get()[0];
+            converting = true;
         }
-        if (table == null) return Optional.empty();
+        Optional<Mapping> mapped = mapping(db, uuid, true);
+        if (mapped.isEmpty()) return Optional.empty();
+        if (!owner.equals(mapped.get().owner())) throw new IllegalStateException(FOREIGN_OWNER);
+        String table = mapped.get().table();
+        String mappedName = mapped.get().playerName();
         String premium;
         String nickname;
         try (var q = db.prepareStatement("SELECT premiumId, lastNickname FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=? FOR UPDATE")) {
@@ -172,7 +352,9 @@ public final class YgLoginProfiles {
         }
         java.util.Optional<String> conflict = nameConflict(db, uuid, name, true);
         if (conflict.isPresent()) throw new IllegalStateException(conflict.get());
-        try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=?, lastNickname=? WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+        // 转正版时顺带关闭皮肤库登录：正版档案走正版验证，不再按 skinId 认角色。
+        String clearSkin = converting && hasSkinColumn(db) ? ", skinId=NULL" : "";
+        try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=?, lastNickname=?" + clearSkin + " WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
             update.setString(1, officialUuid);
             update.setString(2, name);
             update.setString(3, uuid);

@@ -245,7 +245,7 @@ public class OfficialBindService {
             profile = verifiedProfile(accessToken.trim());
         } catch (IllegalStateException error) {
             // 验证失败（无 Java profile / 官方侧拒绝 / 网络异常）对启动器同为业务可重试
-            throw new IllegalArgumentException(String.valueOf(error.getMessage()), error);
+            throw new IllegalArgumentException(online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(error), error);
         }
         long now = System.currentTimeMillis();
         long expires = expiresAt == null || expiresAt <= 0 ? now + LAUNCHER_SESSION_TTL : expiresAt;
@@ -297,6 +297,9 @@ public class OfficialBindService {
         binds.findBindsByOwner(ownerId).stream()
                 .filter(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()))
                 .forEach(bind -> {
+                    // 先让游戏登录档案放下正版身份（清 premiumId / 停用官方角色档案）；失败时整次解绑不生效，
+                    // 不能先删皮肤角色、留下仍按正版进服的游戏档案（旧系统「解绑后登录档案残留」）。
+                    releaseExtensions(bind);
                     safeDeleteSecret(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX);
                     safeDeleteSecret(SECRET_PREFIX + bind.officialUuid() + SESSION_SECRET_SUFFIX);
                     players.findPlayerByUuid(bind.officialUuid())
@@ -311,7 +314,7 @@ public class OfficialBindService {
                     binds.saveBind(new OfficialBind(bind.officialUuid(), bind.ownerId(), bind.officialNameLast(),
                             bind.verificationMethod(), bind.xuid(), false, OfficialBind.STATUS_UNBOUND,
                             bind.verifiedAt(), bind.createdAt(), System.currentTimeMillis()));
-                    notifyReleased(bind);
+                    binds.clearNameConflict(bind.officialUuid());
                 });
     }
 
@@ -477,16 +480,28 @@ public class OfficialBindService {
             return chain.login(grant);
         } catch (RuntimeException e) {
             String hint = grant.accountHint();
-            String detail = e.getMessage() == null ? e.toString() : e.getMessage();
+            String detail = online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e);
             throw new IllegalStateException(hint == null || hint.isBlank() ? detail
                     : detail + "（本次完成授权的 Microsoft 账号：" + hint + "，请核对该账号是否持有 Java 版）", e);
         }
     }
 
     private void disableBindingAndReleasePlayer(OfficialBind bind) {
+        boolean released;
+        try {
+            releaseExtensions(bind);
+            released = true;
+        } catch (IllegalStateException failure) {
+            // 系统停用不能因外部失败而保留生效绑定；但保留官方皮肤角色，游戏登录守卫继续阻止释放角色名，由管理员核对。
+            released = false;
+            System.getLogger(OfficialBindService.class.getName()).log(System.Logger.Level.WARNING,
+                    "Official release deferred for {0}: {1}", bind.officialUuid(), failure.getMessage());
+        }
+        final boolean releaseDone = released;
         safeDeleteSecret(SECRET_PREFIX + bind.officialUuid() + SECRET_SUFFIX);
         safeDeleteSecret(SECRET_PREFIX + bind.officialUuid() + SESSION_SECRET_SUFFIX);
         players.findPlayerByUuid(bind.officialUuid())
+                .filter(player -> releaseDone)
                 .filter(player -> bind.ownerId().equals(player.ownerId())
                         && SkinPlayer.KIND_OFFICIAL.equals(player.profileKind()))
                 .ifPresent(player -> {
@@ -498,7 +513,7 @@ public class OfficialBindService {
         binds.saveBind(new OfficialBind(bind.officialUuid(), bind.ownerId(), bind.officialNameLast(),
                 bind.verificationMethod(), bind.xuid(), false, OfficialBind.STATUS_UNBOUND,
                 bind.verifiedAt(), bind.createdAt(), System.currentTimeMillis()));
-        notifyReleased(bind);
+        binds.clearNameConflict(bind.officialUuid());
     }
 
     /**
@@ -536,12 +551,14 @@ public class OfficialBindService {
 
     /** 站点角色名冲突：新官方名已被他人角色或本人离线角色占用时返回原因，否则 null。 */
     private String localNameConflict(String ownerId, MicrosoftIdentityChain.OfficialProfile profile) {
-        return players.findPlayerByName(profile.name())
-                .filter(player -> !player.ownerId().equals(ownerId)
-                        || (!player.uuid().equalsIgnoreCase(profile.id())
-                        && !SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())))
-                .map(player -> "角色名「" + profile.name() + "」已被现有角色占用，拒绝覆盖")
-                .orElse(null);
+        SkinPlayer holder = players.findPlayerByName(profile.name()).orElse(null);
+        if (holder == null) return null;
+        if (!holder.ownerId().equals(ownerId)) return "角色名「" + profile.name() + "」已被其他玩家的角色占用，拒绝覆盖";
+        if (holder.uuid().equalsIgnoreCase(profile.id()) || SkinPlayer.KIND_OFFICIAL.equals(holder.profileKind())) return null;
+        SkinPlayer attached = attachedRole(ownerId, profile);
+        if (attached != null && attached.uuid().equalsIgnoreCase(holder.uuid())) return null;
+        return "角色名「" + profile.name() + "」是你名下的离线角色，尚未开通游戏登录或已关联其他正版，暂不能转为正版；"
+                + "请先为该角色开通游戏登录（转正版后进服 UUID 和背包不变），或联系管理员";
     }
 
     /** 同步正版角色名与官方皮肤；皮肤导入失败不影响已验证的账号绑定。 */
@@ -555,6 +572,7 @@ public class OfficialBindService {
         // 1.7.6：正版皮肤写入 official_textures 缓存（生效与否由角色的皮肤来源决定），
         // 角色自身的 skinHash / capeHash 只保存玩家在皮肤库的选择，续签不再覆盖。
         SkinPlayer existing = players.findPlayerByUuid(profile.id()).orElse(null);
+        SkinPlayer attached = existing == null ? attachedRole(ownerId, profile) : null;
         if (profile.skinUrl() != null && !profile.skinUrl().isBlank()) {
             String officialUuid = normalizeUuid(profile.id());
             var cached = players.findOfficialTextures(officialUuid).orElse(null);
@@ -578,6 +596,14 @@ public class OfficialBindService {
                     officialUuid, profile.name(), null, null, null,
                     cached == null ? null : cached.capeHash(), cached == null ? null : cached.capeUrl(),
                     now, changed ? Long.valueOf(now) : cached.changedAt(), null));
+        }
+        if (attached != null) {
+            if (!profile.name().equals(attached.name())) {
+                players.savePlayer(new SkinPlayer(attached.uuid(), attached.ownerId(), profile.name(),
+                        profile.name().toLowerCase(java.util.Locale.ROOT), attached.skinHash(), attached.capeHash(),
+                        attached.migratedPid(), now, attached.profileKind(), attached.offlineIdentityId()));
+            }
+            return;
         }
         players.savePlayer(new SkinPlayer(profile.id(), ownerId, profile.name(),
                 profile.name().toLowerCase(java.util.Locale.ROOT),
@@ -677,15 +703,50 @@ public class OfficialBindService {
         }
     }
 
-    private void notifyReleased(OfficialBind bind) {
-        binds.clearNameConflict(bind.officialUuid());
+    /** 通知扩展放下该正版身份；任一扩展失败即抛出（调用方决定拒绝解绑或保留角色）。 */
+    private void releaseExtensions(OfficialBind bind) {
         for (PluginOfficialProfileSync sync : profileSyncs()) {
             try {
                 sync.released(bind.ownerId(), normalizeUuid(bind.officialUuid()));
-            } catch (RuntimeException | LinkageError ignored) {
-                // 解绑不因外部同步失败回滚；外部档案保留旧正版标识，由管理员核对。
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("解绑失败：游戏登录档案暂时无法更新，请稍后重试；如持续失败请联系管理员", failure);
             }
         }
+    }
+
+    /**
+     * 正版身份挂在本人离线角色上（离线转正版 / 「我是正版玩家」注册）：返回该离线角色，否则 null。
+     * 此时不再另建同名官方角色（角色名在皮肤库中必须唯一），改名跟随正版同步到该离线角色。
+     */
+    private SkinPlayer attachedRole(String ownerId, MicrosoftIdentityChain.OfficialProfile profile) {
+        String officialUuid = normalizeUuid(profile.id());
+        if (players.findPlayerByUuid(profile.id()).isPresent()) return null;
+        List<PluginOfficialProfileSync> syncs = profileSyncs();
+        for (PluginOfficialProfileSync sync : syncs) {
+            Optional<String> linked;
+            try {
+                linked = sync.linkedRoleUuid(ownerId, officialUuid);
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("暂时无法核对游戏登录档案，请稍后重试", failure);
+            }
+            if (linked != null && linked.isPresent()) {
+                Optional<SkinPlayer> role = players.findPlayerByUuid(linked.get())
+                        .filter(player -> ownerId.equals(player.ownerId()) && !SkinPlayer.KIND_OFFICIAL.equals(player.profileKind()));
+                if (role.isPresent()) return role.get();
+            }
+        }
+        Optional<SkinPlayer> sameName = players.findPlayerByName(profile.name())
+                .filter(player -> ownerId.equals(player.ownerId()) && !SkinPlayer.KIND_OFFICIAL.equals(player.profileKind())
+                        && !player.uuid().equalsIgnoreCase(profile.id()));
+        if (sameName.isEmpty()) return null;
+        for (PluginOfficialProfileSync sync : syncs) {
+            try {
+                if (sync.canAttach(ownerId, officialUuid, normalizeUuid(sameName.get().uuid()))) return sameName.get();
+            } catch (RuntimeException | LinkageError failure) {
+                throw new IllegalStateException("暂时无法核对游戏登录档案，请稍后重试", failure);
+            }
+        }
+        return null;
     }
 
     private List<PluginOfficialProfileSync> profileSyncs() {
@@ -819,7 +880,7 @@ public class OfficialBindService {
             grant = chain.exchangeCode(code, String.valueOf(stateDoc.get("codeVerifier")));
             session = chainLogin(chain, grant);
         } catch (IllegalStateException e) {
-            throw new IllegalArgumentException("微软账号验证失败：" + e.getMessage(), e);
+            throw new IllegalArgumentException("微软账号验证失败：" + online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e), e);
         }
         MicrosoftIdentityChain.OfficialProfile profile = session.profile();
         String officialUuid = normalizeUuid(profile.id());

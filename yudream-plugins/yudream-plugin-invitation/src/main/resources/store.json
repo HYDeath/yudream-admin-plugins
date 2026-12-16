@@ -1,1 +1,1 @@
-{"license":"MIT","category":"消息与社区","tags":["invitation","milestone","playtime","reward"],"releaseNotes":"0.1.0：新增邀请关系、CMI 有效在线时长门槛和里程碑状态基础能力。"}
+{"license":"MIT","category":"消息与社区","tags":["invitation","milestone","playtime","reward"],"releaseNotes":"0.1.1：绑定邀请与上报在线时长失败时，错误信息为空也返回可读原因，不再因空信息返回 500。\n\n0.1.0：新增邀请关系、CMI 有效在线时长门槛和里程碑状态基础能力。"}

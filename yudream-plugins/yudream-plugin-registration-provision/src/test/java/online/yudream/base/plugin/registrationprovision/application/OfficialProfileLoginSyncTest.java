@@ -31,6 +31,22 @@ class OfficialProfileLoginSyncTest {
         final Map<String, String[]> mappings = new LinkedHashMap<>();
 
         @Override public boolean configured() { return configured; }
+        final java.util.List<String> releases = new java.util.ArrayList<>();
+        RuntimeException releaseFailure;
+        String bindConflictOwner;
+
+        @Override
+        public Optional<String> officialBindConflict(String owner, String uuid, String name) {
+            bindConflictOwner = owner;
+            return officialNameConflict(uuid, name);
+        }
+
+        @Override
+        public online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Release releaseOfficial(String owner, String uuid) {
+            if (releaseFailure != null) throw releaseFailure;
+            releases.add(owner + ":" + uuid);
+            return online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Release.DISABLED;
+        }
 
         @Override
         public Optional<String> officialNameConflict(String uuid, String name) {
@@ -169,5 +185,30 @@ class OfficialProfileLoginSyncTest {
         sync.apply(new OfficialProfileChange(OWNER, OFFICIAL, "notch", "Notch"));
         assertEquals("Notch", logins.profiles.get(OFFICIAL)[1]);
         assertEquals("Notch", logins.mappings.get(OFFICIAL)[1]);
+    }
+
+    @Test
+    void releasedClearsTheGameLoginAndPropagatesFailures() {
+        sync.released(OWNER, OFFICIAL);
+        assertEquals(java.util.List.of(OWNER + ":" + OFFICIAL), logins.releases);
+        logins.releaseFailure = new IllegalStateException("游戏档案正版信息清除失败，请稍后重试或联系管理员");
+        assertThrows(IllegalStateException.class, () -> sync.released(OWNER, OFFICIAL),
+                "失败必须抛给 yudream-skin，由其拒绝解绑");
+    }
+
+    @Test
+    void releasedIsANoOpWithoutLoginDatabase() {
+        logins.configured = false;
+        logins.releaseFailure = new IllegalStateException("must not be called");
+        sync.released(OWNER, OFFICIAL);
+        assertTrue(logins.releases.isEmpty());
+        assertTrue(sync.linkedRoleUuid(OWNER, OFFICIAL).isEmpty());
+        assertTrue(!sync.canAttach(OWNER, OFFICIAL, OFFICIAL));
+    }
+
+    @Test
+    void bindConflictCheckKnowsTheOwner() {
+        sync.renameConflict(new OfficialProfileChange(OWNER, OFFICIAL, null, "Notch"));
+        assertEquals(OWNER, logins.bindConflictOwner);
     }
 }

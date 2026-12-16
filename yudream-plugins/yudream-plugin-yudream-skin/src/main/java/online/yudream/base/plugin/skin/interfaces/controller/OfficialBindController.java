@@ -45,7 +45,7 @@ public class OfficialBindController {
                     "Pragma", "no-cache"
             ), "application/json", body, false);
         } catch (IllegalArgumentException e) {
-            return PluginHttpResponse.rawJson(400, Map.of("error", "official-session-failed", "errorMessage", e.getMessage()));
+            return PluginHttpResponse.rawJson(400, Map.of("error", "official-session-failed", "errorMessage", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e)));
         }
     }
 
@@ -71,9 +71,9 @@ public class OfficialBindController {
             service.callback(state, code, System.currentTimeMillis());
             return callbackPage(true, "正版角色已绑定，可以关闭此窗口。");
         } catch (IllegalArgumentException e) {
-            return callbackPage(false, e.getMessage());
+            return callbackPage(false, online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e));
         } catch (IllegalStateException e) {
-            return callbackPage(false, e.getMessage());
+            return callbackPage(false, online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e));
         }
     }
 
@@ -113,7 +113,7 @@ public class OfficialBindController {
                     "Referrer-Policy", "no-referrer"
             ), "text/html;charset=UTF-8", "", false);
         } catch (IllegalArgumentException e) {
-            return loginErrorPage(400, e.getMessage());
+            return loginErrorPage(400, online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e));
         } catch (RuntimeException e) {
             return loginErrorPage(502, "微软登录暂时无法完成，请稍后重试。");
         }

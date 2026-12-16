@@ -46,6 +46,10 @@ class MicrosoftLoginProviderTest {
     private final List<PluginOfficialProfileSync.OfficialProfileChange> applied = new ArrayList<>();
     private final List<String> released = new ArrayList<>();
     private String extensionConflict;
+    private RuntimeException releaseFailure;
+    private String linkedRole;
+    private final java.util.Set<String> attachable = new java.util.HashSet<>();
+    private final List<Boolean> officialRoleExistedAtRelease = new ArrayList<>();
     private String publicName;
 
     @BeforeEach
@@ -101,7 +105,19 @@ class MicrosoftLoginProviderTest {
 
             @Override
             public void released(String ownerId, String officialUuid) {
+                officialRoleExistedAtRelease.add(new YuDreamSkinRepository(store, null).findPlayerByUuid(officialUuid).isPresent());
+                if (releaseFailure != null) throw releaseFailure;
                 released.add(ownerId + ":" + officialUuid);
+            }
+
+            @Override
+            public Optional<String> linkedRoleUuid(String ownerId, String officialUuid) {
+                return Optional.ofNullable(linkedRole);
+            }
+
+            @Override
+            public boolean canAttach(String ownerId, String officialUuid, String roleUuid) {
+                return attachable.contains(roleUuid);
             }
         }));
         provider = new MicrosoftExternalLoginProvider(service);
@@ -369,6 +385,85 @@ class MicrosoftLoginProviderTest {
                 () -> service.callback(state, "code", now()));
         assertEquals(extensionConflict, error.getMessage());
         assertTrue(all("official_binds").isEmpty());
+    }
+
+    // ---- 正版解绑：先放下游戏档案再删角色（审计 1b）----
+
+    @Test
+    void unbindReleasesGameLoginBeforeDeletingTheOfficialRole() {
+        bindOfficial(UUID_A, "Notch");
+        service.unbind(OWNER);
+        assertEquals(List.of(true), officialRoleExistedAtRelease, "released 必须在删除官方角色之前调用");
+        assertNull(doc("players", UUID_A));
+        assertEquals("unbound", doc("official_binds", UUID_A).get("status"));
+    }
+
+    @Test
+    void unbindIsRefusedAndNothingChangesWhenReleaseFails() {
+        bindOfficial(UUID_A, "Notch");
+        releaseFailure = new IllegalStateException();
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.unbind(OWNER));
+        assertTrue(error.getMessage().startsWith("解绑失败"), error.getMessage());
+        assertEquals("active", doc("official_binds", UUID_A).get("status"));
+        assertTrue(doc("players", UUID_A) != null, "官方角色不得在外部档案未释放时删除");
+        assertTrue(vault.keySet().stream().anyMatch(key -> key.contains(UUID_A)), "续签凭据保留");
+    }
+
+    // ---- 离线角色转正版（审计 3b）----
+
+    private static final String OFFLINE_ROLE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    private void ownOfflineRole(String name) {
+        new YuDreamSkinRepository(store, null).savePlayer(new SkinPlayer(OFFLINE_ROLE, OWNER, name,
+                name.toLowerCase(), "own-skin", null, null, 1L, SkinPlayer.KIND_OFFLINE, null));
+    }
+
+    @Test
+    void ownOfflineRoleWithoutGameLoginGetsAnHonestMessage() {
+        ownOfflineRole("Steve");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> bindOfficial(UUID_A, "Steve"));
+        assertTrue(error.getMessage().contains("你名下的离线角色"), error.getMessage());
+        assertFalse(error.getMessage().contains("已被现有角色占用"));
+        assertTrue(all("official_binds").isEmpty());
+    }
+
+    @Test
+    void ownOfflineRoleWithGameLoginConvertsWithoutADuplicateRole() {
+        ownOfflineRole("Steve");
+        attachable.add(OFFLINE_ROLE);
+        bindOfficial(UUID_A, "Steve");
+
+        assertEquals("active", doc("official_binds", UUID_A).get("status"));
+        assertEquals(List.of(new PluginOfficialProfileSync.OfficialProfileChange(OWNER, UUID_A, null, "Steve")), applied);
+        assertNull(doc("players", UUID_A), "不得另建同名官方角色");
+        assertEquals("offline", doc("players", OFFLINE_ROLE).get("profileKind"));
+        assertEquals("own-skin", doc("players", OFFLINE_ROLE).get("skinHash"), "保留玩家自选皮肤");
+    }
+
+    @Test
+    void convertedRoleFollowsOfficialRenameAndSurvivesUnbind() {
+        ownOfflineRole("Steve");
+        attachable.add(OFFLINE_ROLE);
+        bindOfficial(UUID_A, "Steve");
+        linkedRole = OFFLINE_ROLE;
+        chain.session = session(UUID_A, "Steve2");
+
+        service.syncBoundProfiles(10);
+
+        assertEquals("Steve2", doc("players", OFFLINE_ROLE).get("name"));
+        assertNull(doc("players", UUID_A));
+        service.unbind(OWNER);
+        assertEquals(List.of(OWNER + ":" + UUID_A), released);
+        assertEquals("Steve2", doc("players", OFFLINE_ROLE).get("name"), "解绑不删除转正版的离线角色");
+    }
+
+    @Test
+    void someoneElsesRoleStillBlocksTheName() {
+        new YuDreamSkinRepository(store, null).savePlayer(new SkinPlayer(OFFLINE_ROLE, OTHER, "Steve",
+                "steve", null, null, null, 1L, SkinPlayer.KIND_OFFLINE, null));
+        attachable.add(OFFLINE_ROLE);
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> bindOfficial(UUID_A, "Steve"));
+        assertTrue(error.getMessage().contains("其他玩家的角色"), error.getMessage());
     }
 
     // ---- helpers ----

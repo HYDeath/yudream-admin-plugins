@@ -41,7 +41,20 @@ public interface PluginOfficialProfileSync {
     /** 写入本插件的正版标识与当前名称（幂等）。 */
     void apply(OfficialProfileChange change);
 
-    /** 正版绑定解除或停用（官方 UUID 不再属于该用户）；默认无操作。 */
+    /**
+     * 正版绑定解除或停用（官方 UUID 不再属于该用户）；默认无操作。
+     * 实现抛出异常时，用户主动解绑会被拒绝（皮肤角色与外部档案都保持原状）。
+     */
     default void released(String ownerId, String officialUuid) {
+    }
+
+    /** 该官方 UUID 已关联到 owner 名下另一个（非官方 UUID 的）角色时返回其 UUID（例如离线角色已转正版）；默认无。 */
+    default Optional<String> linkedRoleUuid(String ownerId, String officialUuid) {
+        return Optional.empty();
+    }
+
+    /** owner 的离线角色 roleUuid 能否承载该正版身份（离线转正版，进服 UUID 不变）；默认不能。 */
+    default boolean canAttach(String ownerId, String officialUuid, String roleUuid) {
+        return false;
     }
 }

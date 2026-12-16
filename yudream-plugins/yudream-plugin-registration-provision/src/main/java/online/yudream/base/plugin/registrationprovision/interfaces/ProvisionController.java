@@ -26,7 +26,7 @@ public final class ProvisionController {
     @PluginHttpEndpoint(method = "PUT", path = "/admin/settings", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse saveSettings(PluginHttpRequest request) {
         try { return PluginHttpResponse.ok(settings.update(mapper.readValue(request.body(), new TypeReference<>() {}))); }
-        catch (Exception e) { return PluginHttpResponse.rawJson(400, Map.of("code",400,"message",e.getMessage())); }
+        catch (Exception e) { return PluginHttpResponse.rawJson(400, Map.of("code",400,"message", safeMessage(e))); }
     }
 
     /** 共享登录库写权限自检：缺权限时正版绑定 / 正版改名同步会整体失败，这里直接给出缺项与补授语句。 */
@@ -35,7 +35,7 @@ public final class ProvisionController {
         try {
             return PluginHttpResponse.ok(new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().privilegeReport());
         } catch (IllegalStateException error) {
-            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", safeMessage(error)));
         }
     }
 
@@ -70,7 +70,7 @@ public final class ProvisionController {
             String raw = values == null || values.isEmpty() ? "" : String.valueOf(values.getFirst());
             return PluginHttpResponse.ok(service.nameCheck(raw, me));
         } catch (IllegalStateException error) {
-            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", safeMessage(error)));
         }
     }
 
@@ -86,7 +86,7 @@ public final class ProvisionController {
             String playerName = body.get("playerName") == null ? "" : String.valueOf(body.get("playerName"));
             return PluginHttpResponse.ok(service.provision(lastSegment(request.path()), playerName));
         } catch (RuntimeException | java.io.IOException error) {
-            return PluginHttpResponse.rawJson(400, Map.of("code",400,"message",error.getMessage()));
+            return PluginHttpResponse.rawJson(400, Map.of("code",400,"message", safeMessage(error)));
         }
     }
 
@@ -97,7 +97,7 @@ public final class ProvisionController {
             return PluginHttpResponse.ok(service.completePrimary(userId(request), body.path("playerName").asText(""),
                     body.path("gamePassword").asText(""), body.path("premiumUuid").asText("")));
         } catch (IllegalArgumentException | IllegalStateException error) {
-            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", safeMessage(error)));
         } catch (java.io.IOException error) {
             return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
         }
@@ -110,7 +110,7 @@ public final class ProvisionController {
             service.ensureAlt(userId(request), body.path("playerName").asText(""), body.path("gamePassword").asText(""));
             return PluginHttpResponse.ok(Map.of("gameLoginReady", true));
         } catch (IllegalArgumentException | IllegalStateException error) {
-            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", safeMessage(error)));
         } catch (java.io.IOException error) {
             return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
         }
@@ -120,7 +120,7 @@ public final class ProvisionController {
     public PluginHttpResponse gameRoles(PluginHttpRequest request) {
         try { return PluginHttpResponse.ok(service.gameRoles(userId(request))); }
         catch (IllegalStateException error) {
-            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", safeMessage(error)));
         }
     }
 
@@ -133,7 +133,7 @@ public final class ProvisionController {
                     body.path("currentPassword").asText(""), body.path("newPassword").asText(""));
             return PluginHttpResponse.ok(Map.of("changed", true));
         } catch (IllegalArgumentException | IllegalStateException error) {
-            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", safeMessage(error)));
         } catch (java.io.IOException error) {
             return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
         }
@@ -144,6 +144,20 @@ public final class ProvisionController {
         if (principal == null || principal.userId() == null) throw new IllegalStateException("请先登录");
         return String.valueOf(principal.userId());
     }
+    /** 异常没有 message 时给出可读兜底，避免 Map.of(null) 二次抛出 NPE 或出现「…失败：null」。 */
+    static String safeMessage(Throwable error) {
+        if (error == null) return "未知错误";
+        String message = error.getMessage();
+        if (message != null && !message.isBlank()) return message;
+        for (Throwable cause = error.getCause(); cause != null && cause != error; cause = cause.getCause()) {
+            if (cause instanceof java.net.http.HttpTimeoutException || cause instanceof java.net.SocketTimeoutException) {
+                return "连接 Mojang 超时，请稍后重试";
+            }
+            if (cause.getMessage() != null && !cause.getMessage().isBlank()) return cause.getMessage();
+        }
+        return "操作失败（" + error.getClass().getSimpleName() + "）";
+    }
+
     private static String lastSegment(String path) {
         String[] parts = path == null ? new String[0] : path.split("/");
         if (parts.length == 0) throw new IllegalArgumentException("缺少 userId");

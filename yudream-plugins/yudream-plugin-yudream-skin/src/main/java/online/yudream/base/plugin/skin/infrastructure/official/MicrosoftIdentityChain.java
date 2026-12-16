@@ -131,9 +131,9 @@ public class MicrosoftIdentityChain {
             return new TokenGrant(accessToken, text(json.get("refresh_token")),
                     accountHintFromIdToken(text(json.get("id_token"))));
         } catch (IllegalStateException | IllegalArgumentException e) {
-            throw new IllegalStateException(e.getMessage(), e);
+            throw new IllegalStateException(ErrorText.message(e), e);
         } catch (Exception e) {
-            throw new IllegalStateException("Microsoft 令牌交换失败：" + e.getMessage(), e);
+            throw new IllegalStateException("Microsoft 令牌交换失败：" + ErrorText.detail(e, "Microsoft"), e);
         }
     }
 
@@ -165,7 +165,7 @@ public class MicrosoftIdentityChain {
             }
             return uhs + ";" + token;
         } catch (Exception e) {
-            throw new IllegalStateException("Xbox 认证失败：" + e.getMessage(), e);
+            throw new IllegalStateException("Xbox 认证失败：" + ErrorText.detail(e, "Xbox"), e);
         }
     }
 
@@ -193,7 +193,7 @@ public class MicrosoftIdentityChain {
             }
             return "XBL3.0 x=" + uhs + ";" + token;
         } catch (Exception e) {
-            throw new IllegalStateException("XSTS 授权失败：" + e.getMessage(), e);
+            throw new IllegalStateException("XSTS 授权失败：" + ErrorText.detail(e, "Xbox"), e);
         }
     }
 
@@ -212,8 +212,8 @@ public class MicrosoftIdentityChain {
             try {
                 token = minecraftTokenAt(MINECRAFT_LOGIN, Map.of("identityToken", identityToken));
             } catch (IllegalStateException fallback) {
-                IllegalStateException merged = new IllegalStateException("Minecraft 会话获取失败：" + primary.getMessage()
-                        + "；回退 login_with_xbox 同样失败：" + fallback.getMessage()
+                IllegalStateException merged = new IllegalStateException("Minecraft 会话获取失败：" + ErrorText.message(primary)
+                        + "；回退 login_with_xbox 同样失败：" + ErrorText.message(fallback)
                         + "。Microsoft 授权与 Xbox 验证均已通过，但 Minecraft 服务拒绝发放会话——"
                         + "常见原因：完成授权的账号未持有 Java 版（注意核对是否选错账号）、"
                         + "账号缺少 entitlement，或服务器出口被 Minecraft 服务拒绝。", primary);
@@ -246,7 +246,7 @@ public class MicrosoftIdentityChain {
         } catch (IllegalStateException e) {
             throw e;
         } catch (Exception e) {
-            throw new IllegalStateException(endpointName(url) + " 请求异常：" + e.getMessage(), e);
+            throw new IllegalStateException(endpointName(url) + " 请求异常：" + ErrorText.detail(e, "Minecraft"), e);
         }
     }
 
@@ -276,7 +276,7 @@ public class MicrosoftIdentityChain {
             return new OfficialProfile(normalizedId, name, skinUrl.isEmpty() ? null : skinUrl,
                     "SLIM".equalsIgnoreCase(skinModel) ? "slim" : "default");
         } catch (Exception e) {
-            throw new IllegalStateException("Minecraft profile 获取失败：" + e.getMessage(), e);
+            throw new IllegalStateException("Minecraft profile 获取失败：" + ErrorText.detail(e, "Mojang"), e);
         }
     }
 

@@ -161,9 +161,9 @@ public class YuDreamSkinHttpFacade {
         } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
             return notFound(missing);
         } catch (IllegalArgumentException invalid) {
-            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", String.valueOf(invalid.getMessage())));
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(invalid)));
         } catch (IllegalStateException conflict) {
-            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", String.valueOf(conflict.getMessage())));
+            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(conflict)));
         }
     }
 
@@ -248,13 +248,13 @@ public class YuDreamSkinHttpFacade {
         } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
             return notFound(missing);
         } catch (IllegalArgumentException | IllegalStateException error) {
-            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", error.getMessage()));
+            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(error)));
         }
     }
 
     /** 角色不存在统一返回 404。 */
     private static PluginHttpResponse notFound(RuntimeException missing) {
-        return PluginHttpResponse.rawJson(404, Map.of("code", 404, "message", missing.getMessage()));
+        return PluginHttpResponse.rawJson(404, Map.of("code", 404, "message", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(missing)));
     }
 
     /** 按角色名操作：角色不存在返回 404。 */
@@ -275,7 +275,7 @@ public class YuDreamSkinHttpFacade {
         } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerReleaseBlockedException blocked) {
             Map<String, Object> error = new LinkedHashMap<>();
             error.put("code", blocked.code());
-            error.put("message", blocked.getMessage());
+            error.put("message", online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(blocked));
             return PluginHttpResponse.rawJson(blocked.status(), error);
         }
     }
@@ -396,7 +396,7 @@ public class YuDreamSkinHttpFacade {
         try (var inputStream = file.inputStream()) {
             skin = ImageIO.read(inputStream);
         } catch (IOException e) {
-            return PluginHttpResponse.rawJson(500, Map.of("message", "材质读取失败：" + e.getMessage()));
+            return PluginHttpResponse.rawJson(500, Map.of("message", "材质读取失败：" + online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e)));
         }
         if (skin == null) {
             return PluginHttpResponse.rawJson(400, Map.of("message", "不是有效的皮肤材质图片"));
@@ -436,7 +436,7 @@ public class YuDreamSkinHttpFacade {
             ImageIO.write(image, "png", bos);
             return bos.toByteArray();
         } catch (IOException e) {
-            throw new IllegalStateException("PNG 编码失败：" + e.getMessage(), e);
+            throw new IllegalStateException("PNG 编码失败：" + online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e), e);
         }
     }
 
@@ -565,7 +565,7 @@ public class YuDreamSkinHttpFacade {
                     false
             );
         } catch (IOException e) {
-            return PluginHttpResponse.rawJson(500, Map.of("message", "材质读取失败：" + e.getMessage()));
+            return PluginHttpResponse.rawJson(500, Map.of("message", "材质读取失败：" + online.yudream.base.plugin.skin.infrastructure.official.ErrorText.message(e)));
         }
     }
 
