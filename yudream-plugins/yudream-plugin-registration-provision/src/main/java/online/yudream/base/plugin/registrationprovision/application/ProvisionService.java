@@ -275,8 +275,14 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 .flatMap(api -> api.admission(owner));
         result.put("reviewStatus", review.map(RegistrationReviewApi.Admission::status).orElse("pending"));
         if (Boolean.TRUE.equals(result.get("gameLoginReady"))) {
-            result.put("admissionAllowed", decision(String.valueOf(result.get("profileName")),
-                    String.valueOf(result.get("profileUuid"))) == Decision.APPROVED);
+            boolean allowed = decision(String.valueOf(result.get("profileName")),
+                    String.valueOf(result.get("profileUuid"))) == Decision.APPROVED;
+            result.put("admissionAllowed", allowed);
+            // 进服地址只给已开通且准入的玩家
+            if (allowed && !settings.serverAddress().isBlank()) {
+                result.put("serverAddress", settings.serverAddress());
+                result.put("serverNote", settings.serverNote());
+            }
         }
         return result;
     }

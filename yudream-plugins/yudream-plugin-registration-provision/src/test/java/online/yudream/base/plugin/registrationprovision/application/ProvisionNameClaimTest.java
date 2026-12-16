@@ -133,6 +133,18 @@ class ProvisionNameClaimTest {
         assertEquals(1, skins.size());
     }
 
+    @Test void serverAddressOnlyForProvisionedAdmittedPlayers() {
+        new ProvisionSettings(store).update(Map.of("serverAddress", "play.example.test", "serverNote", "note"));
+        var service = service();
+        var record = service.provision("1001", "AddrPlayer");
+        assertFalse(service.status("1001").containsKey("serverAddress"), "no address before the game account is opened");
+        record.put("gameLoginReady", true);
+        new ProvisionRepository(store).save("1001", record);
+        assertEquals("play.example.test", service.status("1001").get("serverAddress"));
+        approved = false;
+        assertFalse(service.status("1001").containsKey("serverAddress"), "no address once the review is revoked");
+    }
+
     @Test void renamedPrimaryKeepsItsReviewAndOldNameGrantsNoAdmission() {
         var service = service();
         var record = service.provision("1001", "FirstName");
