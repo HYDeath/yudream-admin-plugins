@@ -39,11 +39,32 @@ public final class ProvisionController {
         }
     }
 
-    /** 公开：游戏 ID 是否可注册（不区分大小写）+ 正版状态。登录用户本人已占用的名称视为可用。 */
+    static final String NOT_LOGGED_IN = "未登录或登录已过期";
+
+    /**
+     * 公开：游戏 ID 是否可注册（不区分大小写）+ 正版状态。带有效会话时本人已占用的名称视为可用；
+     * 会话过期时宿主按匿名处理（不报 401），所以本人名称会显示为已占用——已登录页面应改用 /me/name-check。
+     */
     @PluginHttpEndpoint(method = "GET", path = "/public/name-check")
     public PluginHttpResponse nameCheck(PluginHttpRequest request) {
+        return nameCheck(request, request.principal());
+    }
+
+    /**
+     * 登录版：与 /public/name-check 响应相同，查询者固定为当前登录用户（QQ 注册时官网用户名即游戏 ID，
+     * 本人占用不算冲突）。会话失效返回 401，前端据此提示重新登录，而不是误报「已被绑定」。
+     */
+    @PluginHttpEndpoint(method = "GET", path = "/me/name-check")
+    public PluginHttpResponse myNameCheck(PluginHttpRequest request) {
+        PluginPrincipal principal = request.principal();
+        if (principal == null || principal.userId() == null) {
+            return PluginHttpResponse.rawJson(401, Map.of("code", 401, "message", NOT_LOGGED_IN));
+        }
+        return nameCheck(request, principal);
+    }
+
+    private PluginHttpResponse nameCheck(PluginHttpRequest request, PluginPrincipal principal) {
         try {
-            PluginPrincipal principal = request.principal();
             String me = principal == null || principal.userId() == null ? "" : String.valueOf(principal.userId());
             var values = request.query() == null ? null : request.query().get("name");
             String raw = values == null || values.isEmpty() ? "" : String.valueOf(values.getFirst());

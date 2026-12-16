@@ -17,6 +17,9 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     private final ProvisionSettings settings;
     private final java.util.function.Predicate<String> gameNameTaken;
     private final java.util.function.Function<String, java.util.Optional<MojangNames.Premium>> premiumLookup;
+    /** 共享登录库中同名游戏档案的持有名（测试可替换，见 {@link #withNameHolder}）。 */
+    private java.util.function.Function<String, java.util.Optional<String>> nameHolder =
+            name -> new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().nameHolder(name);
 
     public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings) {
         this(context, repository, settings,
@@ -100,6 +103,12 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
      * 游戏 ID 可用性（不区分大小写）：官网账号名、皮肤站角色、共享登录库档案与官网主号/小号映射。
      * requester 为当前登录用户（可空）：本人已占用的名称视为可用。同时给出正版状态。
      */
+    /** 测试用：替换共享登录库的同名档案查询。 */
+    public ProvisionService withNameHolder(java.util.function.Function<String, java.util.Optional<String>> nameHolder) {
+        this.nameHolder = java.util.Objects.requireNonNull(nameHolder);
+        return this;
+    }
+
     public Map<String, Object> nameCheck(String rawName, String requester) {
         String name = rawName == null ? "" : rawName.trim();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -122,7 +131,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
             if (profile.isPresent() && !profile.get().ownerId().equals(me)) taken = "skin";
         }
         if (taken.isEmpty()) {
-            var holder = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().nameHolder(name);
+            var holder = nameHolder.apply(name);
             boolean mine = holder.isPresent() && !me.isEmpty() && holder.get().equals(primaryName(me));
             if (holder.isPresent() && !mine) taken = "game";
         }
