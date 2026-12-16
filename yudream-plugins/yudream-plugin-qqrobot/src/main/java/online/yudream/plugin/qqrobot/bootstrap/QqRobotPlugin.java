@@ -77,7 +77,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.30";
+	public static final String VERSION = "0.9.31";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -145,6 +145,21 @@ public class QqRobotPlugin implements YuDreamPlugin {
         bindings.primaryLookup(websiteBinding::primaryName);
         bindings.altRevoker(websiteBinding::revokeAlt);
         bindings.gameLoginRevoker(websiteBinding::revokeGameLogin);
+        if (context.dependencyAvailable("registration-provision")) {
+            try {
+                var users = context.framework().users();
+                context.exposeService(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class,
+                        new online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck(
+                                () -> settings.groups(1, 100).stream().filter(group -> group.enabled())
+                                        .map(group -> group.groupId()).toList(),
+                                () -> context.framework().messaging().connections(),
+                                owner -> online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck.qqNumbersOf(users, owner),
+                                context.framework().messagingRaw()));
+            } catch (LinkageError error) {
+                System.getLogger("qqrobot").log(System.Logger.Level.WARNING,
+                        "registration-provision too old for QqGroupMembership: {0}", error.toString());
+            }
+        }
         bridge.attachWebsiteBinding(websiteBinding);
         // 注册审核撤销后立即踢出该用户在线的主号与小号（registration-review 缺失时跳过）。
         // 监听器实现 registration-review 的接口，类加载本身就可能失败，所以在调用点兜底。

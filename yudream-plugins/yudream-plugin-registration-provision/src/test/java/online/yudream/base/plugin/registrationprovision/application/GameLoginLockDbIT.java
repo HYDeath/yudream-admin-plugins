@@ -57,11 +57,15 @@ class GameLoginLockDbIT {
             });
     final FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{FrameworkServices.class}, (proxy, method, args) -> users);
+    online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status member =
+            online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP;
+    final online.yudream.base.plugin.registrationprovision.api.QqGroupMembership membership = owner -> member;
     final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
                 case "service" -> switch ((String) a[0]) {
                     case "registration-review" -> Optional.of(review);
                     case "yudream-skin" -> Optional.of(skin);
+                    case "qqrobot" -> Optional.of(membership);
                     default -> Optional.empty();
                 };
                 case "dependencyAvailable" -> true;
@@ -126,6 +130,20 @@ class GameLoginLockDbIT {
                 assertTrue(new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().nameHolder("ItMain").isPresent(),
                         "停用期间他人不能占用角色名");
 
+                assertEquals(List.of("ItAlt"), status.get("lockedAlts"), "已停用小号列入 lockedAlts");
+
+                // 未回群 / 无法确认：拒绝重新开通（主号与小号）
+                member = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.NOT_IN_GROUP;
+                var notBack = assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "ItMain", "fresh-pass-123", ""));
+                assertTrue(notBack.getMessage().contains("还未重新加入 QQ 群"), notBack.getMessage());
+                var altNotBack = assertThrows(IllegalStateException.class, () -> service.ensureAlt(OWNER, "ItAlt", "alt-pass-1234"));
+                assertTrue(altNotBack.getMessage().contains("还未重新加入 QQ 群"), altNotBack.getMessage());
+                member = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN;
+                var unsure = assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "ItMain", "fresh-pass-123", ""));
+                assertTrue(unsure.getMessage().contains("稍后重试"), unsure.getMessage());
+                assertTrue(q(db, "SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + MAIN + "'").startsWith("!"), "被拒时保持停用");
+                member = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP;
+
                 // 回归：同名 + 新进服密码重新开通，正版关联按快照恢复
                 assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "OtherName", "fresh-pass-123", ""));
                 assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "ItMain", "fresh-pass-123", "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"));
@@ -144,6 +162,7 @@ class GameLoginLockDbIT {
                 assertEquals(ALT, q(db, "SELECT skinId FROM user_profiles WHERE uniqueId='" + ALT + "'"), "皮肤库关联恢复");
                 assertEquals("ItAlt", q(db, "SELECT player_name FROM website_alt_profiles WHERE profile_uuid='" + ALT + "'"));
                 assertTrue(repository.findLock(ALT).isEmpty());
+                assertEquals(List.of(), service.status(OWNER).get("lockedAlts"));
             } finally {
                 clean(db);
             }

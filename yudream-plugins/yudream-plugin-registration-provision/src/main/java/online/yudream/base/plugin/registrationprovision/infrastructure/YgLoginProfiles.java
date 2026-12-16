@@ -805,6 +805,25 @@ public final class YgLoginProfiles {
 
     public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {}
 
+    /** 已停用（映射名为「!…」）的小号：角色名取 user_profiles.lastNickname（停用时保留）。 */
+    public record LockedAlt(String name, String uuid) {}
+
+    public java.util.List<LockedAlt> lockedAlts(String owner) {
+        try (var db = connect(); var q = db.prepareStatement(
+                "SELECT m.profile_uuid, p.lastNickname FROM website_alt_profiles m"
+                        + " LEFT JOIN user_profiles p ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid"
+                        + " WHERE m.owner_id=? AND m.player_name LIKE '!%' ORDER BY p.lastNickname")) {
+            q.setString(1, owner);
+            var result = new java.util.ArrayList<LockedAlt>();
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) result.add(new LockedAlt(rows.getString(2), rows.getString(1)));
+            }
+            return result;
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+    }
+
     public java.util.List<GameRole> roles(String owner) {
         try (var db = connect(); var q = db.prepareStatement(
                 "SELECT p.lastNickname,p.uniqueId,m.main,p.premiumId,p.firstSeen,p.lastSeen " + OWNED + " ORDER BY m.main DESC,p.lastNickname")) {

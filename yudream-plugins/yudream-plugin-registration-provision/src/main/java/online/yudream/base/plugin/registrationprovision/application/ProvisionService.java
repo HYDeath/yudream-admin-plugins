@@ -218,6 +218,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!name.equals(playerName)) throw new IllegalStateException("游戏登录已停用的主号只能用原游戏 ID「" + name + "」重新开通");
         String uuid = String.valueOf(existing.get("profileUuid")).replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
+        requireBackInGroup(owner);
         var lock = repository.findLock(uuid).orElse(Map.of());
         String premium = String.valueOf(lock.getOrDefault("premiumId", ""));
         if (!claimed.isEmpty() && !claimed.equals(premium)) throw new IllegalStateException("正版身份与停用前不一致，请联系管理员");
@@ -235,6 +236,30 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         repository.save(owner, record);
         if (!lock.isEmpty()) repository.deleteLock(uuid);
         return record;
+    }
+
+    /** 已停用游戏登录的重新开通（主号 / 小号，退群或解绑停用）：须此刻在 QQ 群内；查不到则拒绝（fail closed）。 */
+    private void requireBackInGroup(String owner) {
+        var checker = context.service("qqrobot", online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class);
+        online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status status;
+        try {
+            status = checker.map(api -> api.status(owner))
+                    .orElse(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN);
+        } catch (RuntimeException | LinkageError error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "QQ group membership check failed owner={0}: {1}", owner, error.toString());
+            status = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN;
+        }
+        switch (status == null ? online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN : status) {
+            case IN_GROUP -> { }
+            case NOT_IN_GROUP -> throw new IllegalStateException("你还未重新加入 QQ 群，入群后再来重新开通");
+            default -> throw new IllegalStateException("暂时无法确认你是否已在 QQ 群内，请稍后重试");
+        }
+    }
+
+    private boolean lockedAlt(String owner, String uuid) {
+        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        return profiles.configured() && profiles.lockedAlts(owner).stream().anyMatch(alt -> uuid.equalsIgnoreCase(alt.uuid()));
     }
 
     @Override
@@ -258,6 +283,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
         var lock = repository.findLock(uuid);
+        if (lock.isPresent() || lockedAlt(owner, uuid)) requireBackInGroup(owner);
         if (lock.isPresent() && gamePassword != null) {
             // 已停用小号重新开通：恢复停用前的正版 / 皮肤库关联
             String premium = official(skin, uuid) ? uuid : String.valueOf(lock.get().getOrDefault("premiumId", ""));
@@ -372,6 +398,17 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 .flatMap(api -> api.admission(owner));
         result.put("reviewStatus", review.map(RegistrationReviewApi.Admission::status).orElse("pending"));
         if (Boolean.TRUE.equals(result.get("gameLoginLocked"))) result.put("admissionAllowed", false);
+        // 已停用（解绑或退群）的小号：官网据此显示「已停用 / 重新开通」而不是「未开通」
+        try {
+            var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+            result.put("lockedAlts", profiles.configured()
+                    ? profiles.lockedAlts(owner).stream().map(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.LockedAlt::name)
+                            .filter(name -> name != null && !name.isBlank()).toList()
+                    : java.util.List.of());
+        } catch (RuntimeException error) {
+            result.put("lockedAlts", java.util.List.of());
+            result.put("lockedAltsError", true);
+        }
         if (Boolean.TRUE.equals(result.get("gameLoginReady"))) {
             boolean allowed = decision(String.valueOf(result.get("profileName")),
                     String.valueOf(result.get("profileUuid"))) == Decision.APPROVED;
