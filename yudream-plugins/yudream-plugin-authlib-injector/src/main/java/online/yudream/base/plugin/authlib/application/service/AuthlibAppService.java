@@ -35,7 +35,7 @@ import java.util.UUID;
 
 public class AuthlibAppService implements PluginAuthService {
 
-    public static final String IMPLEMENTATION_VERSION = "1.6.2";
+    public static final String IMPLEMENTATION_VERSION = "1.6.3";
     private static final String SKIN_PLUGIN_CODE = "yudream-skin";
     private static final long SESSION_TTL = Duration.ofDays(7).toMillis();
     /** 标准 online-mode join/hasJoined 窗口：serverHash 绑定本次握手，60 秒后不再有效。 */
@@ -211,8 +211,10 @@ public class AuthlibAppService implements PluginAuthService {
         if (profiles.isEmpty()) {
             throw new IllegalArgumentException("当前账号没有可用角色");
         }
+        // 指定了角色名却不存在时报错，不再静默换成第一个角色（启动器会以为切到了所要的角色）。
         PluginSkinProfile selected = hasText(requestedProfileName)
-                ? findProfileByName(profiles, requestedProfileName).orElse(profiles.get(0))
+                ? findProfileByName(profiles, requestedProfileName)
+                        .orElseThrow(() -> new IllegalArgumentException("角色不存在：" + requestedProfileName.trim()))
                 : profiles.get(0);
         String normalizedClientToken = hasText(clientToken) ? clientToken : UUID.randomUUID().toString();
         AuthSession session = new AuthSession(
@@ -296,6 +298,10 @@ public class AuthlibAppService implements PluginAuthService {
         }
         try {
             return federationGateway.verifyRemoteJoin(username, serverId)
+                    // 受信站断言不能冒用本站角色：UUID 或名字与本站角色相同即拒绝。
+                    // 否则受信站（或被攻破的受信站）可用本站玩家的角色 UUID/名字通过本站服务器的 hasJoined，
+                    // 而游戏登录插件按角色 UUID（skinId / 官方角色 UUID）认人。
+                    .filter(profile -> !collidesWithLocalProfile(profile.uuid(), profile.name()))
                     .map(profile -> {
                         // 材质 URL 改写为本站代理：远程站 URL 对其他认证站客户端存在域名白名单/签名信任根问题
                         // 代理基址 = 本站 authlib apiRoot（/texture/union/{hash} 端点挂在本插件）
@@ -317,6 +323,18 @@ public class AuthlibAppService implements PluginAuthService {
                     });
         } catch (RuntimeException | LinkageError e) {
             return Optional.empty();
+        }
+    }
+
+    boolean collidesWithLocalProfile(String uuid, String name) {
+        try {
+            if (hasText(uuid) && skinService().findProfileByUuid(normalizeUuid(uuid)).isPresent()) {
+                return true;
+            }
+            return hasText(name) && skinService().findProfileByName(name.trim()).isPresent();
+        } catch (RuntimeException | LinkageError e) {
+            // 无法核对时按冲突处理（fail-closed）：联合登录失败只影响跨站玩家，不能放过冒名。
+            return true;
         }
     }
 
