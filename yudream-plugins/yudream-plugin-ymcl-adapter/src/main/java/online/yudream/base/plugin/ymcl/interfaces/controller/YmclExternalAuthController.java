@@ -320,6 +320,8 @@ public class YmclExternalAuthController {
             if (provider != null && !provider.isBlank()) {
                 url.append("&provider=").append(URLEncoder.encode(provider, StandardCharsets.UTF_8));
             }
+            // 宿主据此把会话签在 launcher 设备上：网页登录（同账号单会话）不会把启动器顶下线，反之亦然。
+            url.append("&client=launcher");
             if (type != null && !type.isBlank()) {
                 url.append("&type=").append(URLEncoder.encode(type, StandardCharsets.UTF_8));
             }

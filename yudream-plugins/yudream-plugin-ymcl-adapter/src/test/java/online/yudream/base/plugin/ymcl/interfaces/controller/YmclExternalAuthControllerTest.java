@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class YmclExternalAuthControllerTest {
     private final YmclPdsTestSupport.Documents documents = new YmclPdsTestSupport.Documents();
     private final AtomicInteger exchanges = new AtomicInteger();
+    private volatile String lastExchangeQuery;
     private HttpServer host;
     private YmclExternalAuthController controller;
     private String outcome = "{\"outcome\":\"LOGIN\",\"session\":{\"token\":\"fixture\"}}";
@@ -33,6 +34,7 @@ class YmclExternalAuthControllerTest {
                         "{\"state\":\"launcher\",\"authorizationUrl\":\"https://graph.qq.com/\"}";
                 case "/api/external-login/qq-oauth/oauth2/callback" -> {
                     exchanges.incrementAndGet();
+                    lastExchangeQuery = exchange.getRequestURI().getRawQuery();
                     yield outcome;
                 }
                 default -> "null";
@@ -241,5 +243,19 @@ class YmclExternalAuthControllerTest {
             if ("external".equals(map.get("type"))) return map;
         }
         throw new AssertionError("no external method: " + body);
+    }
+
+    @Test
+    void hostExchangeMarksTheSessionAsLauncher() {
+        begin();
+        assertEquals(200, controller.landing(callback("launcher")).status());
+        assertNotNull(lastExchangeQuery);
+        assertTrue(java.util.Arrays.asList(lastExchangeQuery.split("&")).contains("client=launcher"), lastExchangeQuery);
+    }
+
+    @Test
+    void passwordLoginEndpointAsksForALauncherSession() {
+        assertEquals("http://127.0.0.1/api/user/login?client=launcher",
+                YmclCapabilitiesController.passwordMethod("http://127.0.0.1").get("endpoint"));
     }
 }

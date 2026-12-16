@@ -182,7 +182,8 @@ public class YmclCapabilitiesController {
     static Map<String, Object> passwordMethod(String origin) {
         Map<String, Object> method = new LinkedHashMap<>();
         method.put("type", "password");
-        method.put("endpoint", origin + "/api/user/login");
+        // client=launcher：宿主把启动器会话与网页会话分开，网页登录不会顶掉启动器（旧宿主忽略该参数）。
+        method.put("endpoint", origin + "/api/user/login?client=launcher");
         return method;
     }
 
