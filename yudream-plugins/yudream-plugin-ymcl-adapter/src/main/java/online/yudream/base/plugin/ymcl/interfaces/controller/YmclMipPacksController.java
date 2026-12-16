@@ -197,6 +197,10 @@ public class YmclMipPacksController {
         if (features != null && !features.isEmpty()) {
             manifest.put("features", features);
         }
+        String duplicate = duplicateModIds(manifest);
+        if (duplicate != null) {
+            return badRequest("duplicate_modid", duplicate);
+        }
         Map<String, Object> game = gameSection(minecraftVersion, loaderType, loaderVersion);
         if (!game.isEmpty()) {
             manifest.put("game", game);
@@ -284,8 +288,9 @@ public class YmclMipPacksController {
         String origin = YmclCapabilitiesController.resolveOrigin(request);
         Map<String, Object> manifest;
         List<Map<String, Object>> newEntries = new ArrayList<>();
+        List<Map<String, Object>> replaced = new ArrayList<>();
         try {
-            manifest = composeDeltaManifest(packId, baseManifest, body, request, origin, newEntries);
+            manifest = composeDeltaManifest(packId, baseManifest, body, request, origin, newEntries, replaced);
         } catch (MissingObjectException error) {
             return badRequest("missing_object", String.valueOf(error.getMessage()));
         } catch (RuntimeException error) {
@@ -308,6 +313,10 @@ public class YmclMipPacksController {
             manifest.put("game", game);
         } else if (baseGame != null && !baseGame.isEmpty()) {
             manifest.put("game", baseGame);
+        }
+        String duplicate = duplicateModIds(manifest);
+        if (duplicate != null) {
+            return badRequest("duplicate_modid", duplicate);
         }
 
         try {
@@ -332,6 +341,8 @@ public class YmclMipPacksController {
         eventBus.publish(YmclEventBus.TYPE_PACK_PUBLISHED,
                 Map.of("packId", packId, "version", version, "channel", channel == null ? "stable" : channel));
         Map<String, Object> report = ingestReport(manifest, body.size());
+        // 同 modid 改名升级（如网页单文件更新上传 ours-1.1.jar）自动移除旧文件，避免两个版本并存。
+        report.put("replaced", replaced);
         report.put("pds", access.packRestricted(packId) ? Map.of("status", "private-local") : mirrors.get().enqueueManifest(manifest));
         report.put("packId", packId);
         report.put("manifest", manifest);
@@ -1559,7 +1570,8 @@ public class YmclMipPacksController {
      */
     private Map<String, Object> composeDeltaManifest(
             String packId, Map<String, Object> baseManifest, Map<String, Object> body,
-            PluginHttpRequest request, String origin, List<Map<String, Object>> newEntries) {
+            PluginHttpRequest request, String origin, List<Map<String, Object>> newEntries,
+            List<Map<String, Object>> replaced) {
         Map<String, Object> files = new LinkedHashMap<>();
         Object baseFilesObj = baseManifest.get("files");
         if (baseFilesObj instanceof List<?> baseFiles) {
@@ -1604,6 +1616,8 @@ public class YmclMipPacksController {
             }
         }
         List<Map<String, Object>> features = applyDeltaDeclarations(baseManifest, body, newEntries);
+        // 组件标注（feature）在声明处理后才确定，所以改名替换放在它之后。
+        replaceSameModId(files, newEntries, replaced);
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("files", new ArrayList<>(files.values()));
         if (!features.isEmpty()) {
@@ -1941,6 +1955,100 @@ public class YmclMipPacksController {
         } catch (Exception error) {
             throw new IllegalArgumentException("part 'bind' must be JSON");
         }
+    }
+
+    // ── modid 查重（同一模组只能有一个文件） ───────────────────────────
+
+    private final Map<String, Optional<String>> modIdCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** mods/ 顶层 jar（加载器只扫描这一层）。 */
+    static boolean isModJar(String path) {
+        if (path == null) return false;
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.startsWith("mods/") && lower.endsWith(".jar") && lower.indexOf('/', 5) < 0;
+    }
+
+    /** 条目字节在 CAS 中时读取 fabric/quilt/forge/neoforge 元数据的主 modid；CDN 引用等无字节条目返回空。 */
+    private Optional<String> modId(Map<String, Object> entry) {
+        String sha512 = str(entry, "sha512");
+        if (sha512 == null || !isModJar(str(entry, "path"))) return Optional.empty();
+        return modIdCache.computeIfAbsent(sha512.toLowerCase(Locale.ROOT), hash -> {
+            var stored = getOrNull(CAS_PREFIX + hash);
+            if (stored == null) return Optional.empty();
+            try (InputStream input = stored.inputStream()) {
+                Object meta = CasFilePreview.modPreview(input).get("meta");
+                Object id = meta instanceof Map<?, ?> map ? map.get("id") : null;
+                String value = id == null ? "" : String.valueOf(id).trim().toLowerCase(Locale.ROOT);
+                return value.isEmpty() ? Optional.empty() : Optional.of(value);
+            } catch (Exception unreadable) {
+                return Optional.empty();
+            }
+        });
+    }
+
+    private static boolean sameFeature(Map<String, Object> a, Map<String, Object> b) {
+        return java.util.Objects.equals(str(a, "feature"), str(b, "feature"));
+    }
+
+    /** 增量：新 jar 与 base 中其他路径的 jar（同组件）modid 相同 → 视作改名升级，移除旧文件。 */
+    private void replaceSameModId(Map<String, Object> files, List<Map<String, Object>> newEntries,
+                                  List<Map<String, Object>> replaced) {
+        Set<String> newPaths = new HashSet<>();
+        for (Map<String, Object> entry : newEntries) newPaths.add(str(entry, "path"));
+        for (Map<String, Object> added : newEntries) {
+            Optional<String> id = modId(added);
+            if (id.isEmpty()) continue;
+            for (String path : new ArrayList<>(files.keySet())) {
+                if (newPaths.contains(path) || !isModJar(path)) continue;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> old = (Map<String, Object>) files.get(path);
+                if (old == null || !sameFeature(old, added)) continue;
+                if (id.equals(modId(old))) {
+                    files.remove(path);
+                    replaced.add(Map.of("from", path, "to", str(added, "path"), "modid", id.get()));
+                }
+            }
+        }
+    }
+
+    /**
+     * 同一版本中同一 modid 只能有一个文件；只有分属两个声明互斥（conflicts）的可选组件时允许
+     * （玩家不可能同时安装）。返回中文原因，无重复时返回 null。无字节的 CDN 引用无法读取元数据，不参与比较。
+     */
+    String duplicateModIds(Map<String, Object> manifest) {
+        Map<String, Set<String>> conflicts = new java.util.HashMap<>();
+        for (Map<String, Object> feature : castMapList(manifest.get("features"))) {
+            String id = str(feature, "id");
+            for (Object other : castList(feature.get("conflicts"))) {
+                conflicts.computeIfAbsent(id, key -> new HashSet<>()).add(String.valueOf(other));
+                conflicts.computeIfAbsent(String.valueOf(other), key -> new HashSet<>()).add(id);
+            }
+        }
+        Map<String, List<Map<String, Object>>> byId = new LinkedHashMap<>();
+        for (Map<String, Object> entry : castMapList(manifest.get("files"))) {
+            modId(entry).ifPresent(id -> byId.computeIfAbsent(id, key -> new ArrayList<>()).add(entry));
+        }
+        List<String> problems = new ArrayList<>();
+        for (var group : byId.entrySet()) {
+            List<Map<String, Object>> entries = group.getValue();
+            boolean clash = false;
+            for (int i = 0; i < entries.size() && !clash; i++) {
+                for (int j = i + 1; j < entries.size() && !clash; j++) {
+                    String a = str(entries.get(i), "feature");
+                    String b = str(entries.get(j), "feature");
+                    boolean exclusive = a != null && b != null && !a.equals(b)
+                            && conflicts.getOrDefault(a, Set.of()).contains(b);
+                    clash = !exclusive;
+                }
+            }
+            if (clash) {
+                problems.add("modid「" + group.getKey() + "」：" + String.join("、",
+                        entries.stream().map(entry -> str(entry, "path")).toList()));
+            }
+        }
+        if (problems.isEmpty()) return null;
+        return "同一模组在本版本中有多个文件，玩家启动时会因重复模组崩溃。请只保留一个"
+                + "（改名升级请同时删除旧文件；分属互斥可选组件时需声明 conflicts）：" + String.join("；", problems);
     }
 
     private static String str(Map<String, Object> map, String key) {
