@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.26.3";
+	public static final String VERSION = "0.26.4";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -313,6 +313,9 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         context.registerHttpController(new YmclStatsController(new YmclStatsService(
                 documents, context.framework().users(), aggregator)));
         context.registerHttpController(new YmclBundlesController(files, documents, aggregator));
+        // YGLogin 免密进服：启动器拉起的游戏进程存活期间登记会话，关闭即失效
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclGameSessionController(
+                context, new online.yudream.base.plugin.ymcl.application.service.YmclGameSessionService(documents)));
         context.registerHttpController(new YmclSkinWardrobeController(context, capabilitiesController));
         var externalAuth = new YmclExternalAuthController(documents, capabilitiesController);
         context.registerHttpController(externalAuth);

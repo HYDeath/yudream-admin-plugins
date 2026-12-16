@@ -11,7 +11,7 @@
     </parent>
 
     <artifactId>yudream-plugin-ymcl-adapter</artifactId>
-	<version>0.26.3</version>
+	<version>0.26.4</version>
 
     <build>
         <resources>
@@ -82,6 +82,13 @@
         <dependency>
             <groupId>online.yudream.plugins</groupId>
             <artifactId>yudream-plugin-yudream-skin</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 游戏会话查询经 registration-provision 的 WebsitePrimaryAdmission 排除停用角色；
+             同样 provided + softdepend，只在 YmclGameSessionIdentity 中按需解析。 -->
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-registration-provision</artifactId>
             <scope>provided</scope>
         </dependency>
         <dependency>

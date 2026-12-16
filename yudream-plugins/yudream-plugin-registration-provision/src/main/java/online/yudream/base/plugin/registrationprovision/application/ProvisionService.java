@@ -377,6 +377,8 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         var profile = skin.findProfileByUuid(uuid);
         if (profile.isEmpty()) return Decision.UNKNOWN;
         if (!uuid.equalsIgnoreCase(profile.get().uuid().replace("-", ""))) return Decision.DENIED;
+        // 已停用游戏登录的角色（主号或小号）一律拒绝：免密会话与准入都不能绕过停用。
+        if (repository.findLock(uuid).isPresent()) return Decision.DENIED;
         String owner = profile.get().ownerId();
         var record = repository.find(owner).orElse(Map.of());
         if (Boolean.TRUE.equals(record.get("gameLoginLocked"))
