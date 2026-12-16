@@ -60,8 +60,9 @@ public class YmclGameSessionController {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sessionId", sessions.register(userId, profileUuid));
-        result.put("heartbeatSeconds", YmclGameSessionService.HEARTBEAT_SECONDS);
-        result.put("ttlSeconds", YmclGameSessionService.TTL_SECONDS);
+        // int：宿主把 long 序列化成字符串，契约要求数字
+        result.put("heartbeatSeconds", (int) YmclGameSessionService.HEARTBEAT_SECONDS);
+        result.put("ttlSeconds", (int) YmclGameSessionService.TTL_SECONDS);
         return PluginHttpResponse.rawJson(200, result);
     }
 
@@ -74,7 +75,7 @@ public class YmclGameSessionController {
         if (!sessions.heartbeat(userId, sessionId(request))) {
             return error(404, "unknown_session", "session expired or unknown; register again");
         }
-        return PluginHttpResponse.rawJson(200, Map.of("ok", true, "ttlSeconds", YmclGameSessionService.TTL_SECONDS));
+        return PluginHttpResponse.rawJson(200, Map.of("ok", true, "ttlSeconds", (int) YmclGameSessionService.TTL_SECONDS));
     }
 
     @PluginHttpEndpoint(method = "DELETE", path = "/v1/game-sessions/{sessionId}")
