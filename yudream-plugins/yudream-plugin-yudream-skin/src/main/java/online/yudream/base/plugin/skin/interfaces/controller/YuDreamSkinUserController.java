@@ -93,4 +93,29 @@ public class YuDreamSkinUserController {
     public PluginHttpResponse deleteMyClosetItem(PluginHttpRequest request) {
         return http.deleteMyClosetItem(request);
     }
+
+    @PluginHttpEndpoint(method = "GET", path = "/me/gallery", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse gallery(PluginHttpRequest request) {
+        return http.gallery(request);
+    }
+
+    @PluginHttpEndpoint(method = "GET", path = "/me/uploads", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse myUploads(PluginHttpRequest request) {
+        return http.myUploads(request);
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/players/{name}/apply", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse applyMyTexture(PluginHttpRequest request) {
+        return http.applyMyTexture(request);
+    }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/me/players/{name}/skin-source", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse updateMySkinSource(PluginHttpRequest request) {
+        return http.updateMySkinSource(request);
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/players/{name}/official-refresh", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse refreshMyOfficialSkin(PluginHttpRequest request) {
+        return http.refreshMyOfficialSkin(request);
+    }
 }

@@ -408,7 +408,9 @@ class OfficialBindServiceTest {
         launcherProfile = new MicrosoftIdentityChain.OfficialProfile(OFFICIAL_UUID, "NewName", null, null);
         assertEquals(1, service.syncBoundProfiles(10).get("refreshed"));
         assertEquals("NewName", store.collections.get("players").get(OFFICIAL_UUID).get("name"));
-        assertNull(store.collections.get("players").get(OFFICIAL_UUID).get("skinHash"));
+        // 1.7.6：续签不再覆盖玩家自选材质；正版皮肤被移除记录在 official_textures 缓存
+        assertEquals("old-skin", store.collections.get("players").get(OFFICIAL_UUID).get("skinHash"));
+        assertNull(store.collections.get("official_textures").get(OFFICIAL_UUID).get("skinHash"));
         assertEquals("NewName", ((Map<?, ?>) service.mintOfficialSession(OWNER).get("profile")).get("name"));
     }
 

@@ -4,6 +4,8 @@ import online.yudream.base.plugin.skin.domain.aggregate.SkinPlayer;
 import online.yudream.base.plugin.skin.domain.aggregate.SkinClosetItem;
 import online.yudream.base.plugin.skin.domain.aggregate.SkinTexture;
 import online.yudream.base.plugin.skin.domain.aggregate.SkinUser;
+import online.yudream.base.plugin.skin.domain.valobj.OfficialTextures;
+import online.yudream.base.plugin.skin.domain.valobj.SkinPreference;
 import online.yudream.base.plugin.skin.domain.valobj.SkinSiteSettings;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import online.yudream.base.plugin.spi.system.storage.PluginFileStore;
@@ -24,6 +26,8 @@ public class YuDreamSkinRepository {
     private static final String TEXTURES = "textures";
     private static final String CLOSET = "closet";
     private static final String OPTIONS = "options";
+    private static final String PREFS = "skin_prefs";
+    private static final String OFFICIAL_TEXTURES = "official_textures";
     private static final String OPTION_MAX_PLAYERS = "maxPlayersPerUser";
     private static final String OPTION_PUBLIC_UPLOAD = "allowPublicUpload";
     private static final String OPTION_SITE_NOTICE = "siteNotice";
@@ -215,6 +219,80 @@ public class YuDreamSkinRepository {
         saveOption(OPTION_PUBLIC_UPLOAD, String.valueOf(normalized.publicUploadEnabled()));
         saveOption(OPTION_SITE_NOTICE, normalized.siteNotice() == null ? "" : normalized.siteNotice());
         return settings();
+    }
+
+    // ---- 角色外观偏好（正版 UUID / 皮肤来源）----
+
+    public Optional<SkinPreference> findPreference(String playerUuid) {
+        if (playerUuid == null || playerUuid.isBlank()) {
+            return Optional.empty();
+        }
+        return documents.findById(PREFS, normalizeUuid(playerUuid)).map(this::toPreference);
+    }
+
+    public Optional<SkinPreference> findPreferenceByPremiumUuid(String premiumUuid) {
+        if (premiumUuid == null || premiumUuid.isBlank()) {
+            return Optional.empty();
+        }
+        return documents.findByField(PREFS, "premiumUuid", normalizeUuid(premiumUuid), 1, 1).stream()
+                .findFirst().map(this::toPreference);
+    }
+
+    public SkinPreference savePreference(SkinPreference preference) {
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("ownerId", preference.ownerId());
+        document.put("premiumUuid", preference.premiumUuid() == null ? null : normalizeUuid(preference.premiumUuid()));
+        document.put("skinSource", preference.skinSource());
+        document.put("updatedAt", preference.updatedAt() == null ? System.currentTimeMillis() : preference.updatedAt());
+        return toPreference(documents.save(PREFS, normalizeUuid(preference.playerUuid()), document));
+    }
+
+    public void deletePreference(String playerUuid) {
+        if (playerUuid != null && !playerUuid.isBlank()) {
+            documents.delete(PREFS, normalizeUuid(playerUuid));
+        }
+    }
+
+    public List<SkinPreference> listPreferences(int page, int size) {
+        return documents.findAll(PREFS, page, size).stream().map(this::toPreference).toList();
+    }
+
+    /** 正版绑定官方角色（UUID = 正版 UUID）。 */
+    public List<SkinPlayer> findOfficialPlayers() {
+        return findAllByField(PLAYERS, "profileKind", SkinPlayer.KIND_OFFICIAL).stream().map(this::toPlayer).toList();
+    }
+
+    public Optional<OfficialTextures> findOfficialTextures(String premiumUuid) {
+        if (premiumUuid == null || premiumUuid.isBlank()) {
+            return Optional.empty();
+        }
+        return documents.findById(OFFICIAL_TEXTURES, normalizeUuid(premiumUuid)).map(this::toOfficialTextures);
+    }
+
+    public OfficialTextures saveOfficialTextures(OfficialTextures textures) {
+        Map<String, Object> document = new LinkedHashMap<>();
+        document.put("name", textures.name());
+        document.put("skinHash", textures.skinHash());
+        document.put("skinModel", textures.skinModel());
+        document.put("skinUrl", textures.skinUrl());
+        document.put("capeHash", textures.capeHash());
+        document.put("capeUrl", textures.capeUrl());
+        document.put("checkedAt", textures.checkedAt());
+        document.put("changedAt", textures.changedAt());
+        document.put("error", textures.error());
+        return toOfficialTextures(documents.save(OFFICIAL_TEXTURES, normalizeUuid(textures.premiumUuid()), document));
+    }
+
+    private SkinPreference toPreference(Map<String, Object> document) {
+        return new SkinPreference(string(document, "id"), string(document, "ownerId"), string(document, "premiumUuid"),
+                string(document, "skinSource"), number(document, "updatedAt"));
+    }
+
+    private OfficialTextures toOfficialTextures(Map<String, Object> document) {
+        return new OfficialTextures(string(document, "id"), string(document, "name"), string(document, "skinHash"),
+                string(document, "skinModel"), string(document, "skinUrl"), string(document, "capeHash"),
+                string(document, "capeUrl"), number(document, "checkedAt"), number(document, "changedAt"),
+                string(document, "error"));
     }
 
     public long optionCount() {

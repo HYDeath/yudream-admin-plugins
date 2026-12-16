@@ -39,6 +39,8 @@ public class YuDreamSkinHttpFacade {
     private final YuDreamSkinAppService appService;
     private final YuDreamSkinWebAssembler assembler = new YuDreamSkinWebAssembler();
     private final FrameworkServices framework;
+    private final online.yudream.base.plugin.skin.infrastructure.support.RateLimiter limiter =
+            new online.yudream.base.plugin.skin.infrastructure.support.RateLimiter();
 
     public YuDreamSkinHttpFacade(YuDreamSkinAppService appService, FrameworkServices framework) {
         this.appService = appService;
@@ -76,10 +78,93 @@ public class YuDreamSkinHttpFacade {
                 .toList());
     }
 
+    /** 本人角色：原字段 + 正版 UUID、皮肤来源、实际生效材质（effectiveSkinHash 等）。 */
     public PluginHttpResponse myPlayers(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(appService.listPlayersByOwner(ownerId(request), page(request), size(request)).stream()
-                .map(player -> assembler.toRes(player, this::ownerProfile))
+        String owner = ownerId(request);
+        PluginUserProfile profile = ownerProfile(owner);
+        return PluginHttpResponse.ok(appService.myPlayerViews(owner, page(request), size(request)).stream()
+                .map(view -> {
+                    Map<String, Object> row = new LinkedHashMap<>(view);
+                    row.put("ownerName", profile == null ? null : profile.nickname());
+                    row.put("ownerUsername", profile == null ? null : profile.username());
+                    return row;
+                })
                 .toList());
+    }
+
+    // ---- 公共皮肤库 / 正版皮肤（1.7.6）----
+
+    public PluginHttpResponse gallery(PluginHttpRequest request) {
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("gallery:" + owner, 120, 60_000)) {
+            return tooMany();
+        }
+        return PluginHttpResponse.ok(appService.gallery(owner, firstQuery(request, "q"), firstQuery(request, "type"),
+                firstQuery(request, "sort"), page(request), intQuery(request, "size", 24)));
+    }
+
+    public PluginHttpResponse applyMyTexture(PluginHttpRequest request) {
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("apply:" + owner, 20, 60_000)) {
+            return tooMany();
+        }
+        String name = playerNameFromPath(request.path());
+        Map<?, ?> body = JsonSupport.read(request.body(), Map.class);
+        Object hash = body == null ? null : body.get("hash");
+        return guarded(() -> PluginHttpResponse.ok(appService.applyTexture(name, owner, hash == null ? null : String.valueOf(hash))));
+    }
+
+    public PluginHttpResponse updateMySkinSource(PluginHttpRequest request) {
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("source:" + owner, 20, 60_000)) {
+            return tooMany();
+        }
+        String name = playerNameFromPath(request.path());
+        Map<?, ?> body = JsonSupport.read(request.body(), Map.class);
+        Object source = body == null ? null : body.get("source");
+        return guarded(() -> PluginHttpResponse.ok(appService.setSkinSource(name, owner, source == null ? null : String.valueOf(source))));
+    }
+
+    public PluginHttpResponse refreshMyOfficialSkin(PluginHttpRequest request) {
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("official-refresh:" + owner, 3, 300_000)) {
+            return tooMany();
+        }
+        String name = playerNameFromPath(request.path());
+        return guarded(() -> PluginHttpResponse.ok(appService.refreshOfficialSkin(name, owner)));
+    }
+
+    public PluginHttpResponse myUploads(PluginHttpRequest request) {
+        return PluginHttpResponse.ok(appService.myUploads(ownerId(request)));
+    }
+
+    public PluginHttpResponse adminLinkPremium(PluginHttpRequest request) {
+        String name = playerNameFromPath(request.path());
+        Map<?, ?> body = JsonSupport.read(request.body(), Map.class);
+        Object premium = body == null ? null : body.get("premiumUuid");
+        return guarded(() -> {
+            var player = appService.findPlayer(name)
+                    .orElseThrow(() -> new online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException(name));
+            appService.linkPremiumUuid(player.uuid(), premium == null ? null : String.valueOf(premium));
+            return PluginHttpResponse.ok(appService.playerView(player, false));
+        });
+    }
+
+    private static PluginHttpResponse tooMany() {
+        return PluginHttpResponse.rawJson(429, Map.of("code", 429, "message", "操作太频繁，请稍后再试"));
+    }
+
+    /** 新端点统一错误映射：角色不存在 404，参数 / 权限 400，状态冲突 409。 */
+    private static PluginHttpResponse guarded(java.util.function.Supplier<PluginHttpResponse> action) {
+        try {
+            return action.get();
+        } catch (online.yudream.base.plugin.skin.application.service.SkinPlayerNotFoundException missing) {
+            return notFound(missing);
+        } catch (IllegalArgumentException invalid) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", String.valueOf(invalid.getMessage())));
+        } catch (IllegalStateException conflict) {
+            return PluginHttpResponse.rawJson(409, Map.of("code", 409, "message", String.valueOf(conflict.getMessage())));
+        }
     }
 
     public PluginHttpResponse createPlayer(PluginHttpRequest request) {
@@ -255,6 +340,9 @@ public class YuDreamSkinHttpFacade {
     }
 
     public PluginHttpResponse uploadMyTexture(PluginHttpRequest request) {
+        if (!limiter.tryAcquire("upload:" + ownerId(request), 30, 3_600_000)) {
+            return tooMany();
+        }
         TextureUploadRequest body = JsonSupport.read(request.body(), TextureUploadRequest.class);
         return PluginHttpResponse.ok(appService.uploadOwnTexture(
                 assembler.toCmd(body),
@@ -264,6 +352,9 @@ public class YuDreamSkinHttpFacade {
     }
 
     public PluginHttpResponse updateMyTexture(PluginHttpRequest request) {
+        if (!limiter.tryAcquire("texture-edit:" + ownerId(request), 60, 600_000)) {
+            return tooMany();
+        }
         TextureUpdateRequest body = JsonSupport.read(request.body(), TextureUpdateRequest.class);
         return PluginHttpResponse.ok(appService.updateOwnTexture(
                 lastPathSegment(request.path()),
@@ -273,8 +364,10 @@ public class YuDreamSkinHttpFacade {
     }
 
     public PluginHttpResponse deleteMyTexture(PluginHttpRequest request) {
-        appService.deleteOwnTexture(lastPathSegment(request.path()), ownerId(request));
-        return PluginHttpResponse.ok(Map.of("deleted", true));
+        if (!limiter.tryAcquire("texture-edit:" + ownerId(request), 60, 600_000)) {
+            return tooMany();
+        }
+        return PluginHttpResponse.ok(appService.deleteOwnTexture(lastPathSegment(request.path()), ownerId(request)));
     }
 
     public PluginHttpResponse textureContent(PluginHttpRequest request) {
