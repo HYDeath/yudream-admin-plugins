@@ -30,7 +30,9 @@ public final class BilibiliClient implements BiliGateway {
         Reply qr = get(PASSPORT + "/x/passport-login/web/qrcode/generate", Map.of(), cookies);
         String url = required(qr.data(), "url");
         URI parsed = URI.create(url);
-        if (!"https".equals(parsed.getScheme()) || !"passport.bilibili.com".equals(parsed.getHost())) throw failure("B站返回的扫码地址不合法");
+        // B站扫码登录地址已从 passport.bilibili.com/h5-app/... 迁到 account.bilibili.com/h5/account-h5/auth/scan-web
+        if (!"https".equals(parsed.getScheme()) || !java.util.Set.of("passport.bilibili.com", "account.bilibili.com").contains(parsed.getHost()))
+            throw failure("B站返回的扫码地址不合法");
         return new Qr(url, required(qr.data(), "qrcode_key"), mergeCookies(cookies, qr.cookies()), clock.millis() + 180_000);
     }
     @Override public Login pollQr(String key, String cookie) {
