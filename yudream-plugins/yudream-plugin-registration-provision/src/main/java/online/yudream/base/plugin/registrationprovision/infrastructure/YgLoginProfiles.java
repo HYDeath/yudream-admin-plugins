@@ -107,6 +107,22 @@ public final class YgLoginProfiles {
         return mappedName != null && mappedName.startsWith(RELEASED_PREFIX);
     }
 
+    /** 小号解绑停用（QQ / 官网解绑小号）的映射名前缀：! 同样不是合法游戏名字符。正版同步不会自动恢复它。 */
+    static final String REVOKED_PREFIX = "!";
+
+    static String revokedName(String profileUuid) {
+        return REVOKED_PREFIX + plain(profileUuid).substring(0, 15);
+    }
+
+    static boolean isRevoked(String mappedName) {
+        return mappedName != null && mappedName.startsWith(REVOKED_PREFIX);
+    }
+
+    /** 停用（正版解除或小号解绑）的映射：不再列入角色、不能改密、不能承载正版。 */
+    static boolean isInactive(String mappedName) {
+        return isReleased(mappedName) || isRevoked(mappedName);
+    }
+
     private record Mapping(String table, String owner, String playerName) {
     }
 
@@ -176,9 +192,24 @@ public final class YgLoginProfiles {
                     subject = candidate.get()[0];
                 }
             }
+            if (ownRevokedAltNamed(db, owner, name)) {
+                return Optional.of("角色名「" + name + "」是你已解绑停用的小号，请先在官网重新开通该小号的游戏登录，再绑定正版");
+            }
             return nameConflict(db, subject, name, false);
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    private static boolean ownRevokedAltNamed(Connection db, String owner, String name) throws SQLException {
+        try (var q = db.prepareStatement("SELECT m.player_name FROM website_alt_profiles m JOIN user_profiles p"
+                + " ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid WHERE m.owner_id=? AND p.lastNickname=?")) {
+            q.setString(1, owner);
+            q.setString(2, name);
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) if (isRevoked(rows.getString(1))) return true;
+                return false;
+            }
         }
     }
 
@@ -189,7 +220,7 @@ public final class YgLoginProfiles {
             Optional<String> linked = linkedGameId(db, official, false).filter(id -> !id.equals(official));
             if (linked.isEmpty()) return Optional.empty();
             Optional<Mapping> mapped = mapping(db, linked.get(), false);
-            return mapped.filter(m -> m.owner().equals(owner) && !isReleased(m.playerName())).map(m -> linked.get());
+            return mapped.filter(m -> m.owner().equals(owner) && !isInactive(m.playerName())).map(m -> linked.get());
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
         }
@@ -204,7 +235,7 @@ public final class YgLoginProfiles {
             Optional<String> linked = linkedGameId(db, official, false);
             if (linked.isPresent() && !linked.get().equals(role)) return false;
             Optional<Mapping> mapped = mapping(db, role, false);
-            if (mapped.isEmpty() || !mapped.get().owner().equals(owner) || isReleased(mapped.get().playerName())) return false;
+            if (mapped.isEmpty() || !mapped.get().owner().equals(owner) || isInactive(mapped.get().playerName())) return false;
             try (var q = db.prepareStatement("SELECT premiumId FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
                 q.setString(1, role);
                 try (var rows = q.executeQuery()) {
@@ -216,6 +247,68 @@ public final class YgLoginProfiles {
         } catch (SQLException error) {
             throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
         }
+    }
+
+    /** 小号停用结果：NONE 无游戏登录映射；FOREIGN 映射属于其他官网账号（不动）；REVOKED 本次停用；ALREADY 已停用。 */
+    public enum Revoke { NONE, FOREIGN, REVOKED, ALREADY }
+
+    /**
+     * 解绑小号 = 停用该小号的游戏登录（只用 UPDATE，网站账号没有 DELETE 权限）：
+     * 游戏密码换成随机不可知值（不能置 NULL：无密码档案会被游戏内 /register 抢占），清除 premiumId 与 skinId
+     * （正版与皮肤库两条免密路径一并关闭），小号映射名改为「!…」（不再列入游戏角色、不能改密，正版同步也不恢复）。
+     * 角色名仍由档案占用。幂等；本人以后在官网为该小号重新设置游戏密码即恢复（{@link #provisionAlt}）。
+     * owner 为 null 时（管理员删除绑定）按映射上的归属停用。失败时抛异常且不写入。
+     */
+    public Revoke revokeAlt(String owner, String profileUuid) {
+        String uuid = plain(profileUuid);
+        if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("小号 UUID 无效");
+        try (Connection db = connect()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                Revoke result = revoke(db, owner, uuid);
+                db.commit();
+                return result;
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "YGLogin alt revoke SQLState={0}, vendorCode={1}", error.getSQLState(), error.getErrorCode());
+            throw new IllegalStateException("小号游戏登录停用失败，请稍后重试或联系管理员", error);
+        }
+    }
+
+    private static Revoke revoke(Connection db, String owner, String uuid) throws SQLException {
+        String mappedOwner;
+        String mappedName;
+        try (var q = db.prepareStatement("SELECT owner_id, player_name FROM website_alt_profiles WHERE profile_uuid=? FOR UPDATE")) {
+            q.setString(1, uuid);
+            try (var rows = q.executeQuery()) {
+                if (!rows.next()) return Revoke.NONE;
+                mappedOwner = rows.getString(1);
+                mappedName = rows.getString(2);
+            }
+        }
+        if (owner != null && !owner.equals(mappedOwner)) return Revoke.FOREIGN;
+        if (isRevoked(mappedName)) return Revoke.ALREADY;
+        byte[] lock = new byte[32];
+        RANDOM.nextBytes(lock);
+        String clearSkin = hasSkinColumn(db) ? ", skinId=NULL" : "";
+        try (var update = db.prepareStatement("UPDATE user_profiles SET hashedPassword=?, premiumId=NULL" + clearSkin
+                + " WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+            update.setString(1, hash(HexFormat.of().formatHex(lock)));
+            update.setString(2, uuid);
+            if (update.executeUpdate() > 1) throw new IllegalStateException("游戏档案 UUID 重复，请联系管理员");
+        }
+        try (var update = db.prepareStatement("UPDATE website_alt_profiles SET player_name=? WHERE owner_id=? AND profile_uuid=?")) {
+            update.setString(1, revokedName(uuid));
+            update.setString(2, mappedOwner);
+            update.setString(3, uuid);
+            if (update.executeUpdate() != 1) throw new IllegalStateException("小号映射已变化，请稍后重试");
+        }
+        return Revoke.REVOKED;
     }
 
     /** 解除结果：NONE 无关联档案；FOREIGN 档案不属于该用户（不动）；PREMIUM_CLEARED 离线档案清除 premiumId；DISABLED 官方角色档案停用。 */
@@ -257,6 +350,7 @@ public final class YgLoginProfiles {
         String gameId = linked.get();
         Optional<Mapping> mapped = mapping(db, gameId, true);
         if (mapped.isEmpty() || !mapped.get().owner().equals(owner)) return Release.FOREIGN;
+        if (isRevoked(mapped.get().playerName())) return Release.DISABLED; // 小号已解绑停用：已锁定，保持「!」不被正版恢复
         if (!gameId.equals(official)) {
             try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=NULL WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
                 update.setString(1, gameId);
@@ -331,6 +425,8 @@ public final class YgLoginProfiles {
         Optional<Mapping> mapped = mapping(db, uuid, true);
         if (mapped.isEmpty()) return Optional.empty();
         if (!owner.equals(mapped.get().owner())) throw new IllegalStateException(FOREIGN_OWNER);
+        // 小号已解绑停用：正版绑定 / 定时同步不得恢复它（需本人在官网重新开通小号）。
+        if (isRevoked(mapped.get().playerName())) return Optional.empty();
         String table = mapped.get().table();
         String mappedName = mapped.get().playerName();
         String premium;
@@ -702,6 +798,48 @@ public final class YgLoginProfiles {
         }
     }
 
+    /** 重新开通已解绑停用的小号：必须重设游戏密码；名称须仍属于该档案（未被他人占用）。 */
+    private static void reopenAlt(Connection db, String owner, String uuid, String name, String password, String premium)
+            throws SQLException {
+        if (password == null || password.length() < 8 || password.length() > 128) {
+            throw new IllegalArgumentException("该小号已解绑停用，请先在官网为它重新设置 8 到 128 位独立游戏密码");
+        }
+        try (var q = db.prepareStatement("""
+                SELECT uniqueId FROM user_profiles WHERE lastNickname=? OR REPLACE(LOWER(uniqueId),'-','')=?
+                OR (? IS NOT NULL AND (REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=?)) FOR UPDATE
+                """)) {
+            q.setString(1, name);
+            q.setString(2, uuid);
+            q.setString(3, premium);
+            q.setString(4, premium);
+            q.setString(5, premium);
+            boolean self = false;
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) {
+                    if (uuid.equals(plain(rows.getString(1)))) self = true;
+                    else throw new IllegalStateException("角色名或正版身份已被其他游戏档案占用，请联系管理员");
+                }
+            }
+            if (!self) throw new IllegalStateException("小号映射缺少对应游戏档案，请联系管理员");
+        }
+        java.util.Optional<String> conflict = nameConflict(db, uuid, name, true);
+        if (conflict.isPresent()) throw new IllegalStateException(conflict.get());
+        try (var update = db.prepareStatement("UPDATE user_profiles SET hashedPassword=?, premiumId=?, lastNickname=?"
+                + " WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+            update.setString(1, hash(password));
+            update.setString(2, premium);
+            update.setString(3, name);
+            update.setString(4, uuid);
+            if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+        }
+        try (var update = db.prepareStatement("UPDATE website_alt_profiles SET player_name=? WHERE owner_id=? AND profile_uuid=?")) {
+            update.setString(1, name);
+            update.setString(2, owner);
+            update.setString(3, uuid);
+            if (update.executeUpdate() != 1) throw new IllegalStateException("小号映射已变化，请稍后重试");
+        }
+    }
+
     private static void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt,
                                      String premium) throws SQLException {
         boolean owned;
@@ -712,6 +850,10 @@ public final class YgLoginProfiles {
             if (alt) q.setString(2, uuid);
             try (var rows = q.executeQuery()) {
                 owned = rows.next();
+                if (owned && alt && isRevoked(rows.getString(2))) {
+                    reopenAlt(db, owner, uuid, name, password, premium);
+                    return;
+                }
                 if (owned && !(uuid.equals(rows.getString(1)) && name.equals(rows.getString(2)))) {
                     throw new IllegalStateException("该官网账号已有其他主号");
                 }

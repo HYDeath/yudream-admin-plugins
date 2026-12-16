@@ -299,6 +299,55 @@ class BindingServiceTest {
         assertEquals(1, day.apply(182).siteRecords(42L).size());
     }
 
+    @Test
+    void altUnbindRevokesGameLoginFirstAndFailsWholeWhenRevokeFails() {
+        var documents = new InMemoryDocuments();
+        var settings = new SettingsService(documents);
+        settings.saveBindSettings(new BindSettings("dual", List.of(), 2, 5, 4, true, true, false, "",
+                "numeric", "绑定", "解绑", "a", "b", "c", "d", "e", List.of()));
+        var member = identity("official", "local-member", "group", "123");
+        var qq = identity("milky", "90100", "group", "321");
+        var users = (PluginUserService) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{PluginUserService.class},
+                (proxy, method, args) -> switch(method.getName()) {
+                    case "listMessagingIdentities" -> List.of(member, qq);
+                    case "findByMessagingIdentity" -> Optional.of(new online.yudream.base.plugin.spi.system.user.PluginUserProfile(
+                            42L, "test", "", "", "", "", "", "ACTIVE"));
+                    default -> throw new UnsupportedOperationException(method.getName());
+                });
+        var service = new BindingService(documents, settings, users, java.time.Clock.systemUTC());
+        String main = "00000000-0000-4000-8000-000000000001", alt = "00000000-0000-4000-8000-000000000002";
+        service.bindWithResult("local-member", "", "Main", "A", "group", "123", "official", main);
+        service.bindWithResult("90100", "", "Alt", "B", "group", "321", "milky", alt);
+        List<String> revoked = new java.util.ArrayList<>();
+        boolean[] fail = {true};
+        service.altRevoker((owner, uuid) -> {
+            if (fail[0]) throw QqRobotException.conflict("小号游戏登录停用失败，请稍后重试或联系管理员");
+            revoked.add(owner + ":" + uuid);
+        });
+
+        assertThrows(QqRobotException.class, () -> service.unbindOwned("90100", "milky", "321", "group", "Alt"));
+        assertEquals(2, service.siteRecords(42L).size(), "停用失败时绑定保留");
+        assertTrue(service.unlinkHistory(42L).isEmpty(), "停用失败时不写冷却记录");
+
+        fail[0] = false;
+        assertTrue(service.unbindOwned("90100", "milky", "321", "group", "Alt").isPresent());
+        assertEquals(1, revoked.size());
+        assertTrue(revoked.getFirst().startsWith("42:"));
+        assertEquals(BindingService.canonicalUuid(alt), BindingService.canonicalUuid(revoked.getFirst().substring(3)));
+        assertEquals(1, service.siteRecords(42L).size());
+    }
+
+    @Test
+    void adminDeleteAlsoRevokesWithoutOwner() {
+        var documents = new InMemoryDocuments();
+        var service = new BindingService(documents, new SettingsService(documents));
+        seed(documents, "777", "SomeAlt", "group", "connection");
+        List<String> revoked = new java.util.ArrayList<>();
+        service.altRevoker((owner, uuid) -> revoked.add(owner + ":" + uuid));
+        assertTrue(service.unbind("777", "SomeAlt"));
+        assertTrue(revoked.isEmpty(), "没有 UUID 的旧绑定无游戏档案可停用");
+    }
+
     private static void seed(InMemoryDocuments documents, String socialId, String player,
                              String group, String connection) {
         var record = new online.yudream.plugin.qqrobot.domain.BindingRecord(

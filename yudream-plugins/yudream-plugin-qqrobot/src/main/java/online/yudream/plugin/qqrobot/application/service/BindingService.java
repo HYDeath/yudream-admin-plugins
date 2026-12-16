@@ -196,6 +196,8 @@ public class BindingService {
 
 	public synchronized boolean unbind(String socialId, String playerName) {
 		Optional<BindingRecord> record = find(socialId, playerName);
+		// 管理员删除绑定同样是解绑：若是官网小号，先停用其游戏登录（主号映射不受影响）。
+		record.filter(row -> !row.playerUuid().isBlank()).ifPresent(row -> altRevoker.accept(null, row.playerUuid()));
 		record.ifPresent(this::delete);
 		return record.isPresent();
 	}
@@ -254,6 +256,12 @@ public class BindingService {
     }
 
     private java.util.function.Function<Long,String> primaryLookup = owner -> "";
+    /** 解绑小号时停用其游戏登录（registration-provision）；owner 为 null 表示管理员操作。失败即抛出，不继续解绑。 */
+    private java.util.function.BiConsumer<Long, String> altRevoker = (owner, uuid) -> { };
+
+    public void altRevoker(java.util.function.BiConsumer<Long, String> revoker) {
+        this.altRevoker = revoker == null ? (owner, uuid) -> { } : revoker;
+    }
 
     public void primaryLookup(java.util.function.Function<Long,String> lookup) {
         this.primaryLookup = lookup;
@@ -278,6 +286,8 @@ public class BindingService {
                 throw QqRobotException.conflict("解绑冷却中，约剩 " + days + " 天，到期时间 " + until);
             }
         }
+        // 解绑小号 = 停用游戏登录：先成功停用（幂等），再写冷却记录、删除绑定；失败时整体不生效。
+        altRevoker.accept(owner, record.playerUuid());
         // Persist first. A retry for this exact UUID can finish deletion after an interrupted write.
         String id = owner + ":" + record.playerUuid();
         if (documents.findById(UNLINKS, id).isEmpty()) {

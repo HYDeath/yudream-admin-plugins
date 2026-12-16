@@ -230,6 +230,18 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 .provisionAlt(owner, uuid, profile.name(), gamePassword, official(skin, uuid));
     }
 
+    @Override
+    public synchronized void revokeAlt(String owner, String playerUuid) {
+        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        if (!profiles.configured()) return;
+        var result = profiles.revokeAlt(owner == null || owner.isBlank() ? null : owner, playerUuid);
+        if (result == online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Revoke.FOREIGN) {
+            throw new IllegalStateException("该小号的游戏档案不属于当前官网账号，请联系管理员");
+        }
+        System.getLogger("registration-provision").log(System.Logger.Level.INFO,
+                "Alt game login revoke owner={0} uuid={1} result={2}", owner, playerUuid, result);
+    }
+
     /** 正版绑定官方角色（UUID = 官方 UUID）开通时同时写入 YGLogin premiumId；旧版 yudream-skin 按非正版处理。 */
     private static boolean official(PluginSkinService skin, String uuid) {
         try {
