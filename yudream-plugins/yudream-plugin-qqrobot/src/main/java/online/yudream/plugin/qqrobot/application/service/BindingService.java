@@ -297,6 +297,37 @@ public class BindingService {
         delete(record);
     }
 
+    /**
+     * 批量解绑（退群自动解绑与旧版清理）与手动解绑小号一致：先停用该记录对应官网小号的游戏登录（主号映射不受影响），
+     * 成功后才删除绑定。单条停用失败时保留该条绑定（不留「绑定已删、游戏仍能登录」的半成品），其余照常；
+     * 失败条数见 {@link #lastRevokeFailures()}。
+     */
+    private List<BindingRecord> revokeAndDelete(List<BindingRecord> records) {
+        List<BindingRecord> removed = new java.util.ArrayList<>();
+        List<BindingRecord> failed = new java.util.ArrayList<>();
+        for (BindingRecord record : records) {
+            try {
+                if (!record.playerUuid().isBlank()) altRevoker.accept(null, record.playerUuid());
+            } catch (RuntimeException error) {
+                failed.add(record);
+                System.getLogger(BindingService.class.getName()).log(System.Logger.Level.WARNING,
+                        "Alt game login revoke failed, binding kept: player={0} reason={1}", record.playerName(), error.getMessage());
+                continue;
+            }
+            delete(record);
+            removed.add(record);
+        }
+        lastRevokeFailures = List.copyOf(failed);
+        return List.copyOf(removed);
+    }
+
+    private volatile List<BindingRecord> lastRevokeFailures = List.of();
+
+    /** 最近一次批量解绑中因游戏登录停用失败而保留的绑定。 */
+    public List<BindingRecord> lastRevokeFailures() {
+        return lastRevokeFailures;
+    }
+
 	private void delete(BindingRecord record) {
         if (!record.playerUuid().isBlank()) {
             documents.save(REVOKED_PROFILES, record.playerUuid(), Map.of("id", record.playerUuid()));
@@ -314,15 +345,13 @@ public class BindingService {
 	public synchronized List<BindingRecord> unbindAll(String socialId) {
 		List<BindingRecord> records = allBySocial(socialId).stream()
 				.filter(record -> !"official".equalsIgnoreCase(record.protocol())).toList();
-		records.forEach(this::delete);
-		return records;
+		return revokeAndDelete(records);
 	}
 
 	public synchronized List<BindingRecord> unbindIdentity(String socialId, String protocol,
 			String connectionId, String groupId) {
 		List<BindingRecord> records = owned(socialId, protocol, connectionId, groupId);
-		records.forEach(this::delete);
-		return records;
+		return revokeAndDelete(records);
 	}
 
     /** 官方成员 OpenID 属于连接和群，不能清理同值但属于另一身份作用域的记录。 */
@@ -333,8 +362,7 @@ public class BindingService {
         List<BindingRecord> records = allBySocial(socialId).stream()
                 .filter(record -> connectionId.equals(record.connectionId()) && groupId.equals(record.groupId()))
                 .toList();
-		records.forEach(this::delete);
-        return records;
+        return revokeAndDelete(records);
     }
 
     /** 先收集再删除，避免删除前页记录后，后页偏移导致漏掉历史绑定。 */

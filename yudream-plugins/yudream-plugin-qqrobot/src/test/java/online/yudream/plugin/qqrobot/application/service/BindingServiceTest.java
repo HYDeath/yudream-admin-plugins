@@ -348,6 +348,31 @@ class BindingServiceTest {
         assertTrue(revoked.isEmpty(), "没有 UUID 的旧绑定无游戏档案可停用");
     }
 
+    @Test
+    void groupLeaveAndLegacyCleanupRevokeAltsAndKeepBindingsWhoseRevokeFails() {
+        InMemoryDocuments documents = new InMemoryDocuments();
+        BindingService service = new BindingService(documents, new SettingsService(documents));
+        service.bindWithResult("member", "", "AltOk", "A", "group", "connection", "milky", "00000000-0000-4000-8000-0000000000a1");
+        service.bindWithResult("member", "", "AltBad", "A", "group", "connection", "milky", "00000000-0000-4000-8000-0000000000a2");
+        List<String> revoked = new java.util.ArrayList<>();
+        service.altRevoker((owner, uuid) -> {
+            if (owner != null) throw new AssertionError("批量解绑按映射归属停用");
+            if (uuid.endsWith("a2")) throw QqRobotException.conflict("停用失败");
+            revoked.add(uuid);
+        });
+
+        var removed = service.unbindIdentity("member", "milky", "connection", "group");
+
+        assertEquals(List.of("AltOk"), removed.stream().map(record -> record.playerName()).toList());
+        assertEquals(1, revoked.size());
+        assertEquals(List.of("AltBad"), service.lastRevokeFailures().stream().map(record -> record.playerName()).toList());
+        assertTrue(service.find("member", "AltBad").isPresent(), "停用失败的绑定保留");
+        service.altRevoker((owner, uuid) -> revoked.add(uuid));
+        assertEquals(1, service.unbindAll("member").size());
+        assertEquals(2, revoked.size());
+        assertTrue(service.lastRevokeFailures().isEmpty());
+    }
+
     private static void seed(InMemoryDocuments documents, String socialId, String player,
                              String group, String connection) {
         var record = new online.yudream.plugin.qqrobot.domain.BindingRecord(

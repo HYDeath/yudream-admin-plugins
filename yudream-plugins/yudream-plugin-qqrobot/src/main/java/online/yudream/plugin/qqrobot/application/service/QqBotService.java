@@ -650,7 +650,14 @@ public class QqBotService {
         if (!removed.isEmpty()) {
             notices.publish("info", "QQ 退群解绑",
                     "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId())
-                            + " 退群，已自动解绑 " + removed.size() + " 个游戏账号。");
+                            + " 退群，已自动解绑 " + removed.size() + " 个游戏账号（小号游戏登录已停用）。");
+        }
+        var kept = bindings.lastRevokeFailures();
+        if (!kept.isEmpty()) {
+            notices.publish("warning", "QQ 退群解绑未完成",
+                    "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId()) + " 退群，"
+                            + kept.size() + " 个小号的游戏登录停用失败，绑定已保留，请稍后在绑定管理中删除："
+                            + kept.stream().map(record -> record.playerName()).collect(java.util.stream.Collectors.joining("、")));
         }
     }
 
