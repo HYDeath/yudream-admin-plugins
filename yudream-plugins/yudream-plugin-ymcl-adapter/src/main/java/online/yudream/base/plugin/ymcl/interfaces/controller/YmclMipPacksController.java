@@ -313,7 +313,7 @@ public class YmclMipPacksController {
         try {
             Set<String> allFeatures = new LinkedHashSet<>();
             for (var feature : castMapList(manifest.get("features"))) allFeatures.add(str(feature, "id"));
-            byte[] archive = composeMrpack(packId, version, manifest, allFeatures, origin);
+            byte[] archive = composeMrpack(packId, version, manifest, allFeatures, origin, null);
             files.put(packArchiveKey(packId, version), new ByteArrayInputStream(archive), archive.length,
                     "application/x-modrinth-modpack+zip");
         } catch (Exception error) { return badRequest("invalid_pack", "增量整包生成失败"); }
@@ -881,7 +881,7 @@ public class YmclMipPacksController {
 
     private PluginHttpResponse readManifest(PluginHttpRequest request, boolean admin) {
         String packId = PathSegments.segment(request.path(), 3);
-        if (!admin && !access.packDownloadable(packId, request.principal())) return hiddenResource();
+        if (!admin && !access.packDownloadable(packId, request.principal())) return denied(packId, request);
         String version = PathSegments.segment(request.path(), 5);
         Optional<Map<String, Object>> doc =
                 documents.findById(VERSION_COLLECTION, versionKey(packId, version));
@@ -944,7 +944,7 @@ public class YmclMipPacksController {
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/packs/{packId}/versions/{version}/mrpack")
     public PluginHttpResponse packMrpack(PluginHttpRequest request) {
         String packId = PathSegments.segment(request.path(), 3);
-        if (!access.packDownloadable(packId, request.principal())) return hiddenResource();
+        if (!access.packDownloadable(packId, request.principal())) return denied(packId, request);
         String version = PathSegments.segment(request.path(), 5);
         Optional<Map<String, Object>> doc =
                 documents.findById(VERSION_COLLECTION, versionKey(packId, version));
@@ -967,13 +967,17 @@ public class YmclMipPacksController {
         List<Map<String, Object>> features = castMapList(manifest.get("features"));
         Set<String> declared = new HashSet<>();
         Set<String> installFeatures = new LinkedHashSet<>(requested);
+        // 带 features 参数（含空值）= 玩家的完整勾选，以它为准；不带参数（旧启动器
+        // 全部取消勾选时会省略）才按默认值装。否则默认组件取消勾选无效（缺陷 1），
+        // 与玩家所选互斥的默认组件也会被一起装上（缺陷 3）。
+        boolean explicit = request.query() != null && request.query().containsKey("features");
         for (Map<String, Object> feature : features) {
             String id = str(feature, "id");
             if (id == null) {
                 continue;
             }
             declared.add(id);
-            if (Boolean.TRUE.equals(feature.get("default"))) {
+            if (!explicit && Boolean.TRUE.equals(feature.get("default"))) {
                 installFeatures.add(id);
             }
         }
@@ -982,8 +986,14 @@ public class YmclMipPacksController {
                 return badRequest("unknown_feature", "feature " + id + " is not declared");
             }
         }
-        // 快路径：无裁剪需求（未请求 features 且 manifest 无 features）→ 原件
-        if (requested.isEmpty() && features.isEmpty()) {
+        String clash = conflictIn(features, installFeatures);
+        if (clash != null) {
+            return badRequest("feature_conflict", clash);
+        }
+        String ticket = access.objectTicket(packId, version, request.principal());
+        // 快路径：无裁剪需求（未请求 features 且 manifest 无 features）→ 原件。
+        // 需要登录时原件里的网关地址不带票据，只走合成。
+        if (requested.isEmpty() && features.isEmpty() && ticket == null) {
             var retained = getOrNull(packArchiveKey(packId, version));
             if (retained != null) {
                 try (var input = retained.inputStream()) {
@@ -995,7 +1005,7 @@ public class YmclMipPacksController {
         }
         try {
             return mrpackResponse(packId, version, composeMrpack(packId, version, manifest, installFeatures,
-                    YmclCapabilitiesController.resolveOrigin(request)));
+                    YmclCapabilitiesController.resolveOrigin(request), ticket));
         } catch (IllegalArgumentException error) {
             return badRequest("invalid_pack", String.valueOf(error.getMessage()));
         } catch (Exception error) {
@@ -1017,7 +1027,8 @@ public class YmclMipPacksController {
      * managed 的 policy（同精确路径），语义与发布时 glob 等价。
      */
     private byte[] composeMrpack(
-            String packId, String version, Map<String, Object> manifest, Set<String> installFeatures, String origin)
+            String packId, String version, Map<String, Object> manifest, Set<String> installFeatures, String origin,
+            String ticket)
             throws IOException {
         List<Map<String, Object>> entries = new ArrayList<>();
         for (Map<String, Object> entry : castMapList(manifest.get("files"))) {
@@ -1052,7 +1063,10 @@ public class YmclMipPacksController {
             for (Map<String, Object> source : access.packRestricted(packId) ? castMapList(entry.get("sources"))
                     : mirrors.get().sources(entry, origin, false)) {
                 if ("http".equals(String.valueOf(source.get("type"))) && str(source, "url") != null) {
-                    downloads.add(str(source, "url"));
+                    String url = str(source, "url");
+                    // mrpack 导入器下载时不带域会话：只给本适配器的摘要网关附加票据。
+                    if (ticket != null && url.equals(mirrors.get().gatewayUrl(origin, sha512))) url = url + "?ticket=" + ticket;
+                    downloads.add(url);
                 }
             }
             if (!downloads.isEmpty()) {
@@ -1182,8 +1196,10 @@ public class YmclMipPacksController {
     private PluginHttpResponse serveObject(PluginHttpRequest request, boolean head) {
         String hash = PathSegments.segment(request.path(), 2);
         if (YmclPdsMirrorService.hash(hash) == null) return badRequest("invalid_sha512", "invalid sha512");
-        if (!access.objectDownloadable(hash, request.principal()) && !access.ticketAllows(query(request, "ticket"), hash)) return hiddenResource();
-        return objectDownloads.respond(request, hash, head, !access.objectPublic(hash));
+        if (!access.objectDownloadable(hash, request.principal()) && !access.ticketAllows(query(request, "ticket"), hash)) {
+            return access.objectPublic(hash) && !online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess.signedIn(request.principal()) ? loginRequired() : hiddenResource();
+        }
+        return objectDownloads.respond(request, hash, head, !access.objectAnonymous(hash));
     }
 
     private static PluginHttpResponse privateResponse(PluginHttpResponse response) {
@@ -1191,6 +1207,41 @@ public class YmclMipPacksController {
         headers.put("Cache-Control", "private, no-store");
         headers.put("Vary", "Authorization, Cookie");
         return new PluginHttpResponse(response.status(), headers, response.contentType(), response.body(), response.wrapped());
+    }
+
+    /** 公开整合包因登录要求拒绝时提示登录；测试服整合包仍按不存在处理。 */
+    private PluginHttpResponse denied(String packId, PluginHttpRequest request) {
+        return access.needsLogin(packId, request.principal()) ? loginRequired() : hiddenResource();
+    }
+
+    private static PluginHttpResponse loginRequired() {
+        return privateResponse(PluginHttpResponse.rawJson(401, Map.of("error", "login_required",
+                "message", "请先在启动器或官网登录后再下载整合包")));
+    }
+
+    /** 安装集里两两互斥（任一方声明即算）时返回说明，否则 null。 */
+    static String conflictIn(List<Map<String, Object>> features, Set<String> installSet) {
+        for (Map<String, Object> feature : features) {
+            String id = str(feature, "id");
+            if (id == null || !installSet.contains(id)) continue;
+            for (Object other : castList(feature.get("conflicts"))) {
+                String peer = String.valueOf(other);
+                if (!peer.equals(id) && installSet.contains(peer)) {
+                    return "features " + id + " and " + peer + " conflict";
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 发布校验：两个默认开启的组件互斥时，玩家什么都不改也会装上冲突组合（缺陷 3）。 */
+    static void rejectConflictingDefaults(List<Map<String, Object>> features) {
+        Set<String> defaults = new LinkedHashSet<>();
+        for (Map<String, Object> feature : features) {
+            if (Boolean.TRUE.equals(feature.get("default")) && str(feature, "id") != null) defaults.add(str(feature, "id"));
+        }
+        String clash = conflictIn(features, defaults);
+        if (clash != null) throw new IllegalArgumentException("default " + clash);
     }
 
     private static PluginHttpResponse hiddenResource() {
@@ -1377,6 +1428,7 @@ public class YmclMipPacksController {
                 }
             }
         }
+        rejectConflictingDefaults(manifestFeatures);
         parsed.features = manifestFeatures;
         // policies：glob → policy 覆盖（MIP §3.5）。
         for (Map<String, Object> policy : castMapList(mipJson.get("policies"))) {
@@ -1634,6 +1686,7 @@ public class YmclMipPacksController {
                 }
             }
         }
+        rejectConflictingDefaults(manifestFeatures);
         // policies：glob → policy 覆盖（MIP §3.5，仅新条目）。
         for (Map<String, Object> policy : castMapList(body.get("policies"))) {
             List<Pattern> patterns = globParam(policy).stream()

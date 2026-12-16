@@ -16,8 +16,14 @@ public final class YmclDistributionAccess {
     public static final String TEST_VIEW = "plugin:minecraft-server:test:view";
     public static final String TEST_DOWNLOAD = "plugin:minecraft-server:test:download";
     private static final String ACCESS = "ymcl_pack_access";
+    /** 域身份开关：公开整合包的清单、mrpack 与自研文件是否只对已登录玩家开放（缺省开启）。 */
+    public static final String LOGIN_REQUIRED_KEY = "pack_download_requires_login";
+    private static final long TICKET_TTL_MILLIS = 15 * 60_000;
+    private static final long TICKET_REUSE_MIN_MILLIS = 5 * 60_000;
     private record Grant(String packId, String version, long expiresAt, java.util.Set<String> hashes) {}
     private final java.util.concurrent.ConcurrentMap<String, Grant> grants = new java.util.concurrent.ConcurrentHashMap<>();
+    /** 同一玩家反复检查更新时复用未过半的票据，避免每次检查都新增一张。 */
+    private final java.util.concurrent.ConcurrentMap<String, String> issued = new java.util.concurrent.ConcurrentHashMap<>();
     private final PluginDocumentStore documents;
     private final Supplier<List<Object>> servers;
     private final java.time.Clock clock;
@@ -77,7 +83,23 @@ public final class YmclDistributionAccess {
     }
 
     public boolean packDownloadable(String packId, PluginPrincipal principal) {
-        return !packRestricted(packId) || has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD);
+        if (packRestricted(packId)) return has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD);
+        return !loginRequired() || signedIn(principal);
+    }
+
+    /** 未登录且因登录要求（而非测试服限制）被拒：控制器据此返回 401 提示登录，而不是 404。 */
+    public boolean needsLogin(String packId, PluginPrincipal principal) {
+        return !signedIn(principal) && loginRequired() && !packRestricted(packId);
+    }
+
+    /** 自研 MOD 仅登录后可下载（问题 8 / Q1）。域身份可写 pack_download_requires_login=false 恢复匿名下载。 */
+    public boolean loginRequired() {
+        return documents.findById("ymcl_config", "domain")
+                .map(config -> !Boolean.FALSE.equals(config.get(LOGIN_REQUIRED_KEY))).orElse(true);
+    }
+
+    public static boolean signedIn(PluginPrincipal principal) {
+        return principal != null && principal.userId() != null;
     }
 
     /** 管理端预览和公开目录按同一绑定取版本。撤回的版本已从发布列表移除。 */
@@ -165,9 +187,16 @@ public final class YmclDistributionAccess {
 
     /** CAS 地址没有 packId：按实际版本引用授权，共享公开内容保持可用，孤立对象不公开。 */
     public boolean objectDownloadable(String hash, PluginPrincipal principal) {
-        if (objectPublic(hash)) return true;
+        if (objectAnonymous(hash)) return true;
+        if (objectPublic(hash) && signedIn(principal)) return true;
         return has(principal, TEST_VIEW) && has(principal, TEST_DOWNLOAD)
                 && scan("ymcl_pack_versions").stream().anyMatch(row -> containsHash(row, hash));
+    }
+
+    /** 不登录也能下载：镜像的第三方资源，或关闭登录要求时公开整合包里的文件。 */
+    public boolean objectAnonymous(String hash) {
+        if (!documents.findByField("ymcl_mirrors", "sha512", hash, 1, 1).isEmpty()) return true;
+        return !loginRequired() && objectPublic(hash);
     }
 
     public boolean objectPublic(String hash) {
@@ -184,11 +213,17 @@ public final class YmclDistributionAccess {
 
     /** 启动器的并发下载器不携带域会话；签发 15 分钟、单版本和摘要集合范围的随机授权。 */
     public String objectTicket(String packId, String version, PluginPrincipal principal) {
-        if (!packRestricted(packId)) return null;
+        boolean restricted = packRestricted(packId);
+        if (!restricted && (!loginRequired() || !signedIn(principal))) return null;
         if (!packDownloadable(packId, principal)) throw new IllegalArgumentException("没有测试客户端下载权限");
         long now = clock.millis();
         grants.entrySet().removeIf(entry -> entry.getValue().expiresAt() <= now);
-        if (grants.size() >= 4096) throw new IllegalStateException("下载授权过多，请稍后重试");
+        issued.values().removeIf(ticket -> !grants.containsKey(ticket));
+        String owner = principal.userId() + "\n" + packId + "\n" + version;
+        String previous = issued.get(owner);
+        Grant reusable = previous == null ? null : grants.get(previous);
+        if (reusable != null && reusable.expiresAt() - now >= TICKET_REUSE_MIN_MILLIS) return previous;
+        if (grants.size() >= 16384) throw new IllegalStateException("下载授权过多，请稍后重试");
         var doc = documents.findById("ymcl_pack_versions", packId + "@" + version).orElseThrow();
         java.util.Set<String> hashes = new java.util.HashSet<>();
         if (doc.get("manifest") instanceof Map<?, ?> manifest && manifest.get("files") instanceof List<?> files) {
@@ -197,7 +232,8 @@ public final class YmclDistributionAccess {
         byte[] random = new byte[32];
         new java.security.SecureRandom().nextBytes(random);
         String ticket = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(random);
-        grants.put(ticket, new Grant(packId, version, now + 15 * 60_000, java.util.Set.copyOf(hashes)));
+        grants.put(ticket, new Grant(packId, version, now + TICKET_TTL_MILLIS, java.util.Set.copyOf(hashes)));
+        issued.put(owner, ticket);
         return ticket;
     }
 

@@ -115,7 +115,8 @@ class YmclDistributionSecurityTest {
         String sha = hash(secret, "SHA-512");
         assertEquals(404, controller.object(request("/mip/objects/" + sha, null)).status());
         publish("public-pack", "1", "public");
-        assertEquals(200, controller.object(request("/mip/objects/" + sha, null)).status());
+        assertEquals(401, controller.object(request("/mip/objects/" + sha, null)).status(), "公开包的自研文件需登录");
+        assertEquals(200, controller.object(request("/mip/objects/" + sha, new PluginPrincipal(9L, List.of()))).status());
         assertFalse(access.packVisible("private", null), "摘要共享不放开测试包元数据");
         assertThrows(IllegalArgumentException.class, () -> access.validateBinding("test", List.of("public-pack")));
     }

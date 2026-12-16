@@ -18,6 +18,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class YmclPdsIngestTest {
     final Documents documents = new Documents();
+    {
+        // 本类只测 PDS 加速与回源；登录要求另见 YmclPackLoginAndFeaturesTest。
+        documents.save("ymcl_config", "domain", java.util.Map.of(
+                online.yudream.base.plugin.ymcl.application.service.YmclDistributionAccess.LOGIN_REQUIRED_KEY, false));
+    }
     final FileStore files = new FileStore();
     final Remote remote = new Remote();
     final byte[] mod = "jar-resource".getBytes();
