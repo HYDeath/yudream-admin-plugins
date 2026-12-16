@@ -19,7 +19,7 @@ public final class YmclDistributionAccess {
     /** 域身份开关：公开整合包的清单、mrpack 与自研文件是否只对已登录玩家开放（缺省开启）。 */
     public static final String LOGIN_REQUIRED_KEY = "pack_download_requires_login";
     private static final long TICKET_TTL_MILLIS = 15 * 60_000;
-    private static final long TICKET_REUSE_MIN_MILLIS = 5 * 60_000;
+    private static final long TICKET_REUSE_MIN_MILLIS = 10 * 60_000;
     private record Grant(String packId, String version, long expiresAt, java.util.Set<String> hashes) {}
     private final java.util.concurrent.ConcurrentMap<String, Grant> grants = new java.util.concurrent.ConcurrentHashMap<>();
     /** 同一玩家反复检查更新时复用未过半的票据，避免每次检查都新增一张。 */

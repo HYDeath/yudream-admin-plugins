@@ -70,6 +70,25 @@ class YmclPackLoginAndFeaturesTest {
     }
 
     @Test
+    void reusedTicketsAlwaysLeaveTenMinutesForQueuedDownloads() throws Exception {
+        publish("pack", "1", null);
+        var time = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        var clock = new java.time.Clock() {
+            public java.time.ZoneId getZone() { return java.time.ZoneOffset.UTC; }
+            public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+            public java.time.Instant instant() { return java.time.Instant.ofEpochMilli(time.get()); }
+        };
+        var timed = new YmclDistributionAccess(documents, () -> servers, clock);
+        String first = timed.objectTicket("pack", "1", player);
+        time.addAndGet(5 * 60_000);
+        assertEquals(first, timed.objectTicket("pack", "1", player), "还剩 10 分钟：复用");
+        time.addAndGet(60_000);
+        String second = timed.objectTicket("pack", "1", player);
+        assertNotEquals(first, second, "不足 10 分钟：换新票据");
+        assertTrue(timed.ticketAllows(first, hash(own, "SHA-512")), "旧票据到期前仍可用");
+    }
+
+    @Test
     void domainCanReopenAnonymousDownloads() throws Exception {
         documents.save("ymcl_config", "domain", Map.of(YmclDistributionAccess.LOGIN_REQUIRED_KEY, false));
         publish("pack", "1", null);
