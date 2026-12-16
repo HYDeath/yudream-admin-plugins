@@ -263,6 +263,13 @@ public class BindingService {
         this.altRevoker = revoker == null ? (owner, uuid) -> { } : revoker;
     }
 
+    /** 退群 / 批量清理：主号与小号的游戏登录一并停用（保留角色名与官网账号，可重新开通）。 */
+    private java.util.function.BiConsumer<Long, String> gameLoginRevoker = (owner, uuid) -> { };
+
+    public void gameLoginRevoker(java.util.function.BiConsumer<Long, String> revoker) {
+        this.gameLoginRevoker = revoker == null ? (owner, uuid) -> { } : revoker;
+    }
+
     public void primaryLookup(java.util.function.Function<Long,String> lookup) {
         this.primaryLookup = lookup;
     }
@@ -298,7 +305,7 @@ public class BindingService {
     }
 
     /**
-     * 批量解绑（退群自动解绑与旧版清理）与手动解绑小号一致：先停用该记录对应官网小号的游戏登录（主号映射不受影响），
+     * 批量解绑（退群自动解绑与旧版清理）：先停用该记录对应主号 / 小号的游戏登录（锁定密码、关闭免密，保留角色名），
      * 成功后才删除绑定。单条停用失败时保留该条绑定（不留「绑定已删、游戏仍能登录」的半成品），其余照常；
      * 失败条数见 {@link #lastRevokeFailures()}。
      */
@@ -307,7 +314,7 @@ public class BindingService {
         List<BindingRecord> failed = new java.util.ArrayList<>();
         for (BindingRecord record : records) {
             try {
-                if (!record.playerUuid().isBlank()) altRevoker.accept(null, record.playerUuid());
+                if (!record.playerUuid().isBlank()) gameLoginRevoker.accept(null, record.playerUuid());
             } catch (RuntimeException error) {
                 failed.add(record);
                 System.getLogger(BindingService.class.getName()).log(System.Logger.Level.WARNING,

@@ -112,6 +112,17 @@ public final class WebsiteGameBinding {
         }
     }
 
+    /** 停用主号或小号的游戏登录（退群）；未安装 registration-provision 时无操作。 */
+    public void revokeGameLogin(Long owner, String playerUuid) {
+        if (!context.dependencyAvailable("registration-provision")) return;
+        try {
+            roles().revokeGameLogin(owner == null ? null : owner.toString(), playerUuid);
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            String message = error.getMessage();
+            throw QqRobotException.conflict(message == null || message.isBlank() ? "游戏登录停用失败，请稍后重试" : message);
+        }
+    }
+
     public String primaryName(Long owner) {
         return roles().primaryName(owner.toString());
     }

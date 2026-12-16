@@ -165,6 +165,8 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         String status = authorizedReview(owner, true);
         String claimed = premiumUuid == null ? "" : premiumUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!claimed.isEmpty() && !claimed.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("正版 UUID 无效");
+        var existing = repository.find(owner).orElse(Map.of());
+        if (Boolean.TRUE.equals(existing.get("gameLoginLocked"))) return reopenPrimary(owner, playerName, gamePassword, claimed, existing);
         if (repository.find(owner).map(row -> !Boolean.TRUE.equals(row.get("gameLoginReady"))).orElse(true)) {
             java.util.Optional<MojangNames.Premium> premium;
             try {
@@ -206,6 +208,35 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         return record;
     }
 
+    /**
+     * 停用后重新开通主号（退群后回归）：沿用原角色与进服 UUID，设置新进服密码，正版 / 皮肤库关联按停用前快照恢复。
+     * 名称不能更换（停用期间一直由原档案占用）；正版身份以快照为准，不接受另报。
+     */
+    private Map<String, Object> reopenPrimary(String owner, String playerName, String gamePassword, String claimed,
+                                              Map<String, Object> existing) {
+        String name = String.valueOf(existing.get("profileName"));
+        if (!name.equals(playerName)) throw new IllegalStateException("游戏登录已停用的主号只能用原游戏 ID「" + name + "」重新开通");
+        String uuid = String.valueOf(existing.get("profileUuid")).replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
+        var lock = repository.findLock(uuid).orElse(Map.of());
+        String premium = String.valueOf(lock.getOrDefault("premiumId", ""));
+        if (!claimed.isEmpty() && !claimed.equals(premium)) throw new IllegalStateException("正版身份与停用前不一致，请联系管理员");
+        var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
+        if (official(skin, uuid)) premium = uuid;
+        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().reopen(owner, uuid, name, gamePassword, false, premium,
+                String.valueOf(lock.getOrDefault("skinId", "")));
+        var record = new LinkedHashMap<>(existing);
+        record.put("gameLoginReady", true);
+        record.remove("gameLoginLocked");
+        record.remove("lockReason");
+        record.remove("lockedAt");
+        record.put("reopenedAt", System.currentTimeMillis());
+        record.put("updatedAt", System.currentTimeMillis());
+        repository.save(owner, record);
+        if (!lock.isEmpty()) repository.deleteLock(uuid);
+        return record;
+    }
+
     @Override
     public String primaryName(String owner) {
         return repository.find(required(owner)).filter(row -> Boolean.TRUE.equals(row.get("gameLoginReady")))
@@ -226,20 +257,63 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!owner.equals(profile.ownerId())) throw new IllegalStateException("请选择本人官网角色");
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
+        var lock = repository.findLock(uuid);
+        if (lock.isPresent() && gamePassword != null) {
+            // 已停用小号重新开通：恢复停用前的正版 / 皮肤库关联
+            String premium = official(skin, uuid) ? uuid : String.valueOf(lock.get().getOrDefault("premiumId", ""));
+            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().reopen(owner, uuid, profile.name(), gamePassword, true, premium,
+                    String.valueOf(lock.get().getOrDefault("skinId", "")));
+            repository.deleteLock(uuid);
+            return;
+        }
         new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
                 .provisionAlt(owner, uuid, profile.name(), gamePassword, official(skin, uuid));
     }
 
     @Override
     public synchronized void revokeAlt(String owner, String playerUuid) {
+        lockGameLogin(owner, playerUuid, false, "alt-unbind");
+    }
+
+    @Override
+    public synchronized void revokeGameLogin(String owner, String playerUuid) {
+        lockGameLogin(owner, playerUuid, true, "qq-group-leave");
+    }
+
+    /** 停用前快照存入 provision_game_locks（同一事务提交前写入，写入失败则不停用）；主号另把落地记录标记为已停用。 */
+    private void lockGameLogin(String owner, String playerUuid, boolean includePrimary, String reason) {
         var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
         if (!profiles.configured()) return;
-        var result = profiles.revokeAlt(owner == null || owner.isBlank() ? null : owner, playerUuid);
-        if (result == online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Revoke.FOREIGN) {
-            throw new IllegalStateException("该小号的游戏档案不属于当前官网账号，请联系管理员");
+        String who = owner == null || owner.isBlank() ? null : owner;
+        java.util.function.Consumer<online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Snapshot> save = snapshot -> {
+            Map<String, Object> doc = new LinkedHashMap<>();
+            doc.put("id", snapshot.uuid());
+            doc.put("owner", snapshot.owner());
+            doc.put("table", snapshot.table());
+            doc.put("name", String.valueOf(snapshot.name()));
+            doc.put("premiumId", snapshot.premiumId() == null ? "" : snapshot.premiumId());
+            doc.put("skinId", snapshot.skinId() == null ? "" : snapshot.skinId());
+            doc.put("reason", reason);
+            doc.put("lockedAt", System.currentTimeMillis());
+            repository.saveLock(snapshot.uuid(), doc);
+        };
+        var locked = profiles.lockGameLogin(who, playerUuid, includePrimary, save);
+        if (locked.result() == online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Revoke.FOREIGN) {
+            throw new IllegalStateException("该游戏档案不属于当前官网账号，请联系管理员");
+        }
+        var snapshot = locked.snapshot();
+        if (snapshot != null && snapshot.primary() && locked.result() != online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Revoke.NONE) {
+            var record = new LinkedHashMap<>(repository.find(snapshot.owner()).orElseGet(LinkedHashMap::new));
+            if (!record.isEmpty()) {
+                record.put("gameLoginReady", false);
+                record.put("gameLoginLocked", true);
+                record.put("lockReason", reason);
+                record.putIfAbsent("lockedAt", System.currentTimeMillis());
+                repository.save(snapshot.owner(), record);
+            }
         }
         System.getLogger("registration-provision").log(System.Logger.Level.INFO,
-                "Alt game login revoke owner={0} uuid={1} result={2}", owner, playerUuid, result);
+                "Game login lock owner={0} uuid={1} reason={2} result={3}", owner, playerUuid, reason, locked.result());
     }
 
     /** 正版绑定官方角色（UUID = 官方 UUID）开通时同时写入 YGLogin premiumId；旧版 yudream-skin 按非正版处理。 */
@@ -279,6 +353,8 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!uuid.equalsIgnoreCase(profile.get().uuid().replace("-", ""))) return Decision.DENIED;
         String owner = profile.get().ownerId();
         var record = repository.find(owner).orElse(Map.of());
+        if (Boolean.TRUE.equals(record.get("gameLoginLocked"))
+                && uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""))) return Decision.DENIED;
         if (!Boolean.TRUE.equals(record.get("gameLoginReady"))
                 || !uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""))) return Decision.UNKNOWN;
         if (context.framework().users().findById(Long.valueOf(owner)).filter(user -> "ACTIVE".equals(user.status())).isEmpty()) return Decision.DENIED;
@@ -295,6 +371,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         var review = context.service("registration-review", RegistrationReviewApi.class)
                 .flatMap(api -> api.admission(owner));
         result.put("reviewStatus", review.map(RegistrationReviewApi.Admission::status).orElse("pending"));
+        if (Boolean.TRUE.equals(result.get("gameLoginLocked"))) result.put("admissionAllowed", false);
         if (Boolean.TRUE.equals(result.get("gameLoginReady"))) {
             boolean allowed = decision(String.valueOf(result.get("profileName")),
                     String.valueOf(result.get("profileUuid"))) == Decision.APPROVED;

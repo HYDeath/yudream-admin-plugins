@@ -1,0 +1,152 @@
+package online.yudream.base.plugin.registrationprovision.application;
+
+import java.io.FileInputStream;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.util.*;
+import online.yudream.base.plugin.registrationprovision.infrastructure.ProvisionRepository;
+import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
+import online.yudream.base.plugin.skin.api.PluginSkinProfile;
+import online.yudream.base.plugin.skin.api.PluginSkinService;
+import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.system.FrameworkServices;
+import online.yudream.base.plugin.spi.system.user.PluginUserProfile;
+import online.yudream.base.plugin.spi.system.user.PluginUserService;
+import online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.Decision;
+import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * 退群停用主号 / 小号与回归重新开通，对真实 MySQL 跑（只在显式给出 -Dyglogin.provision.config 与
+ * -Dyglogin.it.admin 两个属性文件时运行；普通构建跳过）。库需与共享登录库同结构，网站账号只有列级 UPDATE。
+ * 只写测试专用 UUID / owner，结束时清理。
+ */
+@EnabledIfSystemProperty(named = "yglogin.it.admin", matches = ".+")
+class GameLoginLockDbIT {
+    static final String OWNER = "899000000000000011";
+    static final String MAIN = "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7", ALT = "b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8";
+    static final String PREM = "c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9";
+    static final String OLD = "SHA256$abcdef$0000";
+
+    final Map<String, Map<String, Object>> docs = new HashMap<>();
+    @SuppressWarnings("unchecked")
+    final PluginDocumentStore store = (PluginDocumentStore) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginDocumentStore.class}, (p, m, a) -> switch (m.getName()) {
+                case "save" -> { var copy = new LinkedHashMap<>((Map<String, Object>) a[2]); docs.put(a[0] + ":" + a[1], copy); yield copy; }
+                case "findById" -> Optional.ofNullable(docs.get(a[0] + ":" + a[1])).map(LinkedHashMap::new);
+                case "delete" -> { docs.remove(a[0] + ":" + a[1]); yield null; }
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+    final Map<String, PluginSkinProfile> skins = new LinkedHashMap<>(Map.of(
+            "itmain", new PluginSkinProfile(MAIN, "ItMain", OWNER, null, null, 0L),
+            "italt", new PluginSkinProfile(ALT, "ItAlt", OWNER, null, null, 0L)));
+    final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
+                case "findProfileByName" -> Optional.ofNullable(skins.get(((String) a[0]).toLowerCase(Locale.ROOT)));
+                case "findProfileByUuid" -> skins.values().stream().filter(profile -> profile.uuid().equals(a[0])).findFirst();
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+    final RegistrationReviewApi review = userId -> Optional.of(new RegistrationReviewApi.Admission(userId, "approved", true, true, "triple", 1L));
+    final PluginUserService users = (PluginUserService) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginUserService.class}, (proxy, method, args) -> {
+                if (!method.getName().equals("findById")) throw new UnsupportedOperationException(method.getName());
+                return Optional.of(new PluginUserProfile((Long) args[0], "fixture", null, null, null, null, null, "ACTIVE"));
+            });
+    final FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{FrameworkServices.class}, (proxy, method, args) -> users);
+    final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
+            new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
+                case "service" -> switch ((String) a[0]) {
+                    case "registration-review" -> Optional.of(review);
+                    case "yudream-skin" -> Optional.of(skin);
+                    default -> Optional.empty();
+                };
+                case "dependencyAvailable" -> true;
+                case "framework" -> framework;
+                default -> throw new UnsupportedOperationException(m.getName());
+            });
+
+    Connection admin() throws Exception {
+        Properties a = new Properties();
+        try (var in = new FileInputStream(System.getProperty("yglogin.it.admin"))) { a.load(in); }
+        return DriverManager.getConnection(a.getProperty("url"), a.getProperty("user"), a.getProperty("password"));
+    }
+
+    static void exec(Connection db, String sql) throws Exception { try (var s = db.createStatement()) { s.executeUpdate(sql); } }
+    static String q(Connection db, String sql) throws Exception {
+        try (var s = db.createStatement(); var r = s.executeQuery(sql)) { return r.next() ? r.getString(1) : null; }
+    }
+    static void clean(Connection db) throws Exception {
+        exec(db, "DELETE FROM user_profiles WHERE uniqueId IN ('" + MAIN + "','" + ALT + "')");
+        exec(db, "DELETE FROM website_primary_profiles WHERE owner_id='" + OWNER + "'");
+        exec(db, "DELETE FROM website_alt_profiles WHERE owner_id='" + OWNER + "'");
+    }
+
+    @Test
+    void groupLeaveLocksMainAndAltAndReturnRestoresLinks() throws Exception {
+        try (Connection db = admin()) {
+            clean(db);
+            exec(db, "INSERT INTO website_primary_profiles VALUES ('" + OWNER + "','" + MAIN + "','ItMain')");
+            exec(db, "INSERT INTO user_profiles(uniqueId,premiumId,lastNickname,hashedPassword) VALUES ('" + MAIN + "','" + PREM + "','ItMain','" + OLD + "')");
+            exec(db, "INSERT INTO website_alt_profiles VALUES ('" + OWNER + "','" + ALT + "','ItAlt')");
+            exec(db, "INSERT INTO user_profiles(uniqueId,premiumId,skinId,lastNickname,hashedPassword) VALUES ('" + ALT + "',NULL,'" + ALT + "','ItAlt','" + OLD + "')");
+            try {
+                var repository = new ProvisionRepository(store);
+                repository.save(OWNER, new LinkedHashMap<>(Map.of("id", OWNER, "userId", OWNER, "status", "PROVISIONED",
+                        "profileUuid", MAIN, "profileName", "ItMain", "gameLoginReady", true, "premiumUuid", PREM)));
+                var settings = new ProvisionSettings(store);
+                settings.update(Map.of("serverAddress", "play.example.test"));
+                var service = new ProvisionService(context, repository, settings, name -> false, name -> Optional.empty());
+                assertEquals(Decision.APPROVED, service.decision("ItMain", MAIN));
+                assertEquals("play.example.test", service.status(OWNER).get("serverAddress"));
+
+                // 退群：主号与小号一并停用
+                service.revokeGameLogin(null, MAIN);
+                service.revokeGameLogin(null, ALT);
+                service.revokeGameLogin(null, MAIN); // 幂等
+
+                assertNull(q(db, "SELECT premiumId FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
+                assertNotEquals(OLD, q(db, "SELECT hashedPassword FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
+                assertNotNull(q(db, "SELECT hashedPassword FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
+                assertTrue(q(db, "SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + MAIN + "'").startsWith("!"));
+                assertEquals("ItMain", q(db, "SELECT lastNickname FROM user_profiles WHERE uniqueId='" + MAIN + "'"), "角色名保留");
+                assertNull(q(db, "SELECT skinId FROM user_profiles WHERE uniqueId='" + ALT + "'"));
+                assertEquals(PREM, repository.findLock(MAIN).orElseThrow().get("premiumId"), "停用前正版关联已保存");
+                assertEquals(ALT, repository.findLock(ALT).orElseThrow().get("skinId"), "停用前皮肤库关联已保存");
+
+                assertEquals(Decision.DENIED, service.decision("ItMain", MAIN), "停用期间准入拒绝（不是 UNKNOWN 老玩家）");
+                var status = service.status(OWNER);
+                assertNull(status.get("serverAddress"), "停用期间不返回进服地址");
+                assertEquals(Boolean.TRUE, status.get("gameLoginLocked"));
+                assertEquals(Boolean.FALSE, status.get("admissionAllowed"));
+                assertEquals("", service.primaryName(OWNER));
+                assertTrue(new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().nameHolder("ItMain").isPresent(),
+                        "停用期间他人不能占用角色名");
+
+                // 回归：同名 + 新进服密码重新开通，正版关联按快照恢复
+                assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "OtherName", "fresh-pass-123", ""));
+                assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "ItMain", "fresh-pass-123", "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"));
+                var reopened = service.completePrimary(OWNER, "ItMain", "fresh-pass-123", "");
+                assertEquals(Boolean.TRUE, reopened.get("gameLoginReady"));
+                assertNull(reopened.get("gameLoginLocked"));
+                assertEquals(PREM, q(db, "SELECT premiumId FROM user_profiles WHERE uniqueId='" + MAIN + "'"), "正版关联恢复");
+                assertEquals("ItMain", q(db, "SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + MAIN + "'"));
+                assertTrue(repository.findLock(MAIN).isEmpty());
+                assertEquals(Decision.APPROVED, service.decision("ItMain", MAIN));
+                assertEquals("play.example.test", service.status(OWNER).get("serverAddress"));
+
+                // 小号回归：设置新密码重新开通，皮肤库关联恢复
+                assertThrows(IllegalArgumentException.class, () -> service.ensureAlt(OWNER, "ItAlt", null));
+                service.ensureAlt(OWNER, "ItAlt", "alt-pass-1234");
+                assertEquals(ALT, q(db, "SELECT skinId FROM user_profiles WHERE uniqueId='" + ALT + "'"), "皮肤库关联恢复");
+                assertEquals("ItAlt", q(db, "SELECT player_name FROM website_alt_profiles WHERE profile_uuid='" + ALT + "'"));
+                assertTrue(repository.findLock(ALT).isEmpty());
+            } finally {
+                clean(db);
+            }
+        }
+    }
+}
