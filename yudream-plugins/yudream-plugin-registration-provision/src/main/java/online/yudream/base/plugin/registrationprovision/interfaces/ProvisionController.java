@@ -39,6 +39,20 @@ public final class ProvisionController {
         }
     }
 
+    /** 公开：游戏 ID 是否可注册（不区分大小写）+ 正版状态。登录用户本人已占用的名称视为可用。 */
+    @PluginHttpEndpoint(method = "GET", path = "/public/name-check")
+    public PluginHttpResponse nameCheck(PluginHttpRequest request) {
+        try {
+            PluginPrincipal principal = request.principal();
+            String me = principal == null || principal.userId() == null ? "" : String.valueOf(principal.userId());
+            var values = request.query() == null ? null : request.query().get("name");
+            String raw = values == null || values.isEmpty() ? "" : String.valueOf(values.getFirst());
+            return PluginHttpResponse.ok(service.nameCheck(raw, me));
+        } catch (IllegalStateException error) {
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", error.getMessage()));
+        }
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/me/status", permission = RegistrationProvisionPlugin.USE_PERMISSION)
     public PluginHttpResponse status(PluginHttpRequest request) {
         return PluginHttpResponse.ok(service.status(userId(request)));
@@ -59,7 +73,8 @@ public final class ProvisionController {
     public PluginHttpResponse completePrimary(PluginHttpRequest request) {
         try {
             var body = mapper.readTree(request.body());
-            return PluginHttpResponse.ok(service.completePrimary(userId(request), body.path("playerName").asText(""), body.path("gamePassword").asText("")));
+            return PluginHttpResponse.ok(service.completePrimary(userId(request), body.path("playerName").asText(""),
+                    body.path("gamePassword").asText(""), body.path("premiumUuid").asText("")));
         } catch (IllegalArgumentException | IllegalStateException error) {
             return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", error.getMessage()));
         } catch (java.io.IOException error) {

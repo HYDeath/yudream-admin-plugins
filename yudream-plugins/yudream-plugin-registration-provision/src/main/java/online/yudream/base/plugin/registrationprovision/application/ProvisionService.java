@@ -16,6 +16,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     private final ProvisionRepository repository;
     private final ProvisionSettings settings;
     private final java.util.function.Predicate<String> gameNameTaken;
+    private final java.util.function.Function<String, java.util.Optional<MojangNames.Premium>> premiumLookup;
 
     public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings) {
         this(context, repository, settings,
@@ -25,6 +26,14 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     /** gameNameTaken 查询共享登录库是否已有同名游戏档案（测试可替换）。 */
     public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings,
                             java.util.function.Predicate<String> gameNameTaken) {
+        this(context, repository, settings, gameNameTaken, new MojangNames()::lookup);
+    }
+
+    /** premiumLookup 查询正版名（测试可替换）；接口不可用时抛 IllegalStateException。 */
+    public ProvisionService(PluginContext context, ProvisionRepository repository, ProvisionSettings settings,
+                            java.util.function.Predicate<String> gameNameTaken,
+                            java.util.function.Function<String, java.util.Optional<MojangNames.Premium>> premiumLookup) {
+        this.premiumLookup = premiumLookup;
         this.context = context;
         this.repository = repository;
         this.settings = settings;
@@ -84,10 +93,90 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     }
 
     public synchronized Map<String,Object> completePrimary(String owner, String playerName, String gamePassword) {
+        return completePrimary(owner, playerName, gamePassword, "");
+    }
+
+    /**
+     * 游戏 ID 可用性（不区分大小写）：官网账号名、皮肤站角色、共享登录库档案与官网主号/小号映射。
+     * requester 为当前登录用户（可空）：本人已占用的名称视为可用。同时给出正版状态。
+     */
+    public Map<String, Object> nameCheck(String rawName, String requester) {
+        String name = rawName == null ? "" : rawName.trim();
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("name", name);
+        if (!name.matches("[A-Za-z0-9_]{3,16}")) {
+            out.put("available", false);
+            out.put("reason", "invalid");
+            out.put("message", "游戏 ID 需要 3 到 16 位英文字母、数字或下划线");
+            return out;
+        }
+        String me = requester == null ? "" : requester.trim();
+        String taken = "";
+        var users = context.framework().users();
+        var siteUser = users.findByUsername(name);
+        if (siteUser.isEmpty() && !name.equals(name.toLowerCase(java.util.Locale.ROOT))) siteUser = users.findByUsername(name.toLowerCase(java.util.Locale.ROOT));
+        if (siteUser.isPresent() && !String.valueOf(siteUser.get().id()).equals(me)) taken = "site";
+        var skin = context.service("yudream-skin", PluginSkinService.class).orElse(null);
+        if (taken.isEmpty() && skin != null) {
+            var profile = skin.findProfileByName(name);
+            if (profile.isPresent() && !profile.get().ownerId().equals(me)) taken = "skin";
+        }
+        if (taken.isEmpty()) {
+            var holder = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().nameHolder(name);
+            boolean mine = holder.isPresent() && !me.isEmpty() && holder.get().equals(primaryName(me));
+            if (holder.isPresent() && !mine) taken = "game";
+        }
+        if (!taken.isEmpty()) {
+            out.put("available", false);
+            out.put("reason", "taken");
+            out.put("message", "该游戏 ID 已被绑定");
+            return out;
+        }
+        out.put("available", true);
+        try {
+            var premium = premiumLookup.apply(name);
+            out.put("premium", premium.map(p -> Map.of("name", p.name(), "uuid", p.uuid())).orElse(null));
+            out.put("premiumChecked", true);
+        } catch (IllegalStateException error) {
+            out.put("premium", null);
+            out.put("premiumChecked", false);
+        }
+        return out;
+    }
+
+    /**
+     * premiumUuid 非空 = 玩家确认「我是正版玩家」：服务端按 Mojang 复核名称与 UUID 一致后写入 YGLogin premiumId，
+     * 之后进服走正版验证，启动器微软 / QQ 登录据此 UUID 找到本账号。
+     * premiumUuid 为空且该名称是正版名：拒绝（非正版本人不能占用正版玩家的名字）。
+     */
+    public synchronized Map<String,Object> completePrimary(String owner, String playerName, String gamePassword, String premiumUuid) {
         if (playerName == null || !playerName.matches("[A-Za-z0-9_]{3,16}")) throw new IllegalArgumentException("游戏名需要 3 到 16 位英文字母、数字或下划线");
         if (gamePassword == null || gamePassword.length() < 8 || gamePassword.length() > 128) throw new IllegalArgumentException("游戏密码需要 8 到 128 个字符");
         owner = required(owner);
         String status = authorizedReview(owner, true);
+        String claimed = premiumUuid == null ? "" : premiumUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!claimed.isEmpty() && !claimed.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("正版 UUID 无效");
+        if (repository.find(owner).map(row -> !Boolean.TRUE.equals(row.get("gameLoginReady"))).orElse(true)) {
+            java.util.Optional<MojangNames.Premium> premium;
+            try {
+                premium = premiumLookup.apply(playerName);
+            } catch (IllegalStateException error) {
+                // 正版接口不可用：确认了正版的必须等能核对时再开通；离线开通不因外部接口故障阻塞。
+                if (!claimed.isEmpty()) throw error;
+                premium = java.util.Optional.empty();
+            }
+            if (premium.isPresent()) {
+                var p = premium.get();
+                if (!p.name().equals(playerName)) throw new IllegalStateException("该游戏 ID 与正版玩家「" + p.name() + "」仅大小写不同，请更换游戏 ID");
+                if (claimed.isEmpty()) throw new IllegalStateException("该游戏 ID 是正版玩家名，非正版本人不能使用；如果你是该正版账号本人，请确认「我是正版玩家」");
+                if (!p.uuid().equals(claimed)) throw new IllegalStateException("正版 UUID 与该游戏 ID 不符，请刷新后重试");
+                if (new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().premiumTaken(claimed)) {
+                    throw new IllegalStateException("该正版账号已绑定其他游戏档案，请联系管理员");
+                }
+            } else if (!claimed.isEmpty()) {
+                throw new IllegalStateException("该游戏 ID 不是正版玩家名，请取消「我是正版玩家」");
+            }
+        }
         var record = createSiteProfile(owner, playerName, status);
         if (!playerName.equals(record.get("profileName"))) throw new IllegalStateException("主号与官网角色不匹配");
         var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
@@ -95,8 +184,14 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!owner.equals(profile.ownerId()) || !profile.uuid().equals(record.get("profileUuid"))) throw new IllegalStateException("角色归属已变化");
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
-        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
-                .create(owner, uuid, playerName, gamePassword, official(skin, uuid));
+        if (official(skin, uuid)) {
+            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
+                    .create(owner, uuid, playerName, gamePassword, true);
+        } else {
+            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
+                    .createWithPremium(owner, uuid, playerName, gamePassword, claimed);
+        }
+        if (!claimed.isEmpty()) record.put("premiumUuid", claimed);
         record.put("gameLoginReady", true);
         repository.save(owner, record);
         return record;

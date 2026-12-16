@@ -22,7 +22,54 @@ public final class YgLoginProfiles {
 
     /** premium=true 时该角色为正版绑定官方角色（UUID = 官方 UUID），同时写入 YGLogin premiumId。 */
     public void create(String owner, String uuid, String name, String password, boolean premium) {
-        provision(owner, uuid, name, password, false, premium);
+        provision(owner, uuid, name, password, false, premium ? uuid : null);
+    }
+
+    /**
+     * 正版玩家注册：uniqueId 仍为官网角色 UUID（游戏身份），premiumId 写入玩家确认过的 Mojang UUID，
+     * YGLogin 据 premiumId 走正版验证；premiumId 为空时与普通离线档案相同。
+     */
+    public void createWithPremium(String owner, String uuid, String name, String password, String premiumId) {
+        String premium = plain(premiumId);
+        if (!premium.isEmpty() && !premium.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("正版 UUID 无效");
+        provision(owner, uuid, name, password, false, premium.isEmpty() ? null : premium);
+    }
+
+    /**
+     * 角色名是否已被共享登录库或官网角色映射占用（不区分大小写）。返回占用方的角色名；无法核对时抛异常。
+     */
+    public Optional<String> nameHolder(String name) {
+        try (var db = connect(); var q = db.prepareStatement("""
+                SELECT lastNickname FROM user_profiles WHERE LOWER(lastNickname)=LOWER(?)
+                UNION ALL SELECT player_name FROM website_primary_profiles WHERE LOWER(player_name)=LOWER(?)
+                UNION ALL SELECT player_name FROM website_alt_profiles WHERE LOWER(player_name)=LOWER(?)
+                LIMIT 1
+                """)) {
+            q.setString(1, name);
+            q.setString(2, name);
+            q.setString(3, name);
+            try (var rows = q.executeQuery()) {
+                return rows.next() ? Optional.ofNullable(rows.getString(1)) : Optional.empty();
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
+    }
+
+    /** 该 Mojang UUID 是否已作为其他游戏档案的 premiumId / uniqueId。 */
+    public boolean premiumTaken(String premiumId) {
+        String premium = plain(premiumId);
+        if (!premium.matches("[0-9a-f]{32}")) return false;
+        try (var db = connect(); var q = db.prepareStatement(
+                "SELECT 1 FROM user_profiles WHERE REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=? LIMIT 1")) {
+            q.setString(1, premium);
+            q.setString(2, premium);
+            try (var rows = q.executeQuery()) {
+                return rows.next();
+            }
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法核对，请稍后重试", error);
+        }
     }
 
     public void provisionAlt(String owner, String uuid, String name, String password) {
@@ -30,7 +77,7 @@ public final class YgLoginProfiles {
     }
 
     public void provisionAlt(String owner, String uuid, String name, String password, boolean premium) {
-        provision(owner, uuid, name, password, true, premium);
+        provision(owner, uuid, name, password, true, premium ? uuid : null);
     }
 
     /**
@@ -455,7 +502,7 @@ public final class YgLoginProfiles {
         }
     }
 
-    private void provision(String owner, String uuid, String name, String password, boolean alt, boolean premium) {
+    private void provision(String owner, String uuid, String name, String password, boolean alt, String premium) {
         try (Connection connection = connect()) {
             // InnoDB takes shared range locks for these reads inside a SERIALIZABLE transaction.
             connection.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
@@ -474,7 +521,7 @@ public final class YgLoginProfiles {
     }
 
     private static void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt,
-                                     boolean premium) throws SQLException {
+                                     String premium) throws SQLException {
         boolean owned;
         String table = alt ? "website_alt_profiles" : "website_primary_profiles";
         String mapping = "SELECT profile_uuid, player_name FROM " + table + " WHERE owner_id=?";
@@ -491,10 +538,15 @@ public final class YgLoginProfiles {
         try (var q = db.prepareStatement("""
                 SELECT uniqueId, lastNickname, premiumId FROM user_profiles WHERE lastNickname=?
                 OR REPLACE(LOWER(uniqueId),'-','')=? OR REPLACE(LOWER(premiumId),'-','')=?
+                OR REPLACE(LOWER(premiumId),'-','')=? OR REPLACE(LOWER(uniqueId),'-','')=?
                 """)) {
             q.setString(1, name);
             q.setString(2, uuid);
             q.setString(3, uuid);
+            // 正版 UUID 也不能已属于其他档案（同一正版账号只能对应一个游戏档案）
+            String premiumKey = premium == null ? uuid : premium;
+            q.setString(4, premiumKey);
+            q.setString(5, premiumKey);
             try (var rows = q.executeQuery()) {
                 if (rows.next()) {
                     if (owned && uuid.equalsIgnoreCase(rows.getString(1).replace("-", "")) && name.equals(rows.getString(2))
@@ -514,8 +566,8 @@ public final class YgLoginProfiles {
             link.setString(3, name);
             link.executeUpdate();
             profile.setString(1, uuid);
-            // 正版官方角色：uniqueId 与 premiumId 都是官方 UUID，YGLogin 据此走 Mojang 免密并跟随改名。
-            profile.setString(2, premium ? uuid : null);
+            // 正版：premiumId = Mojang UUID（官方角色时与 uniqueId 相同），YGLogin 据此走 Mojang 免密并跟随改名。
+            profile.setString(2, premium);
             profile.setString(3, name);
             profile.setString(4, hash(password));
             profile.executeUpdate();

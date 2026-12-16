@@ -60,9 +60,55 @@ class ProvisionNameClaimTest {
                 default -> throw new UnsupportedOperationException(m.getName());
             });
     final Set<String> yglogin = new HashSet<>(Set.of("s1oldplayer"));
+    /** 合成正版名表（小写名 → 准确名 + UUID）；mojangDown=true 模拟正版接口不可用。 */
+    final Map<String, MojangNames.Premium> mojang = new HashMap<>();
+    boolean mojangDown = false;
     ProvisionService service() {
         return new ProvisionService(context, new ProvisionRepository(store), new ProvisionSettings(store),
-                name -> yglogin.contains(name.toLowerCase(Locale.ROOT)));
+                name -> yglogin.contains(name.toLowerCase(Locale.ROOT)),
+                name -> {
+                    if (mojangDown) throw new IllegalStateException("暂时无法查询正版状态，请稍后重试");
+                    return Optional.ofNullable(mojang.get(name.toLowerCase(Locale.ROOT)));
+                });
+    }
+
+    static final String PREMIUM_UUID = "0123456789abcdef0123456789abcdef";
+
+    @Test void premiumNameWithoutClaimIsRefused() {
+        mojang.put("s1premium", new MojangNames.Premium("S1Premium", PREMIUM_UUID));
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1Premium", "synthetic-pass-1", ""));
+        assertTrue(ex.getMessage().contains("正版玩家名"), ex.getMessage());
+        assertTrue(skins.isEmpty(), "no skin profile may be created for a premium name the player does not claim");
+    }
+
+    @Test void premiumCaseVariantIsRefusedEvenWithClaim() {
+        mojang.put("s1premium", new MojangNames.Premium("S1Premium", PREMIUM_UUID));
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "s1premium", "synthetic-pass-1", PREMIUM_UUID));
+        assertTrue(ex.getMessage().contains("大小写"), ex.getMessage());
+        assertTrue(skins.isEmpty());
+    }
+
+    @Test void claimMustMatchMojangUuid() {
+        mojang.put("s1premium", new MojangNames.Premium("S1Premium", PREMIUM_UUID));
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1Premium", "synthetic-pass-1", "ffffffffffffffffffffffffffffffff"));
+        assertTrue(ex.getMessage().contains("不符"), ex.getMessage());
+        var bad = assertThrows(IllegalArgumentException.class, () -> service().completePrimary("1001", "S1Premium", "synthetic-pass-1", "not-a-uuid"));
+        assertEquals("正版 UUID 无效", bad.getMessage());
+    }
+
+    @Test void claimOnOfflineNameIsRefused() {
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1Offline", "synthetic-pass-1", PREMIUM_UUID));
+        assertTrue(ex.getMessage().contains("不是正版玩家名"), ex.getMessage());
+        assertTrue(skins.isEmpty());
+    }
+
+    @Test void mojangOutageBlocksPremiumClaimButNotOfflineNames() {
+        mojangDown = true;
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1Any", "synthetic-pass-1", PREMIUM_UUID));
+        assertTrue(ex.getMessage().contains("正版状态"), ex.getMessage());
+        // 离线名不因外部接口故障阻塞：照常走到共享登录库核对（这里是老玩家名 → 老玩家关联提示）
+        var old = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1OldPlayer", "synthetic-pass-1", ""));
+        assertEquals("游戏档案已存在，请使用老玩家关联流程", old.getMessage());
     }
 
     @Test void oldPlayerNameIsRefusedWithoutCreatingSkinProfile() {
