@@ -10,7 +10,9 @@
       {"key":"autoReward","label":"自动发布新手奖励事件","type":"switch","default":false,"help":"需要奖励发放插件启用后才会执行。"}
     ]},
     {"code":"servers","title":"服务器联动","fields":[
-      {"key":"serverIds","label":"目标服务器 ID","type":"tags","default":[],"help":"白名单桥接启用后按此列表执行。"}
+      {"key":"serverIds","label":"目标服务器 ID","type":"tags","default":[],"help":"白名单桥接启用后按此列表执行。"},
+      {"key":"serverAddress","label":"进服地址","type":"text","default":"","maxLength":200,"help":"只向已开通游戏账号且审核仍有效的玩家显示；留空则官网不显示地址。"},
+      {"key":"serverNote","label":"进服地址说明","type":"text","default":"","maxLength":200,"help":"例如客户端版本、备用线路说明。"}
     ]}
   ]
 }
