@@ -111,6 +111,32 @@ public class GameTextureSigner {
         return repository.findGameTexture(id).map(doc -> String.valueOf(doc.get("status"))).orElse("pending");
     }
 
+    /** 最近一次失败的错误码（state=failed 时）。 */
+    public Optional<String> failure(String hash, String model) {
+        if (!validHash(hash)) {
+            return Optional.empty();
+        }
+        return repository.findGameTexture(key(hash, variant(model)))
+                .filter(doc -> STATUS_FAILED.equals(doc.get("status")))
+                .map(doc -> String.valueOf(doc.get("error")));
+    }
+
+    /** 玩家手动重试：清掉退避时间并插队（已成功的不动）。 */
+    public void retry(String hash, String model) {
+        if (!validHash(hash)) {
+            return;
+        }
+        String id = key(hash, variant(model));
+        repository.findGameTexture(id).filter(doc -> STATUS_FAILED.equals(doc.get("status"))).ifPresent(doc -> {
+            Map<String, Object> reset = new LinkedHashMap<>(doc);
+            reset.remove("_id");
+            reset.put("status", "retry");
+            reset.put("nextAttemptAt", 0L);
+            repository.saveGameTexture(id, reset);
+        });
+        enqueue(hash, model, true);
+    }
+
     public void enqueue(String hash, String model, boolean priority) {
         if (stopped || !validHash(hash)) {
             return;

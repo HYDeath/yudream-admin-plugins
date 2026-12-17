@@ -151,6 +151,166 @@ public class YuDreamSkinAppService implements PluginSkinService {
         return view;
     }
 
+    private volatile online.yudream.base.plugin.skin.infrastructure.official.MojangNameLookup premiumNames;
+    private final Map<String, String> defaultSkinHashes = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public void bindPremiumNameLookup(online.yudream.base.plugin.skin.infrastructure.official.MojangNameLookup lookup) {
+        this.premiumNames = lookup;
+    }
+
+    /**
+     * 服务器兜底皮肤（与 YGLogin 自带 skin-pool.json 相同，按游戏 UUID 的 Java hashCode 取模选取）。
+     * 若游戏端换了自己的 skin-pool.json，这里的预览会和游戏内不同。
+     */
+    static final List<String> DEFAULT_GAME_SKINS = List.of(
+            "https://textures.minecraft.net/texture/355a6fdeebae6fc9e0827287ad8dfc8abac55262dda0651304eedfb4155f766b",
+            "https://textures.minecraft.net/texture/fe926930dff02ecc94a1dd38bda8408d7218e63adf01a2a95f53a6920d8ef09");
+
+    public Optional<SkinPlayer> findPlayerByUuidOrName(String uuid, String name) {
+        String normalized = PremiumSkinResolver.normalize(uuid);
+        if (normalized != null) {
+            return repository.findPlayerByUuid(normalized);
+        }
+        return name == null || name.isBlank() ? Optional.empty() : repository.findPlayerByName(name.trim());
+    }
+
+    /** 本人全部角色的游戏内皮肤视图（个人中心）。 */
+    public List<Map<String, Object>> myGameTextureViews(String ownerId) {
+        return listPlayersByOwner(requireText(ownerId, "用户不能为空")).stream().map(this::gameTextureView).toList();
+    }
+
+    /**
+     * 个人中心「游戏内皮肤来源」：与 YGLogin 进服优先级一致（皮肤库 → 正版 → 同名正版 → 默认），
+     * 不含签名，只给来源、转换状态和其他玩家实际看到的皮肤（preview.hash 可走 /textures/{hash}/render）。
+     */
+    public Map<String, Object> gameTextureView(SkinPlayer player) {
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        view.put("profileId", PremiumSkinResolver.normalize(player.uuid()));
+        view.put("name", player.name());
+        SkinPreference preference = repository.findPreference(player.uuid()).orElse(null);
+        String premium = premiumUuidOf(player, preference);
+        boolean libraryChosen = premium == null
+                || (preference != null && SkinPreference.SOURCE_LIBRARY.equals(preference.skinSource()));
+        view.put("premium", premium != null);
+        view.put("skinSource", premium == null ? null
+                : (libraryChosen ? SkinPreference.SOURCE_LIBRARY : SkinPreference.SOURCE_OFFICIAL));
+        SkinTexture library = !libraryChosen || player.skinHash() == null ? null
+                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+        String source = null;
+        if (library != null) {
+            Map<String, Object> lib = new java.util.LinkedHashMap<>();
+            lib.put("hash", library.hash());
+            lib.put("model", "slim".equalsIgnoreCase(library.model()) ? "slim" : "default");
+            var signer = gameTextureSigner;
+            String state;
+            if (signer == null) {
+                state = "disabled";
+            } else if (signer.signed(library.hash(), library.model()).isPresent()) {
+                state = "ready";
+            } else {
+                state = "failed".equals(signer.state(library.hash(), library.model())) ? "failed" : "converting";
+            }
+            lib.put("state", state);
+            if ("failed".equals(state)) {
+                lib.put("reason", failureText(signer.failure(library.hash(), library.model()).orElse("")));
+                lib.put("retryable", true);
+            }
+            view.put("library", lib);
+            if ("ready".equals(state)) {
+                source = "library";
+                view.put("preview", preview(library.hash(), library.model()));
+            }
+        }
+        if (source == null && premium != null) {
+            source = "official";
+            view.put("premiumUuid", premium);
+            view.put("preview", officialPreview(premium, player.ownerId()));
+        }
+        if (source == null) {
+            var names = premiumNames;
+            var found = names == null ? online.yudream.base.plugin.skin.infrastructure.official.MojangNameLookup.Result.UNKNOWN
+                    : names.lookup(player.name());
+            if (found.uuid() != null) {
+                source = "namesake";
+                view.put("namesakeUuid", found.uuid());
+                view.put("preview", officialPreview(found.uuid(), null));
+            } else if (!found.known()) {
+                view.put("namesakeUnknown", true);
+            }
+        }
+        if (source == null) {
+            source = "default";
+            view.put("preview", defaultPreview(player.uuid()));
+        }
+        view.put("source", source);
+        view.put("sourceLabel", switch (source) {
+            case "library" -> "皮肤库";
+            case "official" -> "正版";
+            case "namesake" -> "同名正版";
+            default -> "默认";
+        });
+        view.put("libraryCape", player.capeHash() != null);
+        return view;
+    }
+
+    /** 失败重试（本人角色、皮肤库来源且转换失败时）。 */
+    public Map<String, Object> retryGameTexture(SkinPlayer player) {
+        var signer = gameTextureSigner;
+        if (signer == null) {
+            throw new IllegalStateException("游戏端签名材质未启用");
+        }
+        SkinTexture library = player.skinHash() == null ? null
+                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+        if (library == null) {
+            throw new IllegalArgumentException("该角色没有使用皮肤库皮肤");
+        }
+        signer.retry(library.hash(), library.model());
+        return gameTextureView(repository.findPlayerByUuid(player.uuid()).orElse(player));
+    }
+
+    static String failureText(String error) {
+        String e = error == null ? "" : error;
+        if (e.startsWith("network")) return "暂时连不上皮肤转换服务（MineSkin），稍后会自动重试";
+        if (e.equals("job_timeout")) return "转换超时，稍后会自动重试";
+        if (e.equals("texture_missing") || e.equals("texture_unreadable")) return "皮肤文件读取失败，请重新上传";
+        if (e.contains("invalid") || e.contains("image") || e.contains("HTTP 4")) return "皮肤转换服务拒绝了这张图片，请检查 PNG 尺寸与透明区域后重新上传";
+        return "转换失败，稍后会自动重试";
+    }
+
+    private static Map<String, Object> preview(String hash, String model) {
+        Map<String, Object> preview = new java.util.LinkedHashMap<>();
+        preview.put("hash", hash);
+        preview.put("model", "slim".equalsIgnoreCase(model) ? "slim" : "default");
+        return preview;
+    }
+
+    private Map<String, Object> officialPreview(String premiumUuid, String ownerId) {
+        PremiumSkinResolver resolver = premiumSkins;
+        OfficialTextures official = resolver == null ? repository.findOfficialTextures(premiumUuid).orElse(null)
+                : resolver.current(premiumUuid, ownerId).orElse(null);
+        if (official == null || official.skinHash() == null) {
+            return null;
+        }
+        return preview(official.skinHash(), official.skinModel());
+    }
+
+    private Map<String, Object> defaultPreview(String playerUuid) {
+        String plain = PremiumSkinResolver.normalize(playerUuid);
+        if (plain == null) {
+            return null;
+        }
+        java.util.UUID gameId = java.util.UUID.fromString(plain.replaceFirst(
+                "(.{8})(.{4})(.{4})(.{4})(.{12})", "$1-$2-$3-$4-$5"));
+        String url = DEFAULT_GAME_SKINS.get(Math.floorMod(gameId.hashCode(), DEFAULT_GAME_SKINS.size()));
+        String hash = defaultSkinHashes.computeIfAbsent(url, u -> new OfficialTextureImporter(repository)
+                .importOfficialTexture(u, "skin", "default", null, "服务器默认皮肤").orElse(""));
+        if (hash.isEmpty()) {
+            defaultSkinHashes.remove(url);
+            return null;
+        }
+        return preview(hash, "default");
+    }
+
     public Map<String, Object> gameTextureStatus() {
         var signer = gameTextureSigner;
         if (signer == null) {

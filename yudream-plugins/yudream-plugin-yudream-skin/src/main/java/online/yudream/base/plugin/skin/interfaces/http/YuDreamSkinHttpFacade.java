@@ -577,6 +577,48 @@ public class YuDreamSkinHttpFacade {
         return PluginHttpResponse.rawJson(200, appService.gameTextures(uuid));
     }
 
+    /** 个人中心：本人角色的游戏内皮肤来源；profileId / name 指定单个角色，不带则返回全部。 */
+    public PluginHttpResponse myGameTextures(PluginHttpRequest request) {
+        if (request.principal().userId() == null) {
+            return PluginHttpResponse.rawJson(401, Map.of("code", 401, "message", "请先登录"));
+        }
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("game-textures:" + owner, 60, 60_000)) {
+            return tooMany();
+        }
+        String profileId = firstQuery(request, "profileId");
+        String name = firstQuery(request, "name");
+        if (profileId == null && name == null) {
+            return PluginHttpResponse.ok(appService.myGameTextureViews(owner));
+        }
+        var player = appService.findPlayerByUuidOrName(profileId, name);
+        if (player.isEmpty()) {
+            return PluginHttpResponse.rawJson(404, Map.of("code", 404, "message", "角色不存在"));
+        }
+        if (!owner.equals(player.get().ownerId())) {
+            return PluginHttpResponse.rawJson(403, Map.of("code", 403, "message", "只能查看自己的角色"));
+        }
+        return PluginHttpResponse.ok(appService.gameTextureView(player.get()));
+    }
+
+    public PluginHttpResponse retryMyGameTexture(PluginHttpRequest request) {
+        if (request.principal().userId() == null) {
+            return PluginHttpResponse.rawJson(401, Map.of("code", 401, "message", "请先登录"));
+        }
+        String owner = ownerId(request);
+        if (!limiter.tryAcquire("game-textures-retry:" + owner, 5, 600_000)) {
+            return tooMany();
+        }
+        var player = appService.findPlayerByUuidOrName(firstQuery(request, "profileId"), firstQuery(request, "name"));
+        if (player.isEmpty()) {
+            return PluginHttpResponse.rawJson(404, Map.of("code", 404, "message", "角色不存在"));
+        }
+        if (!owner.equals(player.get().ownerId())) {
+            return PluginHttpResponse.rawJson(403, Map.of("code", 403, "message", "只能管理自己的角色"));
+        }
+        return guarded(() -> PluginHttpResponse.ok(appService.retryGameTexture(player.get())));
+    }
+
     public PluginHttpResponse gameTextureStatus() {
         return PluginHttpResponse.ok(appService.gameTextureStatus());
     }

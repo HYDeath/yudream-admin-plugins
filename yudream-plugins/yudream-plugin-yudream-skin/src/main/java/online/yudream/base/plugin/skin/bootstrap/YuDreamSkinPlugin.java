@@ -257,6 +257,7 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
             }
         });
         signer.start();
+        appService.bindPremiumNameLookup(new online.yudream.base.plugin.skin.infrastructure.official.MojangNameLookup());
         context.onDispose(signer::shutdown);
         context.exposeService(PluginSkinService.class, appService);
         YuDreamSkinHttpFacade http = new YuDreamSkinHttpFacade(appService, context.framework());

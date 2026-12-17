@@ -118,4 +118,14 @@ public class YuDreamSkinUserController {
     public PluginHttpResponse refreshMyOfficialSkin(PluginHttpRequest request) {
         return http.refreshMyOfficialSkin(request);
     }
+
+    @PluginHttpEndpoint(method = "GET", path = "/me/game-textures", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse myGameTextures(PluginHttpRequest request) {
+        return http.myGameTextures(request);
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/me/game-textures/retry", permission = YuDreamSkinPlugin.USER_PERMISSION)
+    public PluginHttpResponse retryMyGameTexture(PluginHttpRequest request) {
+        return http.retryMyGameTexture(request);
+    }
 }
