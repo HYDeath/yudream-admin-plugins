@@ -35,7 +35,7 @@ public final class ServerListThemeBlockProvider implements PluginThemeBlockProvi
 
     @Override
     public Object data(PluginThemeBlockContext ctx) {
-        List<MinecraftServerDTO> servers = appService.listServers(false, false);
+        List<MinecraftServerDTO> servers = appService.listServers(false, false).stream().map(MinecraftServerDTO::publicLinesOnly).toList();
         int limit = ctx.limit() <= 0 ? servers.size() : Math.min(ctx.limit(), servers.size());
         List<Map<String, Object>> views = servers.stream().limit(limit).map(this::view).toList();
         Map<String, Object> data = new LinkedHashMap<>();

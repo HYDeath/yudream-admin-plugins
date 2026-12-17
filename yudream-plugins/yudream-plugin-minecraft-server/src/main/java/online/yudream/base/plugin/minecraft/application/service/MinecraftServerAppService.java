@@ -1412,7 +1412,8 @@ public class MinecraftServerAppService implements PluginMinecraftService {
         return endpoints.stream()
                 .map(item -> new MinecraftServerEndpoint(item.id(), item.name(), item.host(), item.port() == null ? 0 : item.port(),
                         MinecraftEdition.of(item.edition()), Boolean.TRUE.equals(item.primaryLine()),
-                        item.enabled() == null || item.enabled(), item.sort() == null ? 0 : item.sort()))
+                        item.enabled() == null || item.enabled(), item.sort() == null ? 0 : item.sort(),
+                        item.publicLine() == null || item.publicLine()))
                 .toList();
     }
 

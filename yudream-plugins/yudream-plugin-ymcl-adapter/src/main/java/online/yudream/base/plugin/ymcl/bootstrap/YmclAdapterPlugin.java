@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.26.7";
+	public static final String VERSION = "0.27.0";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -296,6 +296,8 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         context.registerHttpController(new YmclCustomPagesController(documents, eventBus, aggregator));
         context.registerHttpController(new YmclEventsController(eventBus, distributionAccess));
         var serversController = new YmclMipController(aggregator, documents, eventBus, p2pLink, distributionAccess);
+        // 非公开（备用）线路只给入服审核已批准的玩家；registration-review 不可用时失效关闭（只见公开线路）
+        serversController.allLines(principal -> online.yudream.base.plugin.ymcl.interfaces.controller.YmclLineAccessGate.allLines(context, principal));
         context.registerHttpController(serversController);
         var ftpChannels = new online.yudream.base.plugin.ymcl.interfaces.controller.FtpChannelsController(context.secrets());
         context.registerHttpController(ftpChannels);

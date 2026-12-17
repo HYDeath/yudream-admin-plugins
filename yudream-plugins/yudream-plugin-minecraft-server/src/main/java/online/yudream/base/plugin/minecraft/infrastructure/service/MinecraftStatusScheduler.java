@@ -27,7 +27,9 @@ public class MinecraftStatusScheduler implements AutoCloseable {
             thread.setDaemon(true);
             return thread;
         });
-        executor.scheduleWithFixedDelay(this::refreshSafely, INITIAL_DELAY_SECONDS, REFRESH_INTERVAL_MINUTES, TimeUnit.MINUTES);
+        // 单位统一用秒：此前首参也按 MINUTES 解释，插件每次（重）加载后要 30 分钟才第一次探测，线路状态长期过期。
+        executor.scheduleWithFixedDelay(this::refreshSafely, INITIAL_DELAY_SECONDS,
+                TimeUnit.MINUTES.toSeconds(REFRESH_INTERVAL_MINUTES), TimeUnit.SECONDS);
     }
 
     @Override
@@ -42,7 +44,8 @@ public class MinecraftStatusScheduler implements AutoCloseable {
     private void refreshSafely() {
         try {
             appService.refreshEnabledServers();
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException | LinkageError ignored) {
+            // 周期任务抛出未捕获异常会被执行器永久取消；任何单次失败都只跳过这一轮
         }
     }
 }

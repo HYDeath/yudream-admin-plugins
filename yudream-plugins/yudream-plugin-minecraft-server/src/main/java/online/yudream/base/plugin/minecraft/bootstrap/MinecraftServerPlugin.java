@@ -273,7 +273,7 @@ public class MinecraftServerPlugin implements YuDreamPlugin {
 
     private void renderServers(PluginCommandContext command, PluginContext context, List<MinecraftServerDTO> servers) {
         java.util.concurrent.atomic.AtomicInteger index = new java.util.concurrent.atomic.AtomicInteger(1);
-        List<Map<String, Object>> serverViews = servers.stream().map(server -> serverView(server, index.getAndIncrement())).toList();
+        List<Map<String, Object>> serverViews = servers.stream().map(server -> serverView(server.publicLinesOnly(), index.getAndIncrement())).toList();
         Map<String, Object> variables = new LinkedHashMap<>();
         variables.put("servers", serverViews);
         variables.put("serverCount", serverViews.size());

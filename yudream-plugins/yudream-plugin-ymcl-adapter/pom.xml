@@ -11,7 +11,7 @@
     </parent>
 
     <artifactId>yudream-plugin-ymcl-adapter</artifactId>
-	<version>0.26.7</version>
+	<version>0.27.0</version>
 
     <build>
         <resources>
@@ -89,6 +89,13 @@
         <dependency>
             <groupId>online.yudream.plugins</groupId>
             <artifactId>yudream-plugin-registration-provision</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 多线路可见性经 registration-review 的 RegistrationReviewApi 判断入服审核结论；provided + softdepend，
+             只在 YmclLineAccess 中按需解析。 -->
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-registration-review</artifactId>
             <scope>provided</scope>
         </dependency>
         <dependency>

@@ -375,6 +375,7 @@ public class MinecraftServerDocumentRepository implements MinecraftServerReposit
         document.put("primaryLine", endpoint.primaryLine());
         document.put("enabled", endpoint.enabled());
         document.put("sort", endpoint.sort());
+        document.put("publicLine", endpoint.publicLine());
         return document;
     }
 
@@ -600,7 +601,8 @@ public class MinecraftServerDocumentRepository implements MinecraftServerReposit
                 MinecraftEdition.of(string(document, "edition")),
                 bool(document, "primaryLine", false),
                 bool(document, "enabled", true),
-                integer(document, "sort", 0)
+                integer(document, "sort", 0),
+                bool(document, "publicLine", true)
         );
     }
 

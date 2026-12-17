@@ -26,8 +26,14 @@ public record MinecraftServerSaveCmd(
             String edition,
             Boolean primaryLine,
             Boolean enabled,
-            Integer sort
+            Integer sort,
+            /** 是否公开：公开线路出现在官网 / 公共服务器列表；非公开线路只下发给已登录且审核通过的玩家（启动器多线路切换）。null = 公开。 */
+            Boolean publicLine
     ) {
+        public Endpoint(String id, String name, String host, Integer port, String edition, Boolean primaryLine,
+                        Boolean enabled, Integer sort) {
+            this(id, name, host, port, edition, primaryLine, enabled, sort, null);
+        }
     }
 
     public record Season(

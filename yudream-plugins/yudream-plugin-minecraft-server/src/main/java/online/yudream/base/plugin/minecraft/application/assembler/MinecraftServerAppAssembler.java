@@ -105,7 +105,7 @@ public class MinecraftServerAppAssembler {
 
     public MinecraftServerDTO.EndpointDTO toDTO(MinecraftServerEndpoint endpoint) {
         return new MinecraftServerDTO.EndpointDTO(endpoint.id(), endpoint.name(), endpoint.host(), endpoint.port(),
-                endpoint.edition().name(), endpoint.primaryLine(), endpoint.enabled(), endpoint.sort());
+                endpoint.edition().name(), endpoint.primaryLine(), endpoint.enabled(), endpoint.sort(), endpoint.publicLine());
     }
 
     public MinecraftServerDTO.SeasonDTO toDTO(MinecraftServerSeason season) {

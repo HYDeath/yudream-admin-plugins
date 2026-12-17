@@ -1,5 +1,6 @@
 package online.yudream.base.plugin.minecraft.interfaces.http;
 
+import online.yudream.base.plugin.minecraft.application.dto.MinecraftServerDTO;
 import online.yudream.base.plugin.minecraft.application.service.MinecraftBridgeListener;
 import online.yudream.base.plugin.minecraft.application.service.MinecraftBridgeService;
 import online.yudream.base.plugin.minecraft.application.service.MinecraftServerAppService;
@@ -50,7 +51,7 @@ public class MinecraftServerHttpFacade {
         boolean refresh = boolQuery(request, "refresh", false);
         boolean closed = boolQuery(request, "closed", false);
         var page = appService.visibleServers(closed, refresh, page(request), size(request), request.principal());
-        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(MinecraftServerDTO::publicLinesOnly).map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse adminList(PluginHttpRequest request) {
@@ -61,18 +62,18 @@ public class MinecraftServerHttpFacade {
 
     public PluginHttpResponse archivedList(PluginHttpRequest request) {
         var page = appService.visibleServers(true, false, page(request), size(request), request.principal());
-        return response(Map.of("records", page.records().stream().map(assembler::toRes).toList(), "total", page.total()));
+        return response(Map.of("records", page.records().stream().map(MinecraftServerDTO::publicLinesOnly).map(assembler::toRes).toList(), "total", page.total()));
     }
 
     public PluginHttpResponse archivedDetail(PluginHttpRequest request) {
         if (!appService.canViewServer(pathSegment(request.path(), 2), request.principal())) return hiddenServer();
-        return response(assembler.toRes(appService.archivedDetail(pathSegment(request.path(), 2), request.principal())));
+        return response(assembler.toRes(appService.archivedDetail(pathSegment(request.path(), 2), request.principal()).publicLinesOnly()));
     }
 
     public PluginHttpResponse userDetail(PluginHttpRequest request) {
         if (!appService.canViewServer(pathSegment(request.path(), 1), request.principal())) return hiddenServer();
         boolean closed = boolQuery(request, "closed", false);
-        return response(assembler.toRes(closed ? appService.archivedDetail(pathSegment(request.path(), 1), request.principal()) : appService.userDetail(pathSegment(request.path(), 1), boolQuery(request, "refresh", false), request.principal())));
+        return response(assembler.toRes((closed ? appService.archivedDetail(pathSegment(request.path(), 1), request.principal()) : appService.userDetail(pathSegment(request.path(), 1), boolQuery(request, "refresh", false), request.principal())).publicLinesOnly()));
     }
 
     public PluginHttpResponse adminDetail(PluginHttpRequest request) {

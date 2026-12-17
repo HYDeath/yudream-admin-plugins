@@ -52,6 +52,15 @@ public class YmclMipController {
         this.p2p = p2p;
     }
 
+    /** 谁能看到非公开线路；默认只有发布管理员（失效关闭），插件启动时接入入服审核结论。 */
+    private java.util.function.Predicate<online.yudream.base.plugin.spi.system.security.PluginPrincipal> allLines =
+            principal -> principal != null && principal.userId() != null
+                    && principal.hasPermission(YmclAdapterPlugin.PUBLISH_PERMISSION);
+
+    public void allLines(java.util.function.Predicate<online.yudream.base.plugin.spi.system.security.PluginPrincipal> rule) {
+        if (rule != null) this.allLines = rule;
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/mip/api/servers",
             permission = YmclAdapterPlugin.VIEW_PERMISSION)
     public PluginHttpResponse servers(PluginHttpRequest request) {
@@ -65,16 +74,42 @@ public class YmclMipController {
 
     private PluginHttpResponse servers(PluginHttpRequest request, boolean admin) {
         List<Map<String, Object>> visible = new ArrayList<>();
+        boolean everyLine = admin || allLines.test(request.principal());
         for (var view : access.serverViews()) {
             if (Boolean.FALSE.equals(view.get("enabled"))) continue;
             String id = String.valueOf(view.get("serverId"));
-            if (admin || access.serverVisible(id, request.principal())) appendServer(visible, view, admin);
+            if (admin || access.serverVisible(id, request.principal())) appendServer(visible, lines(view, everyLine), admin);
         }
         int page = Math.max(1, YmclDataController.intParam(request, "page", 1));
         int size = Math.max(1, Math.min(200, YmclDataController.intParam(request, "size", 20)));
         List<Map<String, Object>> records = admin ? visible.stream().skip((long) (page - 1) * size).limit(size).toList() : visible;
         return new PluginHttpResponse(200, Map.of("Cache-Control", "private, no-store", "Vary", "Authorization, Cookie"),
                 "application/json", Map.of("servers", records, "total", visible.size()), admin);
+    }
+
+    /**
+     * 多线路过滤：everyLine=false（未登录 / 未审核）时去掉 public=false 的线路；priority 按过滤后的顺序重排，
+     * mcAddress（旧启动器只认它）改为第一条可见线路。线路缺 public 字段（旧版 minecraft-server）视为公开。
+     */
+    static Map<String, Object> lines(Map<String, Object> view, boolean everyLine) {
+        if (!(view.get("endpoints") instanceof List<?> endpoints)) {
+            return view;
+        }
+        List<Map<String, Object>> kept = new ArrayList<>();
+        for (Object endpoint : endpoints) {
+            if (!(endpoint instanceof Map<?, ?> line)) continue;
+            if (!everyLine && Boolean.FALSE.equals(line.get("public"))) continue;
+            Map<String, Object> copy = new LinkedHashMap<>();
+            line.forEach((key, value) -> copy.put(String.valueOf(key), value));
+            if (copy.containsKey("priority")) copy.put("priority", kept.size());
+            kept.add(copy);
+        }
+        Map<String, Object> filtered = new LinkedHashMap<>(view);
+        filtered.put("endpoints", kept);
+        if (kept.size() != endpoints.size()) {
+            filtered.put("mcAddress", kept.isEmpty() ? null : kept.getFirst().get("address"));
+        }
+        return filtered;
     }
 
     private void appendServer(List<Map<String, Object>> servers, Object item, boolean admin) {

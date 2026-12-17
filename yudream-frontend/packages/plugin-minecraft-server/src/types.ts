@@ -7,6 +7,8 @@ export interface MinecraftEndpoint {
   primaryLine: boolean
   enabled: boolean
   sort: number
+  /** 公开线路出现在官网与公共服务器列表；关闭后只下发给审核通过的玩家（启动器多线路自动切换）。缺省为公开。 */
+  publicLine?: boolean
 }
 
 export interface MinecraftSeason {

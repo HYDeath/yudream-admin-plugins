@@ -13,8 +13,15 @@ public record MinecraftServerEndpoint(
         MinecraftEdition edition,
         boolean primaryLine,
         boolean enabled,
-        int sort
+        int sort,
+        boolean publicLine
 ) {
+    /** 旧调用方（无公开标记）：默认公开，与多线路前的行为一致。 */
+    public MinecraftServerEndpoint(String id, String name, String host, int port, MinecraftEdition edition,
+                                   boolean primaryLine, boolean enabled, int sort) {
+        this(id, name, host, port, edition, primaryLine, enabled, sort, true);
+    }
+
 
     public MinecraftServerEndpoint {
         MinecraftEdition resolvedEdition = edition == null ? MinecraftEdition.JAVA : edition;

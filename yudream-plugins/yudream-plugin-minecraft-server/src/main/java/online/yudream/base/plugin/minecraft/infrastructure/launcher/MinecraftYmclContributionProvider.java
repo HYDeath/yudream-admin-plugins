@@ -121,7 +121,7 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
             view.put("name", dto.name());
             view.put("mcAddress", primaryAddress(dto));
             view.put("status", statusView(dto));
-            view.put("endpoints", endpointViews(dto));
+            view.put("endpoints", lineViews(dto, System.currentTimeMillis()));
             var season = dto.currentSeason();
             if (season != null) {
                 view.put("currentSeason", Map.of(
@@ -152,6 +152,7 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
         MinecraftPageDTO<MinecraftServerDTO> result = appService.visibleServers(false, true, page, pageSize,
                 new online.yudream.base.plugin.spi.system.security.PluginPrincipal(context.userId(), context.permissions()));
         List<Map<String, Object>> records = result.records().stream()
+                .map(MinecraftServerDTO::publicLinesOnly)
                 .map(MinecraftYmclContributionProvider::toCard)
                 .toList();
 
@@ -264,6 +265,53 @@ public class MinecraftYmclContributionProvider implements YmclContributionProvid
                     return view;
                 })
                 .toList();
+    }
+
+    /** 状态超过 3 个检测周期（每分钟一次）未更新视为未知。 */
+    static final long HEALTH_STALE_MILLIS = 3 * 60_000L;
+
+    /**
+     * YMCL MIP 多线路视图：全部启用线路按故障切换顺序（主线路优先，再按排序）输出，
+     * 带 public 标记与服务器侧探测结果；ymcl-adapter 按调用方过滤（未审核 / 未登录只见公开线路）。
+     */
+    static List<Map<String, Object>> lineViews(MinecraftServerDTO dto, long now) {
+        if (dto.endpoints() == null || dto.endpoints().isEmpty()) {
+            return List.of();
+        }
+        Map<String, MinecraftEndpointStatusDTO> statuses = new java.util.HashMap<>();
+        if (dto.status() != null && dto.status().endpoints() != null) {
+            for (MinecraftEndpointStatusDTO status : dto.status().endpoints()) {
+                statuses.put(status.endpointId(), status);
+            }
+        }
+        List<MinecraftServerDTO.EndpointDTO> ordered = dto.endpoints().stream()
+                .filter(MinecraftServerDTO.EndpointDTO::enabled)
+                .sorted((left, right) -> {
+                    if (left.primaryLine() != right.primaryLine()) {
+                        return left.primaryLine() ? -1 : 1;
+                    }
+                    return Integer.compare(left.sort(), right.sort());
+                })
+                .toList();
+        List<Map<String, Object>> views = new ArrayList<>();
+        for (int index = 0; index < ordered.size(); index++) {
+            MinecraftServerDTO.EndpointDTO endpoint = ordered.get(index);
+            MinecraftEndpointStatusDTO status = statuses.get(endpoint.id());
+            boolean fresh = status != null && status.checkedAt() > 0 && now - status.checkedAt() <= HEALTH_STALE_MILLIS;
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("id", endpoint.id());
+            view.put("name", endpoint.name());
+            view.put("address", endpoint.address());
+            view.put("edition", String.valueOf(endpoint.edition()));
+            view.put("primary", endpoint.primaryLine());
+            view.put("public", endpoint.publicLine());
+            view.put("priority", index);
+            view.put("health", !fresh ? "unknown" : "ONLINE".equalsIgnoreCase(status.status()) ? "up" : "down");
+            view.put("checkedAt", status == null || status.checkedAt() <= 0 ? null : status.checkedAt());
+            view.put("ping", fresh && "ONLINE".equalsIgnoreCase(status.status()) ? status.ping() : null);
+            views.add(view);
+        }
+        return views;
     }
 
     private static Map<String, Object> action(

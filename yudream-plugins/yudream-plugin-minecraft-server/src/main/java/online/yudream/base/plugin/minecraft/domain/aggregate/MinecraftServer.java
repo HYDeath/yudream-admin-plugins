@@ -97,7 +97,7 @@ public record MinecraftServer(
         MinecraftServerEndpoint first = items.get(0);
         return items.stream()
                 .map(item -> item.id().equals(first.id())
-                        ? new MinecraftServerEndpoint(item.id(), item.name(), item.host(), item.port(), item.edition(), true, item.enabled(), item.sort())
+                        ? new MinecraftServerEndpoint(item.id(), item.name(), item.host(), item.port(), item.edition(), true, item.enabled(), item.sort(), item.publicLine())
                         : item)
                 .toList();
     }

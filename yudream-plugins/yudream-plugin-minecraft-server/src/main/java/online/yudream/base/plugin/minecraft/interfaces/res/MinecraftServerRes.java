@@ -50,8 +50,13 @@ public record MinecraftServerRes(
             String edition,
             boolean primaryLine,
             boolean enabled,
-            int sort
+            int sort,
+            boolean publicLine
     ) {
+        public EndpointRes(String id, String name, String host, int port, String edition, boolean primaryLine,
+                           boolean enabled, int sort) {
+            this(id, name, host, port, edition, primaryLine, enabled, sort, true);
+        }
     }
 
     public record SeasonRes(

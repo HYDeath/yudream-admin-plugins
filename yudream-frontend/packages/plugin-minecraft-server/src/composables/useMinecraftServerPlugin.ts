@@ -220,6 +220,7 @@ export function useMinecraftServerPlugin(sdk: YuDreamPluginSdk) {
     serverForm.endpoints = server.endpoints.map(endpoint => ({
       ...endpoint,
       port: endpoint.port && Number(endpoint.port) > 0 ? endpoint.port : undefined,
+      publicLine: endpoint.publicLine !== false,
     }))
     serverForm.seasons = server.seasons.map(season => ({
       ...season,
@@ -1039,6 +1040,7 @@ function blankEndpoint(sort = 0): MinecraftEndpoint {
     primaryLine: sort === 0,
     enabled: true,
     sort,
+    publicLine: true,
   }
 }
 

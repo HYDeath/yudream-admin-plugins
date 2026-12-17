@@ -233,7 +233,7 @@ public class MinecraftServerWebAssembler {
 
     private MinecraftServerSaveCmd.Endpoint toCmd(MinecraftServerSaveRequest.Endpoint request) {
         return new MinecraftServerSaveCmd.Endpoint(request.id(), request.name(), request.host(), request.port(),
-                request.edition(), request.primaryLine(), request.enabled(), request.sort());
+                request.edition(), request.primaryLine(), request.enabled(), request.sort(), request.publicLine());
     }
 
     private MinecraftServerSaveCmd.Season toCmd(MinecraftServerSaveRequest.Season request) {
@@ -254,7 +254,7 @@ public class MinecraftServerWebAssembler {
 
     private MinecraftServerRes.EndpointRes toRes(MinecraftServerDTO.EndpointDTO dto) {
         return new MinecraftServerRes.EndpointRes(dto.id(), dto.name(), dto.host(), dto.port(), dto.edition(),
-                dto.primaryLine(), dto.enabled(), dto.sort());
+                dto.primaryLine(), dto.enabled(), dto.sort(), dto.publicLine());
     }
 
     private MinecraftServerRes.SeasonRes toRes(MinecraftServerDTO.SeasonDTO dto) {
