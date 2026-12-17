@@ -23,12 +23,22 @@ public final class YmclHomeMediaService {
 			"mp3", "audio/mpeg", "ogg", "audio/ogg", "wav", "audio/wav",
 			"mp4", "video/mp4", "webm", "video/webm");
 	private final PluginFileStore files;
+	private final YmclVideoNormalizer videos;
 
 	public YmclHomeMediaService(PluginFileStore files) {
-		this.files = files;
+		this(files, new YmclVideoNormalizer());
 	}
 
-	public record Upload(String url, String name, long size, String contentType) {}
+	public YmclHomeMediaService(PluginFileStore files, YmclVideoNormalizer videos) {
+		this.files = files;
+		this.videos = videos;
+	}
+
+	/**
+	 * 上传结果。视频上传会先规整：{@code transcoded} 表示已按固定参数转码（2 秒一个关键帧的 H.264 Main MP4），
+	 * {@code warning} 为需要提示管理员的中文说明（如关键帧过稀但服务器无 ffmpeg），没有则为 null。
+	 */
+	public record Upload(String url, String name, long size, String contentType, boolean transcoded, String warning) {}
 	private record Format(String extension, String contentType, int limit) {}
 
 	/** 保留已发布的 JSON 上传契约，供尚未刷新的管理页面使用。 */
@@ -96,6 +106,17 @@ public final class YmclHomeMediaService {
 			default -> false;
 		};
 		if (!matches) throw new IllegalArgumentException("文件内容与所选媒体格式不符");
+		boolean transcoded = false;
+		String warning = null;
+		if (format.contentType().startsWith("video/")) {
+			YmclVideoNormalizer.Result result = videos.normalize(bytes, format.extension());
+			bytes = result.bytes();
+			transcoded = result.transcoded();
+			warning = result.warning();
+			if (!result.extension().equals(format.extension())) {
+				format = new Format(result.extension(), TYPES.get(result.extension()), format.limit());
+			}
+		}
 		String key;
 		try {
 			key = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)) + "." + format.extension();
@@ -103,7 +124,8 @@ public final class YmclHomeMediaService {
 			throw new IllegalStateException(error);
 		}
 		files.put("home-media/" + key, new ByteArrayInputStream(bytes), bytes.length, format.contentType());
-		return new Upload("/api/plugins/ymcl-adapter/v1/home/media/" + key, name, bytes.length, format.contentType());
+		return new Upload("/api/plugins/ymcl-adapter/v1/home/media/" + key, name, bytes.length, format.contentType(),
+				transcoded, warning);
 	}
 
 	public PluginStoredFile find(String key) {

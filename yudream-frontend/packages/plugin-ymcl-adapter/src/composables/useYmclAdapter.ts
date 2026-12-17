@@ -293,6 +293,8 @@ export function useYmclAdapter(sdk: YuDreamPluginSdk) {
     homeUploading.value++
     try {
       const uploaded = await api.uploadHomeMedia(kind, file)
+      if (uploaded.warning) toast.info(uploaded.warning)
+      else if (uploaded.transcoded) toast.success('视频已自动转码为每 2 秒一个关键帧的 MP4，避免播放花屏')
       return toPublicAbsoluteUrl(uploaded.url)
     }
     catch (error) {

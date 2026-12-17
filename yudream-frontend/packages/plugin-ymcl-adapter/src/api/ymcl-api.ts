@@ -103,7 +103,7 @@ export function createYmclApi(sdk: YuDreamPluginSdk) {
       const form = new FormData()
       form.append('kind', kind)
       form.append('file', file)
-      return sdk.http.post<{ url: string, name: string, size: number, contentType: string }>(
+      return sdk.http.post<{ url: string, name: string, size: number, contentType: string, transcoded?: boolean, warning?: string | null }>(
         '/v1/admin/home/media', form,
       )
     },
