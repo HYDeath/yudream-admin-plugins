@@ -198,6 +198,7 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
     public static final String VIEW_PERMISSION = "plugin:yudream-skin:view";
     public static final String USER_PERMISSION = "plugin:yudream-skin:user";
     public static final String MANAGE_PERMISSION = "plugin:yudream-skin:manage";
+    static final String MINESKIN_KEY_SECRET = "mineskin:api-key";
     private volatile YuDreamSkinAppService appService;
 
     @Override
@@ -230,6 +231,33 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
                 new online.yudream.base.plugin.skin.infrastructure.official.PremiumSkinResolver(repository);
         appService.bindPremiumSkinResolver(premiumSkins);
         context.onDispose(premiumSkins::shutdown);
+        // 游戏端签名材质：皮肤库 PNG 经 MineSkin 换成 Mojang 签名 textures，原版客户端也能看到（API Key 可选，存密钥库）
+        java.util.function.Supplier<String> mineSkinKey = () -> {
+            try {
+                return context.secrets().get(MINESKIN_KEY_SECRET)
+                        .map(bytes -> new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).orElse(null);
+            } catch (RuntimeException unsupported) {
+                return null;
+            }
+        };
+        online.yudream.base.plugin.skin.infrastructure.mineskin.GameTextureSigner signer =
+                new online.yudream.base.plugin.skin.infrastructure.mineskin.GameTextureSigner(repository,
+                        new online.yudream.base.plugin.skin.infrastructure.mineskin.MineSkinClient(), mineSkinKey,
+                        System::currentTimeMillis);
+        appService.bindGameTextureSigner(signer, key -> {
+            if (key.isBlank()) {
+                context.secrets().delete(MINESKIN_KEY_SECRET);
+            } else {
+                context.secrets().put(MINESKIN_KEY_SECRET, key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        });
+        repository.onSaved(player -> appService.enqueueGameTexture(player, true), texture -> {
+            if ("skin".equalsIgnoreCase(texture.type())) {
+                signer.enqueue(texture.hash(), texture.model(), false);
+            }
+        });
+        signer.start();
+        context.onDispose(signer::shutdown);
         context.exposeService(PluginSkinService.class, appService);
         YuDreamSkinHttpFacade http = new YuDreamSkinHttpFacade(appService, context.framework());
         context.registerHttpController(new YuDreamSkinPublicController(http));
@@ -287,6 +315,15 @@ public class YuDreamSkinPlugin implements YuDreamPlugin {
                         "Premium skin refresh failed ({0}); next run will retry", failure.getClass().getSimpleName());
             }
         }, 3, 60, java.util.concurrent.TimeUnit.MINUTES);
+        // 签名材质巡检：启动 1 分钟后、此后每 30 分钟把各角色当前所选皮肤库材质补进队列（已转换的跳过）
+        officialSync.scheduleWithFixedDelay(() -> {
+            try {
+                appService.enqueueAllGameTextures();
+            } catch (RuntimeException failure) {
+                System.getLogger(YuDreamSkinPlugin.class.getName()).log(System.Logger.Level.WARNING,
+                        "Game texture sweep failed ({0})", failure.getClass().getSimpleName());
+            }
+        }, 1, 30, java.util.concurrent.TimeUnit.MINUTES);
         context.onDispose(officialSync::shutdownNow);
     }
 

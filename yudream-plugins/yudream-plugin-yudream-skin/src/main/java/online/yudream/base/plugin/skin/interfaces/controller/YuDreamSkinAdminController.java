@@ -113,4 +113,14 @@ public class YuDreamSkinAdminController {
     public PluginHttpResponse linkPremium(PluginHttpRequest request) {
         return http.adminLinkPremium(request);
     }
+
+    @PluginHttpEndpoint(method = "GET", path = "/admin/game-textures/status", permission = YuDreamSkinPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse gameTextureStatus() {
+        return http.gameTextureStatus();
+    }
+
+    @PluginHttpEndpoint(method = "PUT", path = "/admin/game-textures/mineskin-key", permission = YuDreamSkinPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse saveMineSkinKey(PluginHttpRequest request) {
+        return http.saveMineSkinKey(request);
+    }
 }

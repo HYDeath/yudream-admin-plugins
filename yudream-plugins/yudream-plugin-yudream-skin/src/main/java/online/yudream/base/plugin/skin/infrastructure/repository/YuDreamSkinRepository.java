@@ -28,6 +28,8 @@ public class YuDreamSkinRepository {
     private static final String OPTIONS = "options";
     private static final String PREFS = "skin_prefs";
     private static final String OFFICIAL_TEXTURES = "official_textures";
+    /** 游戏端签名材质缓存（MineSkin 转换结果），主键 = 材质 SHA-256 + "_" + classic|slim。 */
+    private static final String GAME_TEXTURES = "game_textures";
     private static final String OPTION_MAX_PLAYERS = "maxPlayersPerUser";
     private static final String OPTION_PUBLIC_UPLOAD = "allowPublicUpload";
     private static final String OPTION_SITE_NOTICE = "siteNotice";
@@ -65,8 +67,31 @@ public class YuDreamSkinRepository {
         return documents.count(USERS);
     }
 
+    private volatile java.util.function.Consumer<SkinPlayer> playerSaved = ignored -> { };
+    private volatile java.util.function.Consumer<SkinTexture> textureSaved = ignored -> { };
+
+    /** 保存后的通知（游戏端签名材质排队等）；监听器异常不影响保存。 */
+    public void onSaved(java.util.function.Consumer<SkinPlayer> players, java.util.function.Consumer<SkinTexture> textures) {
+        this.playerSaved = players == null ? ignored -> { } : players;
+        this.textureSaved = textures == null ? ignored -> { } : textures;
+    }
+
     public SkinPlayer savePlayer(SkinPlayer player) {
-        return toPlayer(documents.save(PLAYERS, normalizeUuid(player.uuid()), playerDocument(player)));
+        SkinPlayer saved = toPlayer(documents.save(PLAYERS, normalizeUuid(player.uuid()), playerDocument(player)));
+        try {
+            playerSaved.accept(saved);
+        } catch (RuntimeException ignored) {
+            // 通知失败不影响角色保存
+        }
+        return saved;
+    }
+
+    public Optional<Map<String, Object>> findGameTexture(String id) {
+        return documents.findById(GAME_TEXTURES, id);
+    }
+
+    public void saveGameTexture(String id, Map<String, Object> document) {
+        documents.save(GAME_TEXTURES, id, document);
     }
 
     public Optional<SkinPlayer> findPlayerByUuid(String uuid) {
@@ -98,7 +123,13 @@ public class YuDreamSkinRepository {
     }
 
     public SkinTexture saveTexture(SkinTexture texture) {
-        return toTexture(documents.save(TEXTURES, texture.hash(), textureDocument(texture)));
+        SkinTexture saved = toTexture(documents.save(TEXTURES, texture.hash(), textureDocument(texture)));
+        try {
+            textureSaved.accept(saved);
+        } catch (RuntimeException ignored) {
+            // 通知失败不影响材质保存
+        }
+        return saved;
     }
 
     public Optional<SkinTexture> findTextureByHash(String hash) {

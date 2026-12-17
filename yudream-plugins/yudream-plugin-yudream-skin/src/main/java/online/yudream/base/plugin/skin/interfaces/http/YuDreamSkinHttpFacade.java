@@ -569,6 +569,24 @@ public class YuDreamSkinHttpFacade {
         }
     }
 
+    public PluginHttpResponse gameTextures(PluginHttpRequest request) {
+        String uuid = lastPathSegment(request.path());
+        if (online.yudream.base.plugin.skin.infrastructure.official.PremiumSkinResolver.normalize(uuid) == null) {
+            return PluginHttpResponse.rawJson(400, Map.of("message", "invalid_uuid"));
+        }
+        return PluginHttpResponse.rawJson(200, appService.gameTextures(uuid));
+    }
+
+    public PluginHttpResponse gameTextureStatus() {
+        return PluginHttpResponse.ok(appService.gameTextureStatus());
+    }
+
+    public PluginHttpResponse saveMineSkinKey(PluginHttpRequest request) {
+        Map<?, ?> body = JsonSupport.read(request.body(), Map.class);
+        Object key = body == null ? null : body.get("apiKey");
+        return PluginHttpResponse.ok(appService.setMineSkinKey(key == null ? "" : String.valueOf(key)));
+    }
+
     private int page(PluginHttpRequest request) {
         return intQuery(request, "page", 1);
     }

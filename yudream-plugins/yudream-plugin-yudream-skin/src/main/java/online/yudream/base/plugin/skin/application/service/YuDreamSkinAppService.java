@@ -61,6 +61,120 @@ public class YuDreamSkinAppService implements PluginSkinService {
     private volatile GalleryIndex galleryIndex;
     private static final long GALLERY_TTL_MS = 60_000;
 
+    private volatile online.yudream.base.plugin.skin.infrastructure.mineskin.GameTextureSigner gameTextureSigner;
+    private volatile java.util.function.Consumer<String> mineSkinKeyWriter;
+
+    public void bindGameTextureSigner(online.yudream.base.plugin.skin.infrastructure.mineskin.GameTextureSigner signer,
+                                      java.util.function.Consumer<String> keyWriter) {
+        this.gameTextureSigner = signer;
+        this.mineSkinKeyWriter = keyWriter;
+    }
+
+    /** 角色选用的皮肤库材质排进签名队列（选用 = 插队）。 */
+    public void enqueueGameTexture(SkinPlayer player, boolean priority) {
+        var signer = gameTextureSigner;
+        if (signer == null || player == null || player.skinHash() == null) {
+            return;
+        }
+        repository.findTextureByHash(player.skinHash())
+                .filter(texture -> "skin".equalsIgnoreCase(texture.type()))
+                .ifPresent(texture -> signer.enqueue(texture.hash(), texture.model(), priority));
+    }
+
+    /** 定时巡检：所有角色当前选用的皮肤库材质（排队尾，已转换 / 退避中的跳过）。 */
+    public int enqueueAllGameTextures() {
+        if (gameTextureSigner == null) {
+            return 0;
+        }
+        int seen = 0;
+        for (int page = 1; page <= 500; page++) {
+            List<SkinPlayer> batch = repository.listPlayers(page, 200);
+            batch.forEach(player -> enqueueGameTexture(player, false));
+            seen += batch.size();
+            if (batch.size() < 200) {
+                break;
+            }
+        }
+        return seen;
+    }
+
+    /**
+     * 游戏端（YGLogin）取角色的进服皮肤：
+     * source=library → 皮肤库所选材质，state=ready 时带 Mojang 签名的 value/signature（原版客户端可见）；
+     * source=official → 跟随正版，带 premiumUuid，由游戏端按 UUID 向 Mojang 取签名材质；
+     * source=none → 未选皮肤（有 premiumUuid 时仍可用正版）。
+     */
+    public Map<String, Object> gameTextures(String uuid) {
+        Map<String, Object> view = new java.util.LinkedHashMap<>();
+        String normalized = PremiumSkinResolver.normalize(uuid);
+        SkinPlayer player = normalized == null ? null : repository.findPlayerByUuid(normalized).orElse(null);
+        if (player == null) {
+            view.put("found", false);
+            view.put("source", "none");
+            return view;
+        }
+        view.put("found", true);
+        view.put("uuid", normalized);
+        view.put("name", player.name());
+        SkinPreference preference = repository.findPreference(player.uuid()).orElse(null);
+        String premium = premiumUuidOf(player, preference);
+        boolean library = preference != null && SkinPreference.SOURCE_LIBRARY.equals(preference.skinSource());
+        if (premium != null) {
+            view.put("premiumUuid", premium);
+        }
+        if (premium != null && !library) {
+            view.put("source", SkinPreference.SOURCE_OFFICIAL);
+            return view;
+        }
+        SkinTexture skin = player.skinHash() == null ? null
+                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+        if (skin == null) {
+            view.put("source", "none");
+            return view;
+        }
+        view.put("source", SkinPreference.SOURCE_LIBRARY);
+        view.put("hash", skin.hash());
+        view.put("model", "slim".equalsIgnoreCase(skin.model()) ? "slim" : "default");
+        var signer = gameTextureSigner;
+        if (signer == null) {
+            view.put("state", "disabled");
+            return view;
+        }
+        var signed = signer.signed(skin.hash(), skin.model());
+        if (signed.isPresent()) {
+            view.put("state", "ready");
+            view.put("value", signed.get().value());
+            view.put("signature", signed.get().signature());
+        } else {
+            view.put("state", signer.state(skin.hash(), skin.model()));
+        }
+        return view;
+    }
+
+    public Map<String, Object> gameTextureStatus() {
+        var signer = gameTextureSigner;
+        if (signer == null) {
+            return Map.of("enabled", false);
+        }
+        Map<String, Object> view = new java.util.LinkedHashMap<>(signer.status());
+        view.put("enabled", true);
+        return view;
+    }
+
+    /** 设置 / 清除 MineSkin API Key（只存密钥库，不回显）。 */
+    public Map<String, Object> setMineSkinKey(String key) {
+        var writer = mineSkinKeyWriter;
+        if (writer == null) {
+            throw new IllegalStateException("游戏端签名材质未启用");
+        }
+        String trimmed = key == null ? "" : key.trim();
+        if (trimmed.length() > 256 || !trimmed.matches("[A-Za-z0-9._\\-]*")) {
+            throw new IllegalArgumentException("MineSkin API Key 格式不正确");
+        }
+        writer.accept(trimmed);
+        return gameTextureStatus();
+    }
+
     public void bindPremiumSkinResolver(PremiumSkinResolver resolver) {
         this.premiumSkins = resolver;
     }

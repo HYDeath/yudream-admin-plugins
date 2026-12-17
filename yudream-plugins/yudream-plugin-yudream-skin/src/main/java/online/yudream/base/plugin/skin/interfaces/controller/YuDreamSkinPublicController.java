@@ -34,6 +34,12 @@ public class YuDreamSkinPublicController {
         return http.textureRender(request);
     }
 
+    /** 游戏端进服皮肤（YGLogin）：公开只读，签名材质本身即公开数据。 */
+    @PluginHttpEndpoint(method = "GET", path = "/game-textures/{uuid}", wrapResult = false)
+    public PluginHttpResponse gameTextures(PluginHttpRequest request) {
+        return http.gameTextures(request);
+    }
+
     @PluginHttpEndpoint(method = "GET", path = "/csl/{name}", wrapResult = false)
     public PluginHttpResponse customSkinProfile(PluginHttpRequest request) {
         return http.customSkinProfile(request);
