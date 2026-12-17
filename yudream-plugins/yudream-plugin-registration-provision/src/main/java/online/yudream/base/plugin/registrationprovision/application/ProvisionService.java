@@ -306,6 +306,19 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         lockGameLogin(owner, playerUuid, true, "qq-group-leave");
     }
 
+    @Override
+    public boolean gameLoginLocked(String profileUuid) {
+        if (profileUuid == null) return false;
+        String uuid = profileUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!uuid.matches("[0-9a-f]{32}")) return false;
+        if (repository.findLock(uuid).isPresent()) return true;
+        var profile = context.service("yudream-skin", PluginSkinService.class).flatMap(skin -> skin.findProfileByUuid(uuid));
+        if (profile.isEmpty()) return false;
+        var record = repository.find(profile.get().ownerId()).orElse(Map.of());
+        return Boolean.TRUE.equals(record.get("gameLoginLocked"))
+                && uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""));
+    }
+
     /** 停用前快照存入 provision_game_locks（同一事务提交前写入，写入失败则不停用）；主号另把落地记录标记为已停用。 */
     private void lockGameLogin(String owner, String playerUuid, boolean includePrimary, String reason) {
         var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();

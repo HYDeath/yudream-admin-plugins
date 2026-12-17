@@ -11,7 +11,7 @@
     </parent>
 
     <artifactId>yudream-plugin-ymcl-adapter</artifactId>
-	<version>0.27.0</version>
+	<version>0.27.1</version>
 
     <build>
         <resources>
@@ -96,6 +96,13 @@
         <dependency>
             <groupId>online.yudream.plugins</groupId>
             <artifactId>yudream-plugin-registration-review</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <!-- 正版登录查询经 account-identity 的 AccountIdentityApi 按官方 UUID 找站点账号；provided + softdepend，
+             只在 YmclOfficialAccounts 中按需解析。 -->
+        <dependency>
+            <groupId>online.yudream.plugins</groupId>
+            <artifactId>yudream-plugin-account-identity</artifactId>
             <scope>provided</scope>
         </dependency>
         <dependency>

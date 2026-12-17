@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.27.0";
+	public static final String VERSION = "0.27.1";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -319,6 +319,10 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclGameSessionController(
                 context, new online.yudream.base.plugin.ymcl.application.service.YmclGameSessionService(documents)));
         context.registerHttpController(new YmclSkinWardrobeController(context, capabilitiesController));
+        // 域模式微软正版登录：用 Minecraft access_token 查正版 UUID 对应的站点角色（只读、按 IP 限流、强制 IPv4）
+        context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclOfficialResolveController(
+                new online.yudream.base.plugin.ymcl.interfaces.controller.YmclMojangProfileClient(),
+                uuid -> online.yudream.base.plugin.ymcl.interfaces.controller.YmclOfficialAccountsGate.find(context, uuid)));
         var externalAuth = new YmclExternalAuthController(documents, capabilitiesController);
         context.registerHttpController(externalAuth);
         var cleanup = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(

@@ -15,4 +15,9 @@ public interface WebsiteRoles {
      * 保存停用前的正版 / 皮肤库关联以便重新开通时恢复）。幂等；失败时抛异常，调用方保留绑定。
      */
     void revokeGameLogin(String owner, String playerUuid);
+
+    /** 只读：该游戏档案的游戏登录是否已停用（退群锁号、小号解绑或主号停用）。UUID 无效或未知时为 false。 */
+    default boolean gameLoginLocked(String profileUuid) {
+        return false;
+    }
 }
