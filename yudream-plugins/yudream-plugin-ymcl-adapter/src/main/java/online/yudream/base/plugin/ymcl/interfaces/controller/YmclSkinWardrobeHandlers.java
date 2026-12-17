@@ -356,6 +356,65 @@ final class YmclSkinWardrobeHandlers {
     }
 
     // ------------------------------------------------------------------
+    // PATCH /v1/skins/closet/{profileId}/skins/{skinId}
+    // PATCH /v1/skins/closet/{profileId}/capes/{capeId} — 衣柜条目改名
+    //（与官网衣柜同一存储；名称去首尾空白后 1–32 字）
+    // ------------------------------------------------------------------
+    static final int CLOSET_NAME_MAX = 32;
+
+    static PluginHttpResponse rename(PluginContext context, PluginHttpRequest request,
+            YmclCapabilitiesController capabilities, boolean cape) {
+        Optional<PluginSkinService> skin = skinService(context);
+        if (skin.isEmpty()) {
+            return unavailable();
+        }
+        Long userId = principalUserId(request);
+        if (userId == null) {
+            return unauthorized();
+        }
+        String owner = String.valueOf(userId);
+        PluginSkinProfile profile = ownedProfile(skin.get(), owner, PathSegments.segment(request.path(), 3));
+        if (profile == null) {
+            return forbidden();
+        }
+        String itemId = PathSegments.segment(request.path(), 5);
+        if (itemId == null || itemId.isBlank()) {
+            return badRequest(400, "invalid_path", cape ? "缺少披风 id" : "缺少皮肤 id");
+        }
+        Map<String, Object> body;
+        try {
+            body = request.body() == null || request.body().isBlank() ? Map.of() : readJson(request.body());
+        } catch (Exception error) {
+            return badRequest(400, "invalid_body", "请求体必须是 JSON，例如 {\"name\":\"新名字\"}");
+        }
+        Object raw = body.get("name");
+        String name = raw instanceof String text ? text.trim() : "";
+        if (name.isEmpty()) {
+            return badRequest(400, "invalid_name", "名称不能为空");
+        }
+        if (name.codePointCount(0, name.length()) > CLOSET_NAME_MAX) {
+            return badRequest(400, "invalid_name", "名称最多 " + CLOSET_NAME_MAX + " 个字");
+        }
+        List<PluginSkinClosetItem> items = skin.get().findClosetByOwner(owner);
+        PluginSkinClosetItem item = items.stream().filter(it -> itemId.equals(it.id())).findFirst().orElse(null);
+        PluginSkinTexture texture = item == null ? null : skin.get().findTextureByHash(item.textureHash()).orElse(null);
+        boolean isCape = texture != null && "cape".equalsIgnoreCase(textOrNull(texture.type()));
+        if (item == null || isCape != cape) {
+            return badRequest(404, "not_found", cape ? "衣柜里没有这件披风" : "衣柜里没有这件皮肤");
+        }
+        PluginSkinClosetItem renamed;
+        try {
+            renamed = skin.get().renameClosetItem(owner, itemId, name);
+        } catch (UnsupportedOperationException | AbstractMethodError error) {
+            return badRequest(501, "skins_unavailable", "皮肤站版本过旧，暂不支持改名");
+        } catch (IllegalArgumentException error) {
+            return badRequest(400, "invalid_name", String.valueOf(error.getMessage()));
+        }
+        return PluginHttpResponse.rawJson(200, Map.of(cape ? "cape" : "skin",
+                skinNode(origin(capabilities, request), renamed, texture)));
+    }
+
+    // ------------------------------------------------------------------
     // POST /v1/skins/official-bind — 启动器推送式正版绑定/会话续推
     //（启动器用已入列 Azure 应用完成 Microsoft 链路，站点只验证与落库；
     //  owner 一律取会话 principal，绝不信 payload 里的用户标识）

@@ -39,6 +39,13 @@ public interface PluginSkinService {
      */
     void removeClosetSkin(String ownerId, String itemId);
     /**
+     * 给指定用户自己的一个衣柜条目改显示名（与官网衣柜同一存储）。名称去首尾空白后 1–32 字；
+     * 名称不合法、条目不存在或不属于该用户时抛出 {@link IllegalArgumentException}。
+     */
+    default PluginSkinClosetItem renameClosetItem(String ownerId, String itemId, String name) {
+        throw new UnsupportedOperationException("renameClosetItem");
+    }
+    /**
      * 公共皮肤库（站点公开纹理 + 用户自己上传的私有纹理），page 从 1 起。
      * YAP §6.11 library 端点的数据源。
      */

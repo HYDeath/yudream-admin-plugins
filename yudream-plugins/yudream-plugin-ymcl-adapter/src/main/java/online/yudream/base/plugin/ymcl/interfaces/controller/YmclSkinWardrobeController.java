@@ -128,6 +128,28 @@ public class YmclSkinWardrobeController {
         }
     }
 
+    // PATCH /v1/skins/closet/{profileId}/skins/{skinId} — 衣柜皮肤改名
+    @PluginHttpEndpoint(method = "PATCH", path = "/v1/skins/closet/{profileId}/skins/{skinId}",
+            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+    public PluginHttpResponse renameSkin(PluginHttpRequest request) {
+        try {
+            return YmclSkinWardrobeHandlers.rename(context, request, capabilities, false);
+        } catch (LinkageError error) {
+            return unavailable();
+        }
+    }
+
+    // PATCH /v1/skins/closet/{profileId}/capes/{capeId} — 衣柜披风改名
+    @PluginHttpEndpoint(method = "PATCH", path = "/v1/skins/closet/{profileId}/capes/{capeId}",
+            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+    public PluginHttpResponse renameCape(PluginHttpRequest request) {
+        try {
+            return YmclSkinWardrobeHandlers.rename(context, request, capabilities, true);
+        } catch (LinkageError error) {
+            return unavailable();
+        }
+    }
+
     // POST /v1/skins/official-bind — 启动器推送式正版绑定/会话续推
     @PluginHttpEndpoint(method = "POST", path = "/v1/skins/official-bind",
             permission = YmclAdapterPlugin.VIEW_PERMISSION)

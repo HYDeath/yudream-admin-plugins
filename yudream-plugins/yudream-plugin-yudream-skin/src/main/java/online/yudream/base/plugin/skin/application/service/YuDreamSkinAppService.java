@@ -966,6 +966,22 @@ public class YuDreamSkinAppService implements PluginSkinService {
         deleteOwnClosetItem(itemId, requireText(ownerId, "用户不能为空"));
     }
 
+    public static final int CLOSET_NAME_MAX = 32;
+
+    @Override
+    public PluginSkinClosetItem renameClosetItem(String ownerId, String itemId, String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("名称不能为空");
+        }
+        if (trimmed.codePointCount(0, trimmed.length()) > CLOSET_NAME_MAX) {
+            throw new IllegalArgumentException("名称最多 " + CLOSET_NAME_MAX + " 个字");
+        }
+        SkinClosetItem saved = renameOwnClosetItem(itemId, requireText(ownerId, "用户不能为空"),
+                new RenameClosetItemCmd(trimmed));
+        return toClosetItemView(saved);
+    }
+
     @Override
     public List<PluginSkinTexture> findVisibleTextures(String ownerId, int page, int size) {
         return listVisibleTextures(requireText(ownerId, "用户不能为空"), false, page, size)
