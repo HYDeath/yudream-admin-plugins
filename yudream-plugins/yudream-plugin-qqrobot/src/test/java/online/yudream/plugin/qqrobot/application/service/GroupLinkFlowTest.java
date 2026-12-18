@@ -282,6 +282,56 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
         assertEquals(2, locked.size(), "最后一个群也退了才停用");
     }
 
+    /** 宿主每个连接只留一个群身份：先后关联两个群，两个群都要算数。 */
+    private void linkSecondGroup() {
+        settings.saveGroup(GroupSettings.defaults("group-2"));
+        links.issue(42L);
+        bot.onEvent(message("member-a2", "阿甲", CODE, "group-2"));
+        links.confirm(42L, claimId(42L));
+        assertEquals(List.of("member-a2"), identities.get(42L).stream().map(row -> row.identity()).toList());
+    }
+
+    @Test
+    void linkingASecondGroupKeepsTheFirst() {
+        linkSecondGroup();
+        assertEquals(2, ((List<?>) links.status(42L).get("links")).size());
+        leaveAndWait(leave("member-a", "group-1", "conn-1", "official"));
+        assertTrue(locked.isEmpty());
+        assertEquals("other-group", record().get("state"));
+        leaveAndWait(leave("member-a2", "group-2", "conn-1", "official"));
+        assertEquals(2, locked.size(), "最后一个群也退了才停用");
+    }
+
+    @Test
+    void leavingTheNewerGroupFirstStillCountsTheOlderOne() {
+        linkSecondGroup();
+        leaveAndWait(leave("member-a2", "group-2", "conn-1", "official"));
+        assertTrue(locked.isEmpty());
+        leaveAndWait(leave("member-a", "group-1", "conn-1", "official"));
+        assertEquals(2, locked.size());
+    }
+
+    @Test
+    void firstGroupIdentityCannotBeTakenByAnotherAccountAfterLinkingASecond() {
+        linkSecondGroup();
+        links.issue(77L);
+        bot.onEvent(message("member-a", "阿甲", CODE, "group-1"));
+        assertEquals("conflict", links.status(77L).get("state"));
+        assertFalse(links.linked(77L));
+    }
+
+    @Test
+    void identityReleasedByAnAdministratorCanBeLinkedAgain() {
+        linkSecondGroup();
+        identities.remove(42L);
+        assertFalse(links.linked(42L));
+        links.issue(77L);
+        bot.onEvent(message("member-a", "阿甲", CODE, "group-1"));
+        links.confirm(77L, claimId(77L));
+        assertTrue(links.linked(77L));
+        assertFalse(links.linked(42L));
+    }
+
     @Test
     void anotherGroupThatIsDisabledDoesNotCount() {
         identities.put(42L, List.of(MEMBER, identity("member-a2", "group-9")));

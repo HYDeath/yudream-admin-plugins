@@ -739,7 +739,7 @@ public class QqBotService {
             noticeKept(who, bindings.lastRevokeFailures());
             return new GroupLeaveService.Outcome("locked", List.of());
         }
-        var owner = bindings.siteOwner(identity);
+        var owner = links == null ? bindings.siteOwner(identity) : links.owner(identity);
         if (owner.isEmpty()) {
             if (lock) unbindWithoutSiteAccount(who, identity);
             else notices.publish("warning", "QQ 退群未对应官网账号", who + "，没有找到对应的官网账号，未停用任何游戏登录。");

@@ -145,14 +145,14 @@ public final class QqLinkService {
         purge();
         Claim claim = claims.get(owner);
         if (claim == null || !claim.id().equals(claimId)) throw QqRobotException.conflict("确认已过期，请重新获取验证码");
-        var current = accounts.owner(claim.identity());
+        var current = owner(claim.identity());
         if (current.isPresent() && !current.get().equals(owner)) {
             claims.remove(owner);
             throw QqRobotException.conflict(TAKEN);
         }
         if (current.isEmpty()) {
             try {
-                accounts.bind(owner, claim.identity());
+                bind(owner, claim.identity());
             } catch (IllegalArgumentException | IllegalStateException error) {
                 claims.remove(owner);
                 throw QqRobotException.conflict("关联失败，该 QQ 可能已关联其他官网账号，请重新获取验证码或联系管理员");
@@ -203,7 +203,7 @@ public final class QqLinkService {
         }
         Optional<Long> current;
         try {
-            current = accounts.owner(identity);
+            current = owner(identity);
         } catch (RuntimeException error) {
             return Optional.of("官网账号暂时无法查询，请稍后再发一次验证码。");
         }
@@ -211,6 +211,7 @@ public final class QqLinkService {
         misses.remove(key);
         long at = Math.min(sentAt, now);
         if (current.isPresent() && current.get().equals(owner)) {
+            rebind(owner, identity);
             verified(owner, identity, nickname, at, false);
             return Optional.of("已确认你在群内，请在 10 分钟内回到官网继续操作。");
         }
@@ -254,6 +255,50 @@ public final class QqLinkService {
             return row.isEmpty();
         });
         if (conflicts.size() > 1000) conflicts.clear();
+    }
+
+    // ---------- 归属 ----------
+
+    /**
+     * 群身份属于哪个官网账号。宿主对每个官方连接只保留一个群身份（关联第二个群会删掉第一个），
+     * 因此宿主查不到时再看本插件确认过的关联，否则多群玩家会被误停用，旧群身份也可能被别人关联走。
+     */
+    public Optional<Long> owner(PluginMessagingIdentity identity) {
+        var current = accounts.owner(identity);
+        if (current.isPresent() || !"official".equals(identity.protocol())) return current;
+        var member = member(identity);
+        long owner = number(member.get("owner"));
+        return owner > 0 && number(member.get("linkedAt")) > 0 && onConnection(accounts.identities(owner), identity)
+                ? Optional.of(owner) : Optional.empty();
+    }
+
+    /** 宿主里该账号在同一机器人连接上仍有群身份；管理员解除后，本插件记下的其他群也随之失效。 */
+    private static boolean onConnection(List<PluginMessagingIdentity> identities, PluginMessagingIdentity identity) {
+        return identities.stream().anyMatch(row -> "official".equals(row.protocol())
+                && string(row.connectionId()).equals(string(identity.connectionId())));
+    }
+
+    /** 写入宿主前先记下已有的官方群身份，避免被宿主合并掉之后无从查起。 */
+    private void bind(Long owner, PluginMessagingIdentity identity) {
+        for (var existing : accounts.identities(owner)) {
+            if (!"official".equals(existing.protocol()) || !WebsiteGameBinding.usable(existing)) continue;
+            var member = new LinkedHashMap<>(member(existing));
+            if (number(member.get("linkedAt")) > 0) continue;
+            member.put("owner", owner.toString());
+            member.put("linkedAt", clock.millis());
+            save(existing, member);
+        }
+        accounts.bind(owner, identity);
+    }
+
+    /** 在另一个已关联的群里重新验证：让宿主（群内指令）改认这个群的身份；失败不影响在群确认。 */
+    private void rebind(Long owner, PluginMessagingIdentity identity) {
+        if (accounts.owner(identity).isPresent()) return;
+        try {
+            bind(owner, identity);
+        } catch (IllegalArgumentException | IllegalStateException ignored) {
+            // 归属已由本插件记录确认
+        }
     }
 
     // ---------- 在群状态 ----------
@@ -303,9 +348,12 @@ public final class QqLinkService {
 
     private List<PluginMessagingIdentity> present(Long owner) {
         List<PluginMessagingIdentity> result = new ArrayList<>();
-        for (var identity : accounts.identities(owner)) {
+        var identities = accounts.identities(owner);
+        var seen = new java.util.HashSet<String>();
+        for (var identity : identities) {
             if (!WebsiteGameBinding.usable(identity)) continue;
             if ("official".equals(identity.protocol())) {
+                seen.add(key(identity));
                 if (groups.enabled(identity.groupOpenid()) && !Boolean.TRUE.equals(member(identity).get("left"))) result.add(identity);
                 continue;
             }
@@ -318,6 +366,13 @@ public final class QqLinkService {
                             identity.appId(), group, identity.connectionId()));
                 }
             }
+        }
+        for (var row : documents.findByField(MEMBERS, "owner", owner.toString(), 1, 100)) {
+            if (!"official".equals(row.get("protocol")) || number(row.get("linkedAt")) == 0
+                    || Boolean.TRUE.equals(row.get("left")) || !groups.enabled(string(row.get("groupOpenid")))) continue;
+            var identity = new PluginMessagingIdentity("official", string(row.get("identityType")), string(row.get("identity")),
+                    string(row.get("appId")), string(row.get("groupOpenid")), string(row.get("connectionId")));
+            if (onConnection(identities, identity) && seen.add(key(identity))) result.add(identity);
         }
         return result;
     }
@@ -340,6 +395,8 @@ public final class QqLinkService {
         member.put("id", key(identity));
         member.put("protocol", identity.protocol());
         member.put("identity", identity.identity());
+        member.put("identityType", string(identity.identityType()));
+        member.put("appId", string(identity.appId()));
         member.put("groupOpenid", string(identity.groupOpenid()));
         member.put("connectionId", string(identity.connectionId()));
         documents.save(MEMBERS, key(identity), member);

@@ -41,8 +41,11 @@ abstract class GroupLeaveFixture {
         case "bindMessagingIdentityOnce" -> {
             if (identities.entrySet().stream().anyMatch(row -> !row.getKey().equals(a[0]) && row.getValue().contains(a[1])))
                 throw new IllegalStateException("该消息身份已绑定其他账号");
+            // 与宿主一致：每个官方连接只保留最新的一个群身份
             identities.merge((Long) a[0], List.of((PluginMessagingIdentity) a[1]), (left, right) -> {
-                var all = new ArrayList<>(left); all.addAll(right); return all; });
+                var all = new ArrayList<>(left);
+                all.removeIf(row -> "official".equals(row.protocol()) && Objects.equals(row.connectionId(), right.getFirst().connectionId()));
+                all.addAll(right); return all; });
             yield null;
         }
         default -> throw new UnsupportedOperationException(name);
