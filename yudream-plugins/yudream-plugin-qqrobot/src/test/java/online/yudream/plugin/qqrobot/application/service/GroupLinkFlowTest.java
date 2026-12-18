@@ -13,17 +13,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 验证码关联、退群等待的完整规则。沿用退群测试的合成账号：42 = member-a（已关联），77 = 未关联。 */
 class GroupLinkFlowTest extends GroupLeaveFixture {
-    static final String CODE = "6048";
+    static final String CODE = "604817";
 
     // ---------- 识别 ----------
 
     @Test
-    void onlyStandaloneFourDigitsAreCandidates() {
-        for (String text : List.of("6048", "我的验证码是6048，谢谢", "６０４８", "6048\n", "<@!A1B2C3> 6048")) {
+    void onlyStandaloneSixDigitsAreCandidates() {
+        for (String text : List.of("604817", "我的验证码是604817，谢谢", "６０４８１７", "604817\n", "<@!A1B2C3> 604817")) {
             assertEquals(List.of(CODE), QqLinkService.candidates(text), text);
         }
-        for (String text : List.of("60481", "160482", "13660486048", "Steve6048", "6048abc", "G6048", "6048_", "138-6048", "6048-99",
-                "3.6048", "6048.5", "12:6048", "https://a.b/6048", "<@6048>", "@6048", "604", "60 48", "")) {
+        for (String text : List.of("6048170", "1604817", "13604817048", "Steve604817", "604817abc", "G604817", "604817_", "138-604817", "604817-99",
+                "3.604817", "604817.5", "12:604817", "https://a.b/604817", "<@604817>", "@604817", "6048", "60481", "604 817", "")) {
             assertEquals(List.of(), QqLinkService.candidates(text), text);
         }
         assertEquals(List.of(), QqLinkService.candidates(null));
@@ -31,14 +31,14 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
 
     @Test
     void groupMessageMustBeAddressedAndContainNothingElse() {
-        for (String text : List.of("6048", "验证码 6048", "@机器人 6048", "我的验证码是6048，谢谢")) {
+        for (String text : List.of("604817", "验证码 604817", "@机器人 604817", "我的验证码是604817，谢谢")) {
             assertEquals(java.util.Optional.of(CODE), QqLinkService.submitted(text, true), text);
             assertTrue(QqLinkService.submitted(text, false).isEmpty(), text);
         }
-        for (String text : List.of("绑定 6048", "绑定6048", "站点绑定 6048", "绑定：６０４８。")) {
+        for (String text : List.of("绑定 604817", "绑定604817", "站点绑定 604817", "绑定：６０４８１７。")) {
             assertEquals(java.util.Optional.of(CODE), QqLinkService.submitted(text, false), text);
         }
-        for (String text : List.of("绑定要 6048 块", "这个绑定了 6048 人", "绑定 玩家 6048 号", "绑定 6048 7301", "今天 6048 人在线")) {
+        for (String text : List.of("绑定要 604817 块", "这个绑定了 604817 人", "绑定 玩家 604817 号", "绑定 604817 730158", "今天 604817 人在线")) {
             assertTrue(QqLinkService.submitted(text, true).isEmpty(), text);
             assertTrue(QqLinkService.submitted(text, false).isEmpty(), text);
         }
@@ -46,38 +46,38 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
 
     @Test
     void easyNumbersAreNeverIssuedAndTheRestIsTheGuessingSpace() {
-        for (String code : List.of("0000", "8888", "1234", "4321", "0123", "7890", "1212", "6688", "1999", "2026")) {
+        for (String code : List.of("000000", "888888", "123456", "654321", "012345", "567890", "121212", "112233", "668899", "123123", "199912", "202612")) {
             assertTrue(QqLinkService.guessable(code), code);
         }
         assertFalse(QqLinkService.guessable(CODE));
-        long pool = java.util.stream.IntStream.range(0, 10_000).filter(value -> !QqLinkService.guessable(String.format("%04d", value))).count();
-        assertEquals(9596, pool, "报告里的猜中概率按这个数计算");
-        digits.addAll(List.of("1234", "8888", "7301"));
-        assertEquals("7301", links.issue(77L, false).get("code"));
+        long pool = java.util.stream.IntStream.range(0, 1_000_000).filter(value -> !QqLinkService.guessable(String.format("%06d", value))).count();
+        assertEquals(995_517, pool, "报告里的猜中概率按这个数计算");
+        digits.addAll(List.of("123456", "888888", "730158"));
+        assertEquals("730158", links.issue(77L, false).get("code"));
     }
 
     @Test
     void activeCodesAreUniqueAndAvoidGameCodes() {
-        links.attachReserved("8153"::equals);
-        digits.addAll(List.of("7301", "7301", "8153", "5926"));
+        links.attachReserved("815326"::equals);
+        digits.addAll(List.of("730158", "730158", "815326", "592641"));
         links.issue(77L, false);
-        assertEquals("5926", links.issue(88L, false).get("code"));
-        assertTrue(links.activeCode("7301"));
-        assertEquals(java.util.Optional.empty(), links.onGroupMessage(identity("member-b", "group-1"), "阿乙", "绑定 8153", clock.now, false), "交给游戏绑定处理");
+        assertEquals("592641", links.issue(88L, false).get("code"));
+        assertTrue(links.activeCode("730158"));
+        assertEquals(java.util.Optional.empty(), links.onGroupMessage(identity("member-b", "group-1"), "阿乙", "绑定 815326", clock.now, false), "交给游戏绑定处理");
     }
 
     @Test
     void sameCodeIsShownUntilUsedOrReplacedAndSurvivesRestart() {
-        digits.addAll(List.of("7301", "8153", "5926"));
-        assertEquals("7301", links.issue(77L, false).get("code"));
+        digits.addAll(List.of("730158", "815326", "592641"));
+        assertEquals("730158", links.issue(77L, false).get("code"));
         clock.advance(3 * 24 * 3600_000L);
-        assertEquals("7301", links.issue(77L, false).get("code"));
+        assertEquals("730158", links.issue(77L, false).get("code"));
         bot = start();
-        assertEquals("7301", links.status(77L).get("code"));
-        assertEquals("8153", links.issue(77L, true).get("code"));
-        say("member-b", "阿乙", "绑定 7301");
+        assertEquals("730158", links.status(77L).get("code"));
+        assertEquals("815326", links.issue(77L, true).get("code"));
+        say("member-b", "阿乙", "绑定 730158");
         assertFalse(links.linked(77L), "换掉的旧码作废");
-        say("member-b", "阿乙", "绑定 8153");
+        say("member-b", "阿乙", "绑定 815326");
         assertTrue(links.linked(77L));
         assertEquals("idle", links.status(77L).get("state"));
         assertTrue(docs.keySet().stream().noneMatch(key -> key.startsWith(QqLinkService.CODES)));
@@ -250,7 +250,7 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
     @Test
     void tooManyWrongCodesBlocksThatMemberOnlyAndSilently() {
         links.issue(77L, false);
-        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) say("member-b", "阿乙", "绑定 730" + index);
+        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) say("member-b", "阿乙", "绑定 73015" + index);
         assertEquals(QqLinkService.MAX_MISSES, sent.size());
         say("member-b", "阿乙", "绑定 " + CODE);
         assertEquals(QqLinkService.MAX_MISSES, sent.size());
@@ -281,7 +281,7 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
         probe.onEvent(raw("member-a", Map.of("union_openid", "UNION-A")));
         assertEquals(List.of(), probe.report().get("records"));
         probe.update(true, false);
-        probe.onEvent(raw("member-a", Map.of("union_openid", "UNION-A", "verify_info", Map.of("verify_message", "", "review_qa_list", List.of(Map.of("question", "机密问题", "answer", "6048"))))));
+        probe.onEvent(raw("member-a", Map.of("union_openid", "UNION-A", "verify_info", Map.of("verify_message", "", "review_qa_list", List.of(Map.of("question", "机密问题", "answer", "604817"))))));
         probe.onEvent(raw("member-a", Map.of("union_openid", "UNION-B")));
         probe.onEvent(raw("member-a", Map.of("author", Map.of("union_openid", "UNION-A"))));
         probe.onEvent(raw("member-b", Map.of("union_openid", "UNION-A")));
@@ -289,7 +289,7 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
         var row = (Map<?, ?>) ((List<?>) probe.report().get("records")).getFirst();
         assertEquals("2/1/1/1", row.get("match") + "/" + row.get("noMatch") + "/" + row.get("notLinked") + "/" + row.get("absent"));
         assertTrue(((List<?>) row.get("fields")).containsAll(List.of("verify_info.verify_message（空）", "verify_info.review_qa_list[].answer", "author.union_openid")));
-        for (String secret : List.of("UNION", "member-a", "member-b", "机密", "6048")) assertFalse(row.toString().contains(secret), secret);
+        for (String secret : List.of("UNION", "member-a", "member-b", "机密", "604817")) assertFalse(row.toString().contains(secret), secret);
     }
 
     private PluginEvent raw(String member, Map<String, Object> payload) {

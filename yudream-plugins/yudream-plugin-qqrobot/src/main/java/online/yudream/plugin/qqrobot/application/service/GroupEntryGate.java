@@ -12,7 +12,7 @@ import online.yudream.plugin.qqrobot.domain.BindSettings;
  */
 public final class GroupEntryGate {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-    static final String HOW = "到官网获取 4 位验证码，填进 QQ 群的入群申请，通过后即可进服。";
+    static final String HOW = "到官网获取 6 位验证码，填进 QQ 群的入群申请，通过后即可进服。";
 
     private final SettingsService settings;
     private final QqLinkService links;

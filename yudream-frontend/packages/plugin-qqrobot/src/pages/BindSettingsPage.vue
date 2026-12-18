@@ -342,7 +342,7 @@ onMounted(() => { void loadLink();  void load(); void loadServers(); void loadLe
                 </ul>
               </div>
 </YdSettingsSection></template>
-<template #link><YdSettingsSection title="官网验证码" description="审核通过的玩家在官网看到 4 位验证码，填进入群申请，或在群里 @机器人 / 发「绑定 验证码」，填对即关联。24 小时内玩家可在官网解除。">
+<template #link><YdSettingsSection title="官网验证码" description="审核通过的玩家在官网看到 6 位验证码，填进入群申请，或在群里 @机器人 / 发「绑定 验证码」，填对即关联。24 小时内玩家可在官网解除。">
               <p v-if="guard" class="qqrobot-muted">当前有效验证码 {{ guard.activeCodes }} 个。24 小时内，同一成员填错 {{ guard.memberLimit }} 次、同一个群累计填错 {{ guard.groupLimit }} 次后停止核对；已关联的玩家不受影响。</p>
               <ul v-if="guard?.groups.length" class="qqrobot-link-list">
                 <li v-for="row in guard.groups" :key="row.group"><strong>{{ row.group }}</strong> 填错 {{ row.misses }} 次{{ row.paused ? '，已停止核对' : '' }}</li>
