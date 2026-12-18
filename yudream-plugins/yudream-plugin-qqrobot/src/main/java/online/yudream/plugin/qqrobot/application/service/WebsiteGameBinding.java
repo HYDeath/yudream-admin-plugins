@@ -150,6 +150,23 @@ public final class WebsiteGameBinding {
         return new LeaveLock(List.copyOf(locked), List.copyOf(failed), java.util.Set.copyOf(failedUuids));
     }
 
+    /** 游戏登录已停用的官网角色，进服被拒时给玩家看的说明；未停用或查不到时为空，由调用方给出审核提示。 */
+    public Optional<String> lockedMessage(String playerUuid) {
+        try {
+            if (!context.dependencyAvailable("registration-provision")) return Optional.empty();
+            return roles().roleLogin(playerUuid).filter(role -> role.locked()).map(role -> {
+                String who = (role.primary() ? "主号" : "小号") + "「" + role.name() + "」";
+                return switch (role.lockReason()) {
+                    case "qq-group-leave" -> "你已退出 QQ 群，" + who + "的游戏登录已停用，游戏 ID 仍为你保留。\n请先重新加入 QQ 群，再到官网重新开通。";
+                    case "alt-unbind" -> who + "已解绑，游戏登录已停用，游戏 ID 仍为你保留。\n如需继续使用，请到官网重新开通。";
+                    default -> who + "的游戏登录已停用，游戏 ID 仍为你保留。\n请到官网查看并重新开通。";
+                };
+            });
+        } catch (RuntimeException | LinkageError error) {
+            return Optional.empty();
+        }
+    }
+
     /** 该 UUID 是否为某个官网账号的角色；读取失败时抛异常。 */
     public boolean websiteRole(String playerUuid) {
         return context.dependencyAvailable("registration-provision") && roles().roleLogin(playerUuid).isPresent();

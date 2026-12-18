@@ -428,8 +428,8 @@ public class BridgeHub {
         if (!uuid.isBlank() && websiteBinding != null) {
             try {
                 var primary = websiteBinding.primaryAdmission(player, uuid);
-                if (primary.isPresent()) return new AdmissionDecision(primary.get(),
-                        primary.get() ? "" : "官网主号当前未获准入，请返回官网查看审核状态。");
+                if (primary.isPresent()) return new AdmissionDecision(primary.get(), primary.get() ? ""
+                        : websiteBinding.lockedMessage(uuid).orElse("官网主号当前未获准入，请返回官网查看审核状态。"));
             } catch (RuntimeException | LinkageError error) {
                 return new AdmissionDecision(false, "官网主号审核暂不可用，请稍后重试。");
             }
