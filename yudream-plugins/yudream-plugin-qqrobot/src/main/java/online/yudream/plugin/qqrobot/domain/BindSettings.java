@@ -33,8 +33,20 @@ public record BindSettings(
         boolean ignoreGroupOwner,
         boolean ignoreGroupAdmins,
         List<String> ignoredPermissionGroups,
-        String groupLeaveMode
+        String groupLeaveMode,
+        boolean groupEntryRequired,
+        String groupEntryUnlinked,
+        String groupEntryUnlinkedUntil,
+        long groupEntrySince
 ) {
+    /** 每个官网账号 / QQ 的游戏 ID 上限，主号包含在内。 */
+    public static final int MAX_GAME_IDS = 2;
+    /** 开启「在群内才能进服」后，从未关联过 QQ 群的老玩家：未选择 / 立即限制 / 宽限到指定日期 / 照常进服。 */
+    public static final String UNLINKED_UNSET = "";
+    public static final String UNLINKED_BLOCK = "block";
+    public static final String UNLINKED_UNTIL = "until";
+    public static final String UNLINKED_ALLOW = "allow";
+
     public static final String MODE_DUAL = "dual";
     public static final String MODE_TRUST = "trust";
     /** 退群处理：不处理 / 只通知管理员（默认）/ 停用游戏登录。 */
@@ -55,7 +67,8 @@ public record BindSettings(
         this(bindMode, forcedServers, accountsPerSocial, codeTtlMinutes, codeLength, allowUnbind,
                 noKeywordMode, forbidChinese, commonPrefix, codeCharset, bindKeyword, unbindKeyword,
                 unboundKickMessage, bindSuccessMessage, bindFailMessage, unbindSuccessMessage,
-                unbindFailMessage, bindSuccessCommands, false, true, true, true, true, true, List.of(), LEAVE_NOTIFY);
+                unbindFailMessage, bindSuccessCommands, false, true, true, true, true, true, List.of(), LEAVE_NOTIFY,
+                false, UNLINKED_UNSET, "", 0L);
     }
 
     public static BindSettings defaults() {
@@ -83,7 +96,7 @@ public record BindSettings(
 
     public BindSettings normalized() {
         String mode = MODE_TRUST.equals(bindMode) ? MODE_TRUST : MODE_DUAL;
-        int perSocial = Math.max(1, Math.min(20, accountsPerSocial));
+        int perSocial = Math.max(1, Math.min(MAX_GAME_IDS, accountsPerSocial));
         int ttl = Math.max(1, Math.min(120, codeTtlMinutes));
         int length = Math.max(4, Math.min(12, codeLength));
         String charset = "alnum".equals(codeCharset) ? "alnum" : "numeric";
@@ -111,8 +124,32 @@ public record BindSettings(
                 ignoredPermissionGroups == null ? List.of() : ignoredPermissionGroups.stream()
                         .filter(value -> value != null && !value.isBlank())
                         .map(String::trim).distinct().limit(50).toList(),
-                leaveMode()
+                leaveMode(),
+                groupEntryRequired,
+                unlinkedMode(),
+                UNLINKED_UNTIL.equals(unlinkedMode()) ? groupEntryUnlinkedUntil.trim() : "",
+                groupEntryRequired ? Math.max(0, groupEntrySince) : 0L
         );
+    }
+
+    /** 宽限日期无效时按未选择处理，不会变成长期放行。 */
+    private String unlinkedMode() {
+        if (UNLINKED_BLOCK.equals(groupEntryUnlinked) || UNLINKED_ALLOW.equals(groupEntryUnlinked)) return groupEntryUnlinked;
+        if (!UNLINKED_UNTIL.equals(groupEntryUnlinked) || groupEntryUnlinkedUntil == null) return UNLINKED_UNSET;
+        try {
+            java.time.LocalDate.parse(groupEntryUnlinkedUntil.trim());
+            return UNLINKED_UNTIL;
+        } catch (java.time.format.DateTimeParseException error) {
+            return UNLINKED_UNSET;
+        }
+    }
+
+    public BindSettings withGroupEntrySince(long since) {
+        return new BindSettings(bindMode, forcedServers, accountsPerSocial, codeTtlMinutes, codeLength, allowUnbind, noKeywordMode,
+                forbidChinese, commonPrefix, codeCharset, bindKeyword, unbindKeyword, unboundKickMessage, bindSuccessMessage,
+                bindFailMessage, unbindSuccessMessage, unbindFailMessage, bindSuccessCommands, autoUnbindOnGroupLeave,
+                renameOnBindSuccess, preventUserRename, ignoreAlreadyBoundName, ignoreGroupOwner, ignoreGroupAdmins,
+                ignoredPermissionGroups, groupLeaveMode, groupEntryRequired, groupEntryUnlinked, groupEntryUnlinkedUntil, since);
     }
 
     private String leaveMode() {
@@ -151,7 +188,11 @@ public record BindSettings(
                 Map.entry("ignoreGroupOwner", value.ignoreGroupOwner()),
                 Map.entry("ignoreGroupAdmins", value.ignoreGroupAdmins()),
                 Map.entry("ignoredPermissionGroups", value.ignoredPermissionGroups()),
-                Map.entry("groupLeaveMode", value.groupLeaveMode())
+                Map.entry("groupLeaveMode", value.groupLeaveMode()),
+                Map.entry("groupEntryRequired", value.groupEntryRequired()),
+                Map.entry("groupEntryUnlinked", value.groupEntryUnlinked()),
+                Map.entry("groupEntryUnlinkedUntil", value.groupEntryUnlinkedUntil()),
+                Map.entry("groupEntrySince", value.groupEntrySince())
         );
     }
 
@@ -186,7 +227,11 @@ public record BindSettings(
                 bool(document, "ignoreGroupOwner", base.ignoreGroupOwner()),
                 bool(document, "ignoreGroupAdmins", base.ignoreGroupAdmins()),
                 list(document, "ignoredPermissionGroups"),
-                string(document, "groupLeaveMode", base.groupLeaveMode())
+                string(document, "groupLeaveMode", base.groupLeaveMode()),
+                bool(document, "groupEntryRequired", false),
+                string(document, "groupEntryUnlinked", UNLINKED_UNSET),
+                string(document, "groupEntryUnlinkedUntil", ""),
+                document.get("groupEntrySince") instanceof Number since ? since.longValue() : 0L
         ).normalized();
     }
 

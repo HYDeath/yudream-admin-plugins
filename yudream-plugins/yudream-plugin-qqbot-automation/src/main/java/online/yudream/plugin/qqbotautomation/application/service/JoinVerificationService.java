@@ -17,21 +17,29 @@ public class JoinVerificationService implements AutoCloseable {
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
     private final Set<CompletableFuture<?>> pending = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
+    /** 官网核对暂时查不到时的重试间隔（毫秒），共约一分钟；仍查不到就拒绝并请申请人稍后重试。 */
+    static final long[] LOOKUP_RETRY = {2_000, 5_000, 10_000, 20_000, 30_000};
+    /** 审批接口调用失败时的重试间隔。 */
+    static final long[] SEND_RETRY = {3_000, 10_000};
+    static final String UNAVAILABLE_REASON = "官网暂时无法核对，请过几分钟重新申请";
+    /** 测试用：替换重试的等待。 */
+    java.util.function.BiConsumer<Runnable, Long> delay = (task, millis) ->
+            CompletableFuture.delayedExecutor(millis, TimeUnit.MILLISECONDS).execute(task);
     private static final PluginLogger LOG = PluginLogger.of(JoinVerificationService.class);
     private final AutomationPolicyService policies;
     private final FrameworkServices framework;
     private final GroupModerationService moderation;
-    private final java.util.function.Function<PluginEvent, Decision> websiteAdmission;
+    private final java.util.function.Function<PluginEvent, WebsiteAdmissionService.Verdict> websiteAdmission;
 
     public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation) {
-        this(policies, framework, moderation, event -> Decision.UNDECIDED);
+        this(policies, framework, moderation, null);
     }
 
-    public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation, java.util.function.Function<PluginEvent, Decision> websiteAdmission) {
+    public JoinVerificationService(AutomationPolicyService policies, FrameworkServices framework, GroupModerationService moderation, java.util.function.Function<PluginEvent, WebsiteAdmissionService.Verdict> websiteAdmission) {
         this.policies = policies;
         this.framework = framework;
         this.moderation = moderation;
-        this.websiteAdmission = websiteAdmission == null ? event -> Decision.UNDECIDED : websiteAdmission;
+        this.websiteAdmission = websiteAdmission == null ? event -> WebsiteAdmissionService.Verdict.UNAVAILABLE : websiteAdmission;
     }
 
     /** 兼容旧调用方：未提供群管理原语时按 Milky 行为运行（官方判定视为非官方）。 */
@@ -91,9 +99,7 @@ public class JoinVerificationService implements AutoCloseable {
         }
         try {
             if (policy.websiteApprovalRequired()) {
-                Decision decision = websiteAdmission.apply(event);
-                if (decision != Decision.UNDECIDED) decide(event, key, requestId, comment, decision);
-                else inFlight.remove(key);
+                website(event, key, requestId, comment, 0);
                 return;
             }
             Decision decision = ruleDecision(comment, policy);
@@ -135,7 +141,37 @@ public class JoinVerificationService implements AutoCloseable {
         }
     }
 
-    private synchronized void decide(PluginEvent event, String key, String requestId, String comment, Decision proposed) {
+    /** 官网核对：只有明确通过才放行，未通过一律拒绝；不走关键词与 AI。 */
+    private synchronized void website(PluginEvent event, String key, String requestId, String comment, int attempt) {
+        if (closed) { inFlight.remove(key); return; }
+        var verdict = websiteAdmission.apply(event);
+        LOG.info(PluginLogger.JOIN, "官网核对结果=" + verdict.outcome() + context(event) + ", requestId=" + requestId
+                + (verdict.reason() == null || verdict.reason().isBlank() ? "" : ", reason=" + verdict.reason()));
+        switch (verdict.outcome()) {
+            case IGNORED -> {
+                inFlight.remove(key);
+                LOG.warn(PluginLogger.JOIN, "该群没有在 QQ 机器人里启用，入群申请留给群管理员" + context(event));
+            }
+            case UNAVAILABLE -> {
+                if (attempt < LOOKUP_RETRY.length) {
+                    delay.accept(() -> website(event, key, requestId, comment, attempt + 1), LOOKUP_RETRY[attempt]);
+                } else {
+                    LOG.warn(PluginLogger.JOIN, "官网核对一直不可用，已拒绝并请申请人稍后重试" + context(event) + ", requestId=" + requestId);
+                    decide(event, key, requestId, comment, Decision.REJECT, UNAVAILABLE_REASON, 0);
+                }
+            }
+            case APPROVE -> decide(event, key, requestId, comment, Decision.APPROVE, "", 0);
+            case REJECT -> decide(event, key, requestId, comment, Decision.REJECT, verdict.reason(), 0);
+        }
+    }
+
+    private void decide(PluginEvent event, String key, String requestId, String comment, Decision proposed) {
+        decide(event, key, requestId, comment, proposed, null, 0);
+    }
+
+    /** websiteReason 非 null 表示结论来自官网核对。 */
+    private synchronized void decide(PluginEvent event, String key, String requestId, String comment, Decision decision,
+                                     String websiteReason, int attempt) {
         if (closed) { inFlight.remove(key); return; }
         AutomationPolicy current;
         try { current = policies.resolve(event.connectionId(), event.channelId()); }
@@ -143,7 +179,10 @@ public class JoinVerificationService implements AutoCloseable {
             inFlight.remove(key); LOG.error(PluginLogger.JOIN, "审批前读取策略失败" + context(event), error); return;
         }
         if (!current.enabled() || !current.joinVerificationEnabled()) { inFlight.remove(key); return; }
-        Decision decision = current.websiteApprovalRequired() ? websiteAdmission.apply(event) : proposed;
+        if (current.websiteApprovalRequired() && websiteReason == null) { // AI 判断期间改成了官网核对
+            website(event, key, requestId, comment, 0);
+            return;
+        }
         if (decision == Decision.UNDECIDED) {
             inFlight.remove(key);
             LOG.info(PluginLogger.JOIN, "未做出通过/拒绝（规则未命中且未失败关闭），留给群主手动处理"
@@ -151,43 +190,58 @@ public class JoinVerificationService implements AutoCloseable {
             return;
         }
         boolean approve = decision == Decision.APPROVE;
+        if (websiteReason != null && nativeValue(event, "auto_approved") != null) {
+            // QQ 群自带的自动通过策略已经放行，再调用审批没有意义；提醒管理员关掉它
+            if (!approve) LOG.warn(PluginLogger.JOIN, "QQ 群的自动通过策略放行了未通过官网核对的申请，请在群设置里关闭" + context(event));
+            finish(event, key, requestId, comment, decision, "AUTO_APPROVED", null);
+            return;
+        }
         boolean official = moderation.isOfficial(event.connectionId());
         LOG.info(PluginLogger.JOIN, "准备发送审批: decision=" + decision
                 + ", protocol=" + (official ? "official" : "milky")
                 + context(event)
                 + ", requestId=" + requestId
                 + ", comment=" + preview(comment));
+        CompletionStage<?> action;
         try {
-            var action = official
-                    ? moderation.approveJoin(event.connectionId(), event.channelId(), event.userId(), approve, requestId)
+            CompletionStage<?> request = official
+                    ? moderation.approveJoin(event.connectionId(), event.channelId(), event.userId(), approve, requestId, websiteReason)
                     : framework.messagingRaw().invoke(event.connectionId(), approve ? "accept_group_request" : "reject_group_request",
-                            groupRequestPayload(event, requestId));
-            track(action, 15).whenComplete((ignored, error) -> {
-                synchronized (this) {
-                    inFlight.remove(key);
-                    if (closed) return;
-                    if (error == null) {
-                        if (decided.size() >= 4096) decided.entrySet().stream().min(Map.Entry.comparingByValue()).ifPresent(e -> decided.remove(e.getKey()));
-                        decided.put(key, System.currentTimeMillis());
-                        LOG.info(PluginLogger.JOIN, "审批已发送: decision=" + decision + context(event) + ", requestId=" + requestId);
-                    } else LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision + context(event) + ", requestId=" + requestId, error);
-                    audit(event, key, requestId, comment, decision, error);
-                }
-            });
+                            groupRequestPayload(event, requestId, approve ? null : websiteReason));
+            action = track(request, 15);
         } catch (RuntimeException error) {
-            inFlight.remove(key);
-            audit(event, key, requestId, comment, decision, error);
-            LOG.error(PluginLogger.JOIN, "审批接口调用失败" + context(event), error);
+            action = CompletableFuture.failedFuture(error);
         }
+        action.whenComplete((ignored, error) -> {
+            synchronized (this) {
+                if (closed) { inFlight.remove(key); return; }
+                if (error != null && websiteReason != null && attempt < SEND_RETRY.length) {
+                    LOG.warn(PluginLogger.JOIN, "审批接口调用失败，稍后重试" + context(event) + ", requestId=" + requestId, error);
+                    delay.accept(() -> decide(event, key, requestId, comment, decision, websiteReason, attempt + 1), SEND_RETRY[attempt]);
+                    return;
+                }
+                finish(event, key, requestId, comment, decision, error == null ? "SENT" : "FAILED", error);
+            }
+        });
     }
 
-    private void audit(PluginEvent event, String key, String requestId, String comment, Decision decision, Throwable error) {
+    private void finish(PluginEvent event, String key, String requestId, String comment, Decision decision, String status, Throwable error) {
+        inFlight.remove(key);
+        if (error == null) {
+            if (decided.size() >= 4096) decided.entrySet().stream().min(Map.Entry.comparingByValue()).ifPresent(e -> decided.remove(e.getKey()));
+            decided.put(key, System.currentTimeMillis());
+            LOG.info(PluginLogger.JOIN, "审批已处理: decision=" + decision + ", status=" + status + context(event) + ", requestId=" + requestId);
+        } else LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision + context(event) + ", requestId=" + requestId, error);
+        audit(event, key, requestId, comment, decision, status, error);
+    }
+
+    private void audit(PluginEvent event, String key, String requestId, String comment, Decision decision, String status, Throwable error) {
         try {
             framework.documents("qqbot-automation").save("join-verification-audit", key, Map.of(
                     "connectionId", event.connectionId(), "channelId", event.channelId(), "userId", event.userId(),
-                    "requestId", requestId, "decision", decision.name(), "status", error == null ? "SENT" : "FAILED",
+                    "requestId", requestId, "decision", decision.name(), "status", status,
                     "error", error == null ? "" : error.getClass().getSimpleName(),
-                    "comment", comment == null ? "" : comment, "createdAt", System.currentTimeMillis()));
+                    "comment", masked(comment), "createdAt", System.currentTimeMillis()));
         } catch (RuntimeException errorSaving) { LOG.warn(PluginLogger.JOIN, "保存审批审计失败" + context(event), errorSaving); }
     }
     private synchronized <T> CompletableFuture<T> track(CompletionStage<T> stage, int seconds) {
@@ -203,7 +257,7 @@ public class JoinVerificationService implements AutoCloseable {
         pending.clear(); inFlight.clear(); decided.clear();
     }
 
-    private Map<String, Object> groupRequestPayload(PluginEvent event, String requestId) {
+    private Map<String, Object> groupRequestPayload(PluginEvent event, String requestId, String reason) {
         Map<String, Object> payload = new LinkedHashMap<>();
         Object nativeSeq = nativeValue(event, "notification_seq");
         payload.put("notification_seq", Long.parseLong(nativeSeq == null ? requestId : String.valueOf(nativeSeq)));
@@ -212,6 +266,7 @@ public class JoinVerificationService implements AutoCloseable {
         if (notificationType.isBlank()) notificationType = "group_invited_join_request".equals(nativeEventKind(event)) ? "invited_join_request" : "join_request";
         payload.put("notification_type", notificationType);
         payload.put("is_filtered", Boolean.TRUE.equals(nativeValue(event, "is_filtered")));
+        if (reason != null && !reason.isBlank()) payload.put("reason", reason);
         return payload;
     }
 
@@ -373,11 +428,18 @@ public class JoinVerificationService implements AutoCloseable {
         return value == null || value.isBlank() ? "-" : value;
     }
 
+    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\p{Nd}(?:[\\s.-]?\\p{Nd}){5,}");
+
+    /** 申请内容里可能有官网验证码：6 位及以上的数字不写日志、不入库。 */
+    static String masked(String value) {
+        return value == null ? "" : DIGITS.matcher(java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)).replaceAll("******");
+    }
+
     private String preview(String value) {
         if (value == null || value.isBlank()) {
             return "(空)";
         }
-        String compact = value.replaceAll("\\s+", " ").trim();
+        String compact = masked(value).replaceAll("\\s+", " ").trim();
         return compact.length() <= 80 ? compact : compact.substring(0, 80) + "…";
     }
 

@@ -15,4 +15,8 @@ public final class ProvisionRepository {
     public Optional<Map<String,Object>> findLock(String uuid) { return documents.findById(GAME_LOCKS, uuid); }
     public void saveLock(String uuid, Map<String,Object> doc) { documents.save(GAME_LOCKS, uuid, doc); }
     public void deleteLock(String uuid) { documents.delete(GAME_LOCKS, uuid); }
+    /** 停用中的小号是否已让出名额：只有退群停用的仍占用（没有停用记录的是旧版解绑）。 */
+    public boolean slotFreed(String uuid) {
+        return findLock(uuid).map(lock -> !"qq-group-leave".equals(lock.get("reason"))).orElse(true);
+    }
 }

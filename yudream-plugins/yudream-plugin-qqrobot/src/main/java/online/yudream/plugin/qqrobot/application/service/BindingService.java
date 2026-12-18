@@ -99,9 +99,12 @@ public class BindingService {
             }
             if (batch.size() < 100) break;
         }
-		long existingForSocial = owner == null ? owned(socialId, protocol, connectionId, groupId).size() : siteRecords(owner).size();
-        if (existingForSocial >= current.accountsPerSocial()) {
-            throw QqRobotException.conflict("该社交账号最多绑定 " + current.accountsPerSocial() + " 个游戏账号");
+        // 与官网开通共用的进程内锁：两边同时新增时后到的能看到先到的
+        synchronized (gameIdLock(owner, socialId)) {
+        var used = gameIds(owner, owned(socialId, protocol, connectionId, groupId));
+        String incoming = playerUuid.isBlank() ? "name:" + playerName.toLowerCase(java.util.Locale.ROOT) : playerUuid;
+        if (!used.containsKey(incoming) && used.size() >= current.accountsPerSocial()) {
+            throw QqRobotException.conflict("每个官网账号 / QQ 最多 " + current.accountsPerSocial() + " 个游戏 ID（主号包含在内），名额已用完");
         }
         String id = BindingRecord.key(socialId, playerName);
         if (documents.findById(COLLECTION, id).isPresent()) id = java.util.UUID.randomUUID().toString();
@@ -112,6 +115,40 @@ public class BindingService {
         documents.save(COLLECTION, record.id(), record.toDocument());
         clearRestored(owner, playerUuid);
         return new BindOutcome(record, true);
+        }
+    }
+
+    private static Object gameIdLock(Long owner, String socialId) {
+        return ("yg-game-ids:" + (owner == null ? "qq:" + socialId : owner)).intern();
+    }
+
+    private volatile java.util.function.Function<Long, Map<String, String>> websiteRoles = owner -> Map.of();
+
+    /** 官网账号占用名额的游戏角色（UUID → 角色名）；读取失败须抛异常。 */
+    public void websiteRoles(java.util.function.Function<Long, Map<String, String>> lookup) {
+        this.websiteRoles = lookup;
+    }
+
+    /** 已占用的游戏 ID：官网角色与绑定记录合并去重。没有 UUID 的旧记录按角色名对应。 */
+    private Map<String, String> gameIds(Long owner, List<BindingRecord> own) {
+        Map<String, String> used = new java.util.LinkedHashMap<>();
+        if (owner != null) websiteRoles.apply(owner).forEach((uuid, name) -> used.put(canonicalUuid(uuid), name));
+        for (var record : owner == null ? own : siteRecords(owner)) {
+            if (!record.playerUuid().isBlank()) used.putIfAbsent(record.playerUuid(), record.playerName());
+            else if (used.values().stream().noneMatch(name -> name.equalsIgnoreCase(record.playerName())))
+                used.put("name:" + record.playerName().toLowerCase(java.util.Locale.ROOT), record.playerName());
+        }
+        return used;
+    }
+
+    /** 该官网账号的绑定记录（UUID 或 name:角色名 → 角色名），供官网开通时一并计入名额。 */
+    public Map<String, String> boundRoles(Long owner) {
+        Map<String, String> result = new java.util.LinkedHashMap<>();
+        for (var record : siteRecords(owner)) {
+            result.put(record.playerUuid().isBlank() ? "name:" + record.playerName().toLowerCase(java.util.Locale.ROOT)
+                    : record.playerUuid(), record.playerName());
+        }
+        return result;
     }
 
     public static String normalizePlayer(String playerName, boolean forbidChinese) {
@@ -169,8 +206,9 @@ public class BindingService {
             return Map.of("removed", matches.size(), "skipped", players.size() - matches.size());
         }
         var owner = verifiedOwner(messagingIdentity(qq, "milky", "", ""));
-        int owned = owner == null ? owned(qq, "milky", "", "").size() : siteRecords(owner).size();
-        if (!pending.isEmpty() && owned + pending.size() > settings.bindSettings().accountsPerSocial())
+        var used = gameIds(owner, owned(qq, "milky", "", ""));
+        pending.forEach(record -> used.put(record.playerUuid(), record.playerName()));
+        if (!pending.isEmpty() && used.size() > settings.bindSettings().accountsPerSocial())
             return Map.of("overLimit", players.size());
         if (mode.equals("apply")) {
             for (var record : pending) documents.save(COLLECTION, record.id(), record.toDocument());

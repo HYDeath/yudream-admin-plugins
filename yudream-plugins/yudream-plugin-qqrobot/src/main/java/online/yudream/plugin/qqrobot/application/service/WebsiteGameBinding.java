@@ -55,6 +55,25 @@ public final class WebsiteGameBinding {
         };
     }
 
+    /** 因「须在 QQ 群内」不能进服的原因；查不到时抛异常（按暂不可用处理）。只在开启该要求时调用。 */
+    public Optional<String> entryRefusal(String uuid) {
+        if (!context.dependencyAvailable("registration-provision")) throw QqRobotException.unavailable("官网账号服务暂不可用");
+        return context.service("registration-provision", online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class)
+                .orElseThrow(() -> QqRobotException.unavailable("官网账号服务暂不可用")).entryRefusal(uuid);
+    }
+
+    /** 占用名额的官网角色（UUID → 角色名）；未安装 registration-provision 时为空。 */
+    public java.util.Map<String, String> occupyingRoles(Long owner) {
+        if (!context.dependencyAvailable("registration-provision")) return java.util.Map.of();
+        try {
+            var result = new java.util.LinkedHashMap<String, String>();
+            for (var role : roles().occupyingRoles(owner.toString())) result.put(role.uuid(), role.name());
+            return result;
+        } catch (IllegalStateException | LinkageError error) {
+            throw QqRobotException.unavailable("暂时无法核对游戏 ID 数量，请稍后重试");
+        }
+    }
+
     public BindingService.BindOutcome addProfile(PluginMessagingIdentity identity, String playerName) {
         if (!usable(identity)) throw QqRobotException.badRequest("请先在官网验证当前 QQ 身份");
         Long owner = context.framework().users().findByMessagingIdentity(identity).map(profile -> profile.id())

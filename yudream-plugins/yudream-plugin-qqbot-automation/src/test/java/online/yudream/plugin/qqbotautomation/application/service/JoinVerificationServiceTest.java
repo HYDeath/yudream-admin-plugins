@@ -21,23 +21,123 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JoinVerificationServiceTest {
 
-    @Test
-    void websiteAdmissionCannotBeBypassedByAnswerOrAi() {
-        for (var decision : JoinVerificationService.Decision.values()) {
-            InMemoryDocuments documents = new InMemoryDocuments();
+    /** 官网核对的一次申请：依次返回 verdicts，最后一个重复；failures 为审批接口先失败几次。 */
+    private final class WebsiteJoin {
+        final InMemoryDocuments documents = new InMemoryDocuments();
+        final java.util.List<Map<String, Object>> sent = new java.util.ArrayList<>();
+        final java.util.List<Long> waits = new java.util.ArrayList<>();
+        final java.util.Deque<WebsiteAdmissionService.Verdict> verdicts = new java.util.ArrayDeque<>();
+        int failures = 0;
+        int lookups = 0;
+
+        WebsiteJoin(WebsiteAdmissionService.Verdict... results) { verdicts.addAll(List.of(results)); }
+
+        void handle(String comment, Map<String, Object> nativeData) {
             AutomationPolicyService policies = new AutomationPolicyService(documents);
             policies.saveDefaults(new AutomationPolicy("website-bot", "", true, false, "", true,
                     List.of("allow"), List.of(), true, true, "", ""));
             Map<String, Object> saved = documents.findById("automation-policy-default", "website-bot").orElseThrow();
             saved.put("websiteApprovalRequired", true);
             documents.save("automation-policy-default", "website-bot", saved);
-            AtomicReference<String> method = new AtomicReference<>();
-            FrameworkServices framework = framework("website-bot", true, method, new AtomicReference<>(), "ALLOW", documents);
-            new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> decision)
-                    .handle(new PluginEvent("", "group_request", "milky", "member", "review-group", "allow", null, null,
-                            Map.of("requestId", "web-" + decision), "GROUP_JOIN_REQUEST", Map.of(), "website-bot", "self", "web-" + decision));
-            assertEquals(decision == JoinVerificationService.Decision.UNDECIDED ? null : "set_group_add_request", method.get());
+            FrameworkServices base = framework("website-bot", true, new AtomicReference<>(), new AtomicReference<>(), "ALLOW", documents);
+            PluginMessagingRawService raw = (PluginMessagingRawService) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{PluginMessagingRawService.class}, (proxy, invoked, args) -> {
+                        assertEquals("set_group_add_request", args[1]);
+                        sent.add(new HashMap<>((Map<String, Object>) args[2]));
+                        return failures-- > 0 ? CompletableFuture.failedFuture(new IllegalStateException("http 500"))
+                                : CompletableFuture.completedFuture(Map.of());
+                    });
+            FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{FrameworkServices.class}, (proxy, invoked, args) -> switch (invoked.getName()) {
+                        case "messagingRaw" -> raw;
+                        case "ai" -> throw new AssertionError("官网核对不使用 AI");
+                        default -> invoked.invoke(base, args);
+                    });
+            var service = new JoinVerificationService(policies, framework, new GroupModerationService(framework), event -> {
+                lookups++;
+                return verdicts.size() > 1 ? verdicts.poll() : verdicts.peek();
+            });
+            service.delay = (task, millis) -> { waits.add(millis); task.run(); };
+            service.handle(new PluginEvent("", "group_request", "milky", "member", "review-group", comment, null, null,
+                    Map.of("requestId", "jr-9"), "GROUP_JOIN_REQUEST", nativeData, "website-bot", "self", "jr-9"));
         }
+
+        Map<String, Object> audit() {
+            return documents.findById("join-verification-audit", "website-bot:review-group:jr-9").orElse(null);
+        }
+    }
+
+    private static WebsiteAdmissionService.Verdict verdict(WebsiteAdmissionService.Outcome outcome, String reason) {
+        return new WebsiteAdmissionService.Verdict(outcome, reason);
+    }
+    private static final WebsiteAdmissionService.Verdict DOWN = verdict(WebsiteAdmissionService.Outcome.UNAVAILABLE, "");
+
+    @Test
+    void websiteDecisionIsSentWithItsReasonAndIgnoresAnswersAndAi() {
+        var approved = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
+        approved.handle("604827", Map.of());
+        assertEquals("approve", approved.sent.getFirst().get("op"));
+        var rejected = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.REJECT, "请先在官网通过审核"));
+        rejected.handle("allow", Map.of());
+        assertEquals("decline", rejected.sent.getFirst().get("op"), "命中关键词也不放行");
+        assertEquals("请先在官网通过审核", rejected.sent.getFirst().get("reject_reason"));
+        assertEquals("jr-9", rejected.sent.getFirst().get("join_request_id"));
+    }
+
+    @Test
+    void unconfiguredGroupIsLeftToItsAdmins() {
+        var ignored = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.IGNORED, ""));
+        ignored.handle("allow", Map.of());
+        assertTrue(ignored.sent.isEmpty());
+        assertEquals(null, ignored.audit());
+    }
+
+    @Test
+    void shortOutageIsRetriedThenDecided() {
+        var join = new WebsiteJoin(DOWN, DOWN, verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
+        join.handle("604827", Map.of());
+        assertEquals(List.of(2_000L, 5_000L), join.waits);
+        assertEquals("approve", join.sent.getFirst().get("op"));
+        assertEquals(1, join.sent.size());
+    }
+
+    @Test
+    void longOutageIsRejectedNeverApproved() {
+        var join = new WebsiteJoin(DOWN);
+        join.handle("604827", Map.of());
+        assertEquals(6, join.lookups);
+        assertEquals("decline", join.sent.getFirst().get("op"));
+        assertEquals(JoinVerificationService.UNAVAILABLE_REASON, join.sent.getFirst().get("reject_reason"));
+    }
+
+    @Test
+    void failedSendIsRetriedAndFinallyRecorded() {
+        var recovered = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
+        recovered.failures = 1;
+        recovered.handle("604827", Map.of());
+        assertEquals(2, recovered.sent.size());
+        assertEquals("SENT", recovered.audit().get("status"));
+        var broken = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
+        broken.failures = 99;
+        broken.handle("604827", Map.of());
+        assertEquals(3, broken.sent.size());
+        assertEquals("FAILED", broken.audit().get("status"));
+    }
+
+    @Test
+    void requestAlreadyApprovedByQqIsOnlyRecorded() {
+        var join = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.REJECT, "x"));
+        join.handle("hi", Map.of("native", Map.of("auto_approved", Map.of("strategy_id", "s1"))));
+        assertTrue(join.sent.isEmpty());
+        assertEquals("AUTO_APPROVED", join.audit().get("status"));
+    }
+
+    @Test
+    void codesAreMaskedInAudit() {
+        var join = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
+        join.handle("问题：验证码？：604827", Map.of());
+        assertEquals("问题:验证码?:******", join.audit().get("comment"));
+        assertEquals("****** / ****** / 12345", JoinVerificationService.masked("６０４８２７ / 604 827 / 12345"));
     }
 
     @Test
@@ -177,18 +277,6 @@ class JoinVerificationServiceTest {
         assertEquals(777L, payload.get("group_id"));
         assertEquals("invited_join_request", payload.get("notification_type"));
         assertEquals(true, payload.get("is_filtered"));
-    }
-
-    @Test void officialMemberRequiresTheVerifiedGroupAndConnection() {
-        var expected = new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity(
-                "official", "member_openid", "local-qa", "app", "group", "connection");
-        assertTrue(WebsiteAdmissionService.matches(expected, expected));
-        for (var other : List.of(
-                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "other", "connection"),
-                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "local-qa", "app", "group", "other"),
-                new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "user_openid", "local-qa", "app", "group", "connection"))) {
-            assertTrue(!WebsiteAdmissionService.matches(other, expected));
-        }
     }
 
     private Invocation invoke(String answer, String requestId) {

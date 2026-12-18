@@ -59,8 +59,8 @@ function stateText(state: string) {
           <div class="grid max-w-3xl gap-4">
             <YdLabel class="grid gap-2">
               <span>每个用户最大角色数</span>
-              <YdNumberField v-model="model.settingsForm.maxPlayersPerUser" :min="0" :step="1" class="w-full" />
-              <span class="text-sm text-muted-foreground">0 表示不限制。</span>
+              <YdNumberField v-model="model.settingsForm.maxPlayersPerUser" :min="1" :max="2" :step="1" class="w-full" />
+              <span class="text-sm text-muted-foreground">主号包含在内，最多 2 个。已超过的老账号保留原有角色，只是不能再新增。</span>
             </YdLabel>
             <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
               <div class="grid gap-1">

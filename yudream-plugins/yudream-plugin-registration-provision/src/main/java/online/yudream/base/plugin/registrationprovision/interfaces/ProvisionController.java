@@ -39,6 +39,16 @@ public final class ProvisionController {
         }
     }
 
+    /** 超过两个游戏 ID 的老账号清单（只读）。 */
+    @PluginHttpEndpoint(method = "GET", path = "/admin/over-limit", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse overLimit() {
+        try {
+            return PluginHttpResponse.ok(Map.of("limit", 2, "accounts", service.overLimit()));
+        } catch (IllegalStateException error) {
+            return PluginHttpResponse.rawJson(503, Map.of("code", 503, "message", safeMessage(error)));
+        }
+    }
+
     static final String NOT_LOGGED_IN = "未登录或登录已过期";
 
     /**

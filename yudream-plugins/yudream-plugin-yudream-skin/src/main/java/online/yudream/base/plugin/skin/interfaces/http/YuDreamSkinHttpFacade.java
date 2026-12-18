@@ -167,6 +167,11 @@ public class YuDreamSkinHttpFacade {
         }
     }
 
+    public PluginHttpResponse overLimit() {
+        return PluginHttpResponse.ok(Map.of("limit", online.yudream.base.plugin.skin.domain.valobj.SkinSiteSettings.MAX_GAME_IDS,
+                "accounts", appService.overLimitOwners()));
+    }
+
     public PluginHttpResponse createPlayer(PluginHttpRequest request) {
         CreatePlayerRequest body = JsonSupport.read(request.body(), CreatePlayerRequest.class);
         return PluginHttpResponse.ok(appService.createPlayer(

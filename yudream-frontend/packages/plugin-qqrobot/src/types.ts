@@ -31,6 +31,10 @@ export interface BindSettings {
   bindSuccessCommands: string[]
   autoUnbindOnGroupLeave: boolean
   groupLeaveMode: 'off' | 'notify' | 'lock'
+  groupEntryRequired: boolean
+  groupEntryUnlinked: '' | 'block' | 'until' | 'allow'
+  groupEntryUnlinkedUntil: string
+  groupEntrySince: number
   renameOnBindSuccess: boolean
   preventUserRename: boolean
   ignoreAlreadyBoundName: boolean
@@ -315,6 +319,10 @@ export function emptyBindSettings(): BindSettings {
     bindSuccessCommands: [],
     autoUnbindOnGroupLeave: false,
     groupLeaveMode: 'notify',
+    groupEntryRequired: false,
+    groupEntryUnlinked: '',
+    groupEntryUnlinkedUntil: '',
+    groupEntrySince: 0,
     renameOnBindSuccess: true,
     preventUserRename: true,
     ignoreAlreadyBoundName: true,

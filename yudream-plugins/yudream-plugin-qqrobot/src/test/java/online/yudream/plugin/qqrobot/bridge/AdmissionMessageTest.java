@@ -32,7 +32,18 @@ class AdmissionMessageTest {
     WebsitePrimaryAdmission.Decision decision = WebsitePrimaryAdmission.Decision.DENIED;
     WebsiteRoles.RoleLogin role;
     boolean rolesDown = false;
-    final WebsitePrimaryAdmission admission = (player, uuid) -> decision;
+    boolean required = false;
+    String refusal = null;
+    boolean gateDown = false;
+    int gateCalls = 0;
+    final WebsitePrimaryAdmission admission = new WebsitePrimaryAdmission() {
+        @Override public Decision decision(String player, String uuid) { return decision; }
+        @Override public Optional<String> entryRefusal(String uuid) {
+            gateCalls++;
+            if (gateDown) throw new IllegalStateException("down");
+            return Optional.ofNullable(refusal);
+        }
+    };
     final WebsiteRoles roles = proxy(WebsiteRoles.class, (name, a) -> {
         if (rolesDown || !"roleLogin".equals(name)) throw new IllegalStateException("游戏档案暂时无法读取");
         return Optional.ofNullable(role);
@@ -44,14 +55,20 @@ class AdmissionMessageTest {
     });
 
     BridgeHub.AdmissionDecision join() {
+        return join("survival", ROLE);
+    }
+
+    BridgeHub.AdmissionDecision join(String server, String uuid) {
         var settings = new SettingsService(store);
         var document = new LinkedHashMap<>(settings.bindSettings().toDocument());
         document.put("forcedServers", List.of("survival"));
-        settings.saveBindSettings(BindSettings.fromDocument(document));
+        document.put("groupEntryRequired", required);
+        document.put("groupEntryUnlinked", "block");
+        docs.put("qqrobot-settings/bind", document);
         var bindings = new BindingService(store, settings);
         var hub = new BridgeHub(settings, new BindCodeService(), bindings, null, null, null, null);
         hub.attachWebsiteBinding(new WebsiteGameBinding(context, null, bindings));
-        return hub.proxyAdmission("Role", ROLE, "survival");
+        return hub.proxyAdmission("Role", uuid, server);
     }
 
     static WebsiteRoles.RoleLogin role(boolean primary, boolean locked, String reason) {
@@ -93,6 +110,42 @@ class AdmissionMessageTest {
         decision = WebsitePrimaryAdmission.Decision.APPROVED;
         assertTrue(join().allowed());
         assertEquals("", join().message());
+    }
+
+    @Test
+    void groupRequirementAppliesToEveryServerAndToAlts() {
+        required = true;
+        refusal = "进服需要先加入 QQ 群。";
+        decision = WebsitePrimaryAdmission.Decision.UNKNOWN; // 小号
+        for (String server : List.of("survival", "minigame")) {
+            assertFalse(join(server, ROLE).allowed(), server);
+            assertEquals(refusal, join(server, ROLE).message());
+        }
+        decision = WebsitePrimaryAdmission.Decision.DENIED; // 主号
+        assertEquals(refusal, join().message());
+        role = role(true, true, "qq-group-leave");
+        assertTrue(join().message().startsWith("你已退出 QQ 群"), "已停用的先说明怎么重新开通");
+    }
+
+    @Test
+    void groupLookupFailureIsDescribedAsTemporary() {
+        required = true;
+        gateDown = true;
+        decision = WebsitePrimaryAdmission.Decision.UNKNOWN;
+        assertFalse(join("minigame", ROLE).allowed());
+        assertTrue(join("minigame", ROLE).message().contains("稍后重试"));
+        assertFalse(join("minigame", ROLE).message().contains("不在"));
+        assertFalse(join("minigame", "").allowed(), "无法确认身份时不放行");
+    }
+
+    @Test
+    void requirementOffAsksNothing() {
+        refusal = "x";
+        decision = WebsitePrimaryAdmission.Decision.APPROVED;
+        assertTrue(join().allowed());
+        assertTrue(join("minigame", ROLE).allowed());
+        assertTrue(join("minigame", "").allowed());
+        assertEquals(0, gateCalls);
     }
 
     interface Call { Object on(String name, Object[] args); }

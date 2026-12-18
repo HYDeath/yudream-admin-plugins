@@ -36,4 +36,15 @@ public interface WebsiteRoles {
     default java.util.Optional<RoleLogin> roleLogin(String profileUuid) {
         throw new IllegalStateException("当前官网角色服务不支持查询角色归属");
     }
+
+    /** 每个官网账号的游戏 ID 上限，主号包含在内。 */
+    int MAX_GAME_IDS = 2;
+
+    /**
+     * 只读：占用名额的游戏角色（含退群停用、仍保留的）；已解绑的小号与已解除的正版小号不占名额。
+     * 读取失败时抛异常，调用方不得当作「没有角色」处理。
+     */
+    default java.util.List<RoleLogin> occupyingRoles(String owner) {
+        return roleLogins(owner).stream().filter(role -> role.primary() || !role.locked()).toList();
+    }
 }

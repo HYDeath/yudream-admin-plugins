@@ -46,6 +46,31 @@ public final class GroupMembershipCheck implements QqGroupMembership {
         return links.linked(Long.valueOf(owner)) ? Link.LINKED : Link.NOT_LINKED;
     }
 
+    private volatile GroupEntryGate gate;
+    private volatile Function<Long, Map<String, String>> bound = owner -> Map.of();
+
+    public void attachEntryGate(GroupEntryGate gate, Function<Long, Map<String, String>> bound) {
+        this.gate = gate;
+        this.bound = bound;
+    }
+
+    @Override
+    public boolean entryRequired() {
+        return gate != null && gate.required();
+    }
+
+    @Override
+    public java.util.Optional<String> entryRefusal(online.yudream.base.plugin.registrationprovision.api.WebsiteAccounts.Account account) {
+        if (gate == null) return java.util.Optional.empty();
+        return account == null ? gate.refuseUnknownPlayer()
+                : gate.refuse(Long.valueOf(account.owner()), account.standing().name(), account.knownSince());
+    }
+
+    @Override
+    public Map<String, String> boundRoles(String owner) {
+        return bound.apply(Long.valueOf(owner));
+    }
+
     /** 只按群成员名册判断。 */
     Status roster(String owner) {
         Set<String> qqs = qqNumbers.apply(owner);

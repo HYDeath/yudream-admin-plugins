@@ -13,7 +13,7 @@ export function useSkinPlugin(sdk: YuDreamPluginSdk) {
 
   const me = ref<SkinMe | null>(null)
   const summary = ref<SkinSummary>({ users: 0, players: 0, textures: 0, closetItems: 0, options: 0 })
-  const settings = ref<SkinSettings>({ maxPlayersPerUser: 3, allowPublicUpload: true, siteNotice: '' })
+  const settings = ref<SkinSettings>({ maxPlayersPerUser: 2, allowPublicUpload: true, siteNotice: '' })
   const users = ref<SkinUser[]>([])
   const players = ref<SkinPlayer[]>([])
   const textures = ref<SkinTexture[]>([])
@@ -38,7 +38,7 @@ export function useSkinPlugin(sdk: YuDreamPluginSdk) {
     publicAccess: true,
   })
   const closetForm = reactive({ userId: '', textureHash: '', itemName: '' })
-  const settingsForm = reactive<SkinSettings>({ maxPlayersPerUser: 3, allowPublicUpload: true, siteNotice: '' })
+  const settingsForm = reactive<SkinSettings>({ maxPlayersPerUser: 2, allowPublicUpload: true, siteNotice: '' })
   const migrationForm = reactive({
     host: 'localhost',
     port: 3306,

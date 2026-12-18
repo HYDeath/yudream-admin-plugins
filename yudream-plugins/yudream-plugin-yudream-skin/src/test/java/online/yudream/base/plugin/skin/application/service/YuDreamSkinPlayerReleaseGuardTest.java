@@ -116,6 +116,74 @@ class YuDreamSkinPlayerReleaseGuardTest {
         assertTrue(repository.findPlayerByName(PLAYER).isPresent());
     }
 
+    // ---------- 每个账号两个游戏 ID ----------
+
+    private SkinPlayer create(String name) {
+        return service.createPlayer(new online.yudream.base.plugin.skin.application.cmd.CreatePlayerCmd(name, OWNER), Long.valueOf(OWNER));
+    }
+
+    @Test
+    void thirdRoleIsRefusedOnEveryCreationPath() {
+        create("SecondRole");
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> create("ThirdRole")).getMessage().contains("最多 2 个游戏 ID"));
+        assertThrows(IllegalArgumentException.class, () -> service.createPlayerForOwner(OWNER, "ThirdRole"));
+        assertEquals(2, repository.findPlayersByOwner(OWNER).size());
+    }
+
+    @Test
+    void storedLooserSettingDoesNotRaiseTheLimit() {
+        for (Integer stored : new Integer[]{null, 0, 2, 3, 50}) {
+            assertEquals(2, new online.yudream.base.plugin.skin.domain.valobj.SkinSiteSettings(stored, true, "").safeMaxPlayersPerUser());
+        }
+        assertEquals(1, new online.yudream.base.plugin.skin.domain.valobj.SkinSiteSettings(1, true, "").safeMaxPlayersPerUser());
+    }
+
+    @Test
+    void unboundAltFreesItsSlotAndUnknownStateDoesNot() {
+        create("SecondRole");
+        var freed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        guards.add(new PluginSkinPlayerReleaseGuard() {
+            @Override public Optional<String> releaseBlockedReason(online.yudream.base.plugin.skin.api.PluginSkinProfile profile) { return Optional.empty(); }
+            @Override public boolean slotFreed(online.yudream.base.plugin.skin.api.PluginSkinProfile profile) {
+                if (!freed.get()) throw new IllegalStateException("db down");
+                return profile.uuid().equals(UUID);
+            }
+        });
+        create("ThirdRole");
+        freed.set(false);
+        assertThrows(IllegalArgumentException.class, () -> create("FourthRole"));
+    }
+
+    @Test
+    void overLimitAccountsAreReportedAndKept() {
+        for (int index = 1; index <= 3; index++) {
+            repository.savePlayer(new SkinPlayer("%032x".formatted(index), OWNER, "Old" + index, "old" + index, null, null, null, 1L,
+                    SkinPlayer.KIND_OFFLINE, null));
+        }
+        var report = service.overLimitOwners();
+        assertEquals(1, report.size());
+        assertEquals(4, report.getFirst().get("count"));
+        assertEquals(4, repository.findPlayersByOwner(OWNER).size());
+        assertThrows(IllegalArgumentException.class, () -> create("FifthRole"));
+    }
+
+    @Test
+    void simultaneousCreationNeverExceedsTheLimit() throws Exception {
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
+        var results = new ArrayList<java.util.concurrent.Future<Boolean>>();
+        for (int index = 0; index < 8; index++) {
+            String name = "Racer" + index;
+            results.add(pool.submit(() -> {
+                try { create(name); return true; } catch (IllegalArgumentException expected) { return false; }
+            }));
+        }
+        int created = 0;
+        for (var result : results) if (result.get()) created++;
+        pool.shutdown();
+        assertEquals(1, created);
+        assertEquals(2, repository.findPlayersByOwner(OWNER).size());
+    }
+
     private static PluginHttpRequest request(String method, String path) {
         return new PluginHttpRequest(method, path, Map.of(), Map.of(), "",
                 new PluginPrincipal(Long.valueOf(OWNER), List.of()));
@@ -123,13 +191,13 @@ class YuDreamSkinPlayerReleaseGuardTest {
 
     private static final class InMemoryDocuments implements PluginDocumentStore {
 
-        private final Map<String, Map<String, Map<String, Object>>> collections = new LinkedHashMap<>();
+        private final Map<String, Map<String, Map<String, Object>>> collections = new java.util.concurrent.ConcurrentHashMap<>();
 
         @Override
         public Map<String, Object> save(String collection, String id, Map<String, Object> document) {
             Map<String, Object> saved = new LinkedHashMap<>(document);
             saved.put("id", id);
-            collections.computeIfAbsent(collection, ignored -> new LinkedHashMap<>()).put(id, saved);
+            collections.computeIfAbsent(collection, ignored -> new java.util.concurrent.ConcurrentHashMap<>()).put(id, saved);
             return new LinkedHashMap<>(saved);
         }
 

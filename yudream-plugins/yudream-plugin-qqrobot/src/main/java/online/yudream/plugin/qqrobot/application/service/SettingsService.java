@@ -52,6 +52,18 @@ public class SettingsService {
         }
         BindSettings normalized = settings.normalized();
         validate(normalized);
+        BindSettings before = bindSettings();
+        if (normalized.groupEntryRequired()) {
+            if (normalized.groupEntryUnlinked().isEmpty()) {
+                throw QqRobotException.badRequest("开启「在 QQ 群内才能进服」前，请选择从未关联的老玩家如何处理；选宽限时须填写有效日期");
+            }
+            if (!before.groupEntryRequired() && groups(1, 100).stream().noneMatch(group -> group.enabled() && group.bindEnabled())) {
+                throw QqRobotException.badRequest("还没有配置并启用 QQ 群，开启后所有人都进不了服；请先在群组管理里配置");
+            }
+        }
+        // 开启时刻由服务端记录，用来区分老玩家；不接受页面传入的值
+        normalized = normalized.withGroupEntrySince(!normalized.groupEntryRequired() ? 0
+                : before.groupEntryRequired() && before.groupEntrySince() > 0 ? before.groupEntrySince() : System.currentTimeMillis());
         documents.save(COLLECTION, BIND_ID, normalized.toDocument());
         return normalized;
     }

@@ -416,12 +416,25 @@ public class BridgeHub {
     public AdmissionDecision proxyAdmission(String player, String uuid, String serverId) {
         if (!settings.bindSettings().isForced(serverId)) {
             bindings.observePlayer(BindingService.canonicalUuid(uuid), player);
-            return new AdmissionDecision(true, "");
+            return groupEntryRefusal(BindingService.canonicalUuid(uuid)).map(reason -> new AdmissionDecision(false, reason))
+                    .orElseGet(() -> new AdmissionDecision(true, ""));
         }
         return evaluateAdmission(player, BindingService.canonicalUuid(uuid), serverId);
     }
 
     public record AdmissionDecision(boolean allowed, String message) {}
+
+    /** 「在 QQ 群内才能进服」：所有服务器都检查，不只是强制绑定的；关闭时不查询。 */
+    private Optional<String> groupEntryRefusal(String uuid) {
+        if (!settings.bindSettings().groupEntryRequired()) return Optional.empty();
+        if (uuid.isBlank()) return Optional.of("服务器暂时无法验证游戏身份，请联系管理员。");
+        try {
+            if (websiteBinding == null) throw QqRobotException.unavailable("官网账号服务暂不可用");
+            return websiteBinding.entryRefusal(uuid);
+        } catch (RuntimeException | LinkageError error) {
+            return Optional.of("暂时无法确认你的账号与 QQ 群状态，请稍后重试。");
+        }
+    }
 
     private synchronized AdmissionDecision evaluateAdmission(String player, String uuid, String serverId) {
         var existing = bindings.observePlayer(uuid, player);
@@ -429,11 +442,14 @@ public class BridgeHub {
             try {
                 var primary = websiteBinding.primaryAdmission(player, uuid);
                 if (primary.isPresent()) return new AdmissionDecision(primary.get(), primary.get() ? ""
-                        : websiteBinding.lockedMessage(uuid).orElse("官网主号当前未获准入，请返回官网查看审核状态。"));
+                        : websiteBinding.lockedMessage(uuid).or(() -> groupEntryRefusal(uuid))
+                                .orElse("官网主号当前未获准入，请返回官网查看审核状态。"));
             } catch (RuntimeException | LinkageError error) {
                 return new AdmissionDecision(false, "官网主号审核暂不可用，请稍后重试。");
             }
         }
+        var groupEntry = groupEntryRefusal(uuid);
+        if (groupEntry.isPresent()) return new AdmissionDecision(false, groupEntry.get());
         if (existing.isPresent() && websiteBinding != null && !websiteBinding.reviewAllows(existing.get())) {
             return new AdmissionDecision(false, "当前账号尚未通过官网注册审核，请返回官网查看审核状态。");
         }

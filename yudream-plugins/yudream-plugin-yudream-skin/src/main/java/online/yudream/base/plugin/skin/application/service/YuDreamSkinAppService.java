@@ -352,6 +352,10 @@ public class YuDreamSkinAppService implements PluginSkinService {
     /** 装配期注入正版绑定服务（供启动器推送式绑定走跨插件 API）。 */
     public void bindOfficialBindService(OfficialBindService officialBindService) {
         this.officialBindService = officialBindService;
+        officialBindService.bindGameIdSlots(this::requireGameIdSlot, (ownerId, save) -> withGameIdSlot(ownerId, () -> {
+            save.run();
+            return null;
+        }));
     }
 
     private volatile java.util.function.Supplier<List<online.yudream.base.plugin.skin.api.PluginSkinGameLogin>> gameLogins = List::of;
@@ -490,10 +494,43 @@ public class YuDreamSkinAppService implements PluginSkinService {
         String ownerId = hasText(cmd.ownerId())
                 ? cmd.ownerId().trim()
                 : currentUserId == null ? "system" : String.valueOf(currentUserId);
-        int maxPlayers = settings().safeMaxPlayersPerUser();
-        if (maxPlayers > 0 && repository.findPlayersByOwner(ownerId).size() >= maxPlayers) {
-            throw new IllegalArgumentException("当前用户最多只能拥有 " + maxPlayers + " 个角色");
+        return withGameIdSlot(ownerId, () -> saveNewPlayer(ownerId, name));
+    }
+
+    private final Object gameIdSlots = new Object();
+
+    /** 新增角色前核对名额并保存，两步在同一把锁内，避免并发创建超过上限。已有的超额角色不受影响。 */
+    <T> T withGameIdSlot(String ownerId, java.util.function.Supplier<T> create) {
+        synchronized (gameIdSlots) {
+            requireGameIdSlot(ownerId);
+            return create.get();
         }
+    }
+
+    void requireGameIdSlot(String ownerId) {
+        if ("system".equals(ownerId)) return; // 站点自用角色，不属于任何玩家
+        int max = settings().safeMaxPlayersPerUser();
+        long used = repository.findPlayersByOwner(ownerId).stream().filter(player -> !slotFreed(player)).count();
+        if (used >= max) {
+            throw new IllegalArgumentException("每个官网账号最多 " + max + " 个游戏 ID（主号包含在内），名额已用完");
+        }
+    }
+
+    private boolean slotFreed(SkinPlayer player) {
+        try {
+            var guards = releaseGuards.get();
+            PluginSkinProfile profile = bareProfile(player);
+            return guards != null && guards.stream().anyMatch(guard -> guard.slotFreed(profile));
+        } catch (RuntimeException | LinkageError failure) {
+            return false; // 核对不了时按仍占用处理
+        }
+    }
+
+    private SkinPlayer saveNewPlayer(String ownerId, String name) {
+        // 锁内再查一次同名，避免两个请求同时通过前面的检查
+        repository.findPlayerByName(name).ifPresent(ignored -> {
+            throw new IllegalArgumentException("角色名已存在");
+        });
         String offlineIdentityId = newOfflineIdentityId();
         SkinPlayer player = repository.savePlayer(new SkinPlayer(
                 nextOfflineUuid(ownerId, offlineIdentityId),
@@ -530,6 +567,24 @@ public class YuDreamSkinAppService implements PluginSkinService {
         byte[] random = new byte[16];
         new java.security.SecureRandom().nextBytes(random);
         return java.util.HexFormat.of().formatHex(random);
+    }
+
+    /** 角色数超过上限的老账号（只报告）。 */
+    public List<Map<String, Object>> overLimitOwners() {
+        Map<String, List<SkinPlayer>> owners = new java.util.TreeMap<>();
+        for (int page = 1; ; page++) {
+            List<SkinPlayer> batch = repository.listPlayers(page, 200);
+            batch.stream().filter(player -> player.ownerId() != null && !"system".equals(player.ownerId()))
+                    .forEach(player -> owners.computeIfAbsent(player.ownerId(), ignored -> new java.util.ArrayList<>()).add(player));
+            if (batch.size() < 200) break;
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        owners.forEach((owner, players) -> {
+            List<String> names = players.size() <= SkinSiteSettings.MAX_GAME_IDS ? List.of()
+                    : players.stream().filter(player -> !slotFreed(player)).map(SkinPlayer::name).toList();
+            if (names.size() > SkinSiteSettings.MAX_GAME_IDS) result.add(Map.of("userId", owner, "count", names.size(), "roles", names));
+        });
+        return result;
     }
 
     public SkinPlayer assignTextures(String playerName, AssignTextureCmd cmd) {
@@ -831,7 +886,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
         if (maxPlayers < 0) {
             throw new IllegalArgumentException("最多角色数不能小于 0");
         }
-        return repository.saveSettings(new SkinSiteSettings(maxPlayers, cmd.allowPublicUpload(), cmd.siteNotice()));
+        return repository.saveSettings(new SkinSiteSettings(new SkinSiteSettings(maxPlayers, null, null).safeMaxPlayersPerUser(), cmd.allowPublicUpload(), cmd.siteNotice()));
     }
 
     public MigrationReport migrate(MigrationCmd cmd) {

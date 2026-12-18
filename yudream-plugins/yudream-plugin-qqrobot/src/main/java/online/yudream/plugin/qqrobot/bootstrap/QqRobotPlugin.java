@@ -77,7 +77,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.34";
+	public static final String VERSION = "0.9.35";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -145,6 +145,7 @@ public class QqRobotPlugin implements YuDreamPlugin {
         bindings.primaryLookup(websiteBinding::primaryName);
         bindings.altRevoker(websiteBinding::revokeAlt);
         bindings.gameLoginRevoker(websiteBinding::revokeGameLogin);
+        bindings.websiteRoles(websiteBinding::occupyingRoles);
         var links = new online.yudream.plugin.qqrobot.application.service.QqLinkService(context.documents(),
                 linkAccounts(context.framework().users(), bindings), linkGroups(settings), java.time.Clock.systemUTC());
         online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck membership = null;
@@ -157,12 +158,21 @@ public class QqRobotPlugin implements YuDreamPlugin {
                                 () -> context.framework().messaging().connections(),
                                 owner -> online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck.qqNumbersOf(users, owner),
                                 context.framework().messagingRaw(), links);
+                membership.attachEntryGate(new online.yudream.plugin.qqrobot.application.service.GroupEntryGate(settings, links,
+                        java.time.Clock.systemUTC()), bindings::boundRoles);
                 context.exposeService(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class, membership);
             } catch (LinkageError error) {
                 System.getLogger("qqrobot").log(System.Logger.Level.WARNING,
                         "registration-provision too old for QqGroupMembership: {0}", error.toString());
             }
         }
+        // 入群申请核对：由 qqbot-automation 在群策略开启「以官网审核结果为准」时调用
+        var accounts = new online.yudream.plugin.qqrobot.application.service.WebsiteAccountLookup(context);
+        context.exposeService(online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi.class, (identity, nickname, answers, appliedAt) -> {
+            var decision = links.admit(identity, nickname, answers, appliedAt,
+                    owner -> online.yudream.plugin.qqrobot.application.service.GroupEntryGate.accountRefusal(accounts.standing(owner)));
+            return java.util.Map.of("outcome", decision.outcome().name(), "reason", decision.reason());
+        });
         bridge.attachWebsiteBinding(websiteBinding);
         // 注册审核撤销后立即踢出该用户在线的主号与小号（registration-review 缺失时跳过）。
         // 监听器实现 registration-review 的接口，类加载本身就可能失败，所以在调用点兜底。

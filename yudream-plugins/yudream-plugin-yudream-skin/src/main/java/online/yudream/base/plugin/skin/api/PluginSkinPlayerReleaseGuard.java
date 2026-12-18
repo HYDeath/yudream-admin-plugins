@@ -24,4 +24,9 @@ public interface PluginSkinPlayerReleaseGuard {
      * @return 阻止原因；为空表示允许
      */
     Optional<String> releaseBlockedReason(PluginSkinProfile profile);
+
+    /** 该角色是否已让出「每个账号两个游戏 ID」的名额（例如已解绑停用的小号）；默认仍占用。 */
+    default boolean slotFreed(PluginSkinProfile profile) {
+        return false;
+    }
 }

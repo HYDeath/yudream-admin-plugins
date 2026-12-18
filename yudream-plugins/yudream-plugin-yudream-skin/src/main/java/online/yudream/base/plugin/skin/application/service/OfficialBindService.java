@@ -74,6 +74,15 @@ public class OfficialBindService {
         this.profileSyncs = supplier == null ? List::of : supplier;
     }
 
+    /** 正版绑定会新增一个角色时的名额核对；由 YuDreamSkinAppService 装配，与普通创建共用同一把锁。 */
+    private volatile java.util.function.Consumer<String> gameIdSlotCheck = ownerId -> { };
+    private volatile java.util.function.BiConsumer<String, Runnable> gameIdSlot = (ownerId, save) -> save.run();
+
+    void bindGameIdSlots(java.util.function.Consumer<String> check, java.util.function.BiConsumer<String, Runnable> slot) {
+        this.gameIdSlotCheck = check;
+        this.gameIdSlot = slot;
+    }
+
     public synchronized Map<String, Object> settings() {
         Map<String, Object> raw = binds.settings();
         settingsSnapshot = Map.copyOf(raw);
@@ -526,6 +535,8 @@ public class OfficialBindService {
         if (conflict != null) {
             throw new IllegalArgumentException(conflict);
         }
+        // 正版角色不落在已有角色上就会成为新的游戏 ID
+        if (players.findPlayerByUuid(profile.id()).isEmpty() && attachedRole(ownerId, profile) == null) gameIdSlotCheck.accept(ownerId);
     }
 
     /** UUID 维度的冲突裁决（他人绑定、冷却期、UUID 被离线/他人角色占用）；角色名冲突单独裁决。 */
@@ -605,12 +616,14 @@ public class OfficialBindService {
             }
             return;
         }
-        players.savePlayer(new SkinPlayer(profile.id(), ownerId, profile.name(),
+        SkinPlayer official = new SkinPlayer(profile.id(), ownerId, profile.name(),
                 profile.name().toLowerCase(java.util.Locale.ROOT),
                 existing == null ? null : existing.skinHash(),
                 existing == null ? null : existing.capeHash(),
                 existing == null ? null : existing.migratedPid(), now,
-                SkinPlayer.KIND_OFFICIAL, null));
+                SkinPlayer.KIND_OFFICIAL, null);
+        if (existing != null) players.savePlayer(official);
+        else gameIdSlot.accept(ownerId, () -> players.savePlayer(official));
     }
 
     // ---- 正版档案传播（改名 / YGLogin premiumId / 身份桥）----

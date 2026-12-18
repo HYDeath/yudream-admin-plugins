@@ -199,7 +199,7 @@ const alertGroupOptions = computed(() => {
           </div>
         </div>
         <div class="qa-switch-tile">
-          <div class="qa-switch-tile__text"><p class="qa-switch-tile__title">以官网审核为准</p><p class="qa-switch-tile__desc">仅最终审核通过的可信关联账号可自动入群；待审或身份未关联时保留人工处理。</p></div>
+          <div class="qa-switch-tile__text"><p class="qa-switch-tile__title">以官网审核为准</p><p class="qa-switch-tile__desc">申请人在入群申请里填官网的 6 位验证码，官网审核通过才放行，其余一律拒绝并说明原因。需同时开启入群验证；只处理已在 QQ 机器人「群组管理」里启用的群。</p></div>
           <div class="qa-switch-tile__controls">
             <YdTooltip v-if="allowInheritance" text="开启后自定义该字段，关闭则继承默认"><YdSwitch :model-value="!isInherited('websiteApprovalRequired')" @update:model-value="setOverride('websiteApprovalRequired', $event ?? false)" /></YdTooltip>
             <YdSwitch :model-value="Boolean(valueFor('websiteApprovalRequired'))" :disabled="isInherited('websiteApprovalRequired')" @update:model-value="update('websiteApprovalRequired', $event ?? false)" />

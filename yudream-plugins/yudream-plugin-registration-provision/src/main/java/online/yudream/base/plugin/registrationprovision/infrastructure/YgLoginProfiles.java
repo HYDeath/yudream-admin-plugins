@@ -15,6 +15,19 @@ import java.util.Properties;
 /** Access to the game login database through verified website ownership mappings. */
 public final class YgLoginProfiles {
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** 每个官网账号一个主号加一个小号。 */
+    private static final int MAX_ALTS = online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.MAX_GAME_IDS - 1;
+    public static final String LIMIT_REACHED = "每个官网账号最多两个游戏 ID（主号 + 一个小号），名额已用完";
+    /** 停用中的小号（UUID）是否已让出名额：解绑停用的让出，退群停用的仍占用。 */
+    private final java.util.function.Predicate<String> freed;
+
+    public YgLoginProfiles() {
+        this(uuid -> false);
+    }
+
+    public YgLoginProfiles(java.util.function.Predicate<String> freed) {
+        this.freed = freed;
+    }
 
     public void create(String owner, String uuid, String name, String password) {
         create(owner, uuid, name, password, false);
@@ -382,6 +395,7 @@ public final class YgLoginProfiles {
                     }
                 }
                 if (isRevoked(mapped)) {
+                    requireSlot(db, owner, plain(uuid), alt);
                     reopenProfile(db, owner, plain(uuid), name, password, blankToNull(plain(premium)), table, blankToNull(plain(skinId)));
                 } else {
                     writeProfile(db, owner, plain(uuid), name, password, alt, blankToNull(plain(premium)));
@@ -495,7 +509,7 @@ public final class YgLoginProfiles {
         }
     }
 
-    private static Optional<String> writeOfficial(Connection db, String owner, String officialUuid, String name) throws SQLException {
+    private Optional<String> writeOfficial(Connection db, String owner, String officialUuid, String name) throws SQLException {
         Optional<String> linked = linkedGameId(db, officialUuid, true);
         String uuid;
         boolean converting = false;
@@ -516,6 +530,8 @@ public final class YgLoginProfiles {
         if (isRevoked(mapped.get().playerName())) return Optional.empty();
         String table = mapped.get().table();
         String mappedName = mapped.get().playerName();
+        // 重新绑定同一正版会恢复已解除的小号：恢复前也要有空余名额。
+        if (isReleased(mappedName) && "website_alt_profiles".equals(table)) requireSlot(db, owner, uuid, true);
         String premium;
         String nickname;
         try (var q = db.prepareStatement("SELECT premiumId, lastNickname FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=? FOR UPDATE")) {
@@ -806,7 +822,7 @@ public final class YgLoginProfiles {
     public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {}
 
     /** 官网主号 / 小号映射；name 取角色名（停用后映射名被替换，角色名仍在 user_profiles.lastNickname）。 */
-    public record RoleMapping(String owner, String uuid, String name, boolean primary, boolean revoked) {}
+    public record RoleMapping(String owner, String uuid, String name, boolean primary, boolean revoked, boolean released) {}
 
     /** 按官网账号列出全部映射（主号在前）。不要求映射名与角色名一致，避免漏掉改过名或已停用的角色。 */
     public java.util.List<RoleMapping> mappingsOf(String owner) {
@@ -832,7 +848,7 @@ public final class YgLoginProfiles {
                     String mapped = rows.getString(3);
                     String nickname = rows.getString(4);
                     result.add(new RoleMapping(rows.getString(1), rows.getString(2),
-                            nickname == null || nickname.isBlank() ? mapped : nickname, rows.getBoolean(5), isRevoked(mapped)));
+                            nickname == null || nickname.isBlank() ? mapped : nickname, rows.getBoolean(5), isRevoked(mapped), isReleased(mapped)));
                 }
             }
             return result;
@@ -997,7 +1013,60 @@ public final class YgLoginProfiles {
         }
     }
 
-    private static void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt,
+    /**
+     * 名额校验，与写入在同一个 SERIALIZABLE 事务内：锁住该账号的全部映射，并发开通时后到的会被拒绝或回滚。
+     * 已经占用名额的角色（self）重新开通不受影响，超额的老账号因此不会被误伤。
+     */
+    private void requireSlot(Connection db, String owner, String self, boolean alt) throws SQLException {
+        try (var q = db.prepareStatement("SELECT profile_uuid FROM website_primary_profiles WHERE owner_id=? FOR UPDATE")) {
+            q.setString(1, owner);
+            q.executeQuery().close();
+        }
+        int others = 0;
+        try (var q = db.prepareStatement("SELECT profile_uuid, player_name FROM website_alt_profiles WHERE owner_id=? FOR UPDATE")) {
+            q.setString(1, owner);
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) {
+                    String uuid = plain(rows.getString(1));
+                    boolean occupies = occupies(uuid, rows.getString(2));
+                    if (!uuid.equals(self)) others += occupies ? 1 : 0;
+                    else if (occupies) return;
+                }
+            }
+        }
+        // 主号的名额始终保留：小号最多一个；先有两个小号的老账号不能再开主号。
+        if (others >= (alt ? MAX_ALTS : MAX_ALTS + 1)) throw new IllegalStateException(LIMIT_REACHED);
+    }
+
+    private boolean occupies(String uuid, String mappedName) {
+        return !isReleased(mappedName) && !(isRevoked(mappedName) && freed.test(uuid));
+    }
+
+    /** 占用名额的映射（主号始终占用）。 */
+    public java.util.List<RoleMapping> occupying(String owner) {
+        return mappings("owner_id", owner).stream()
+                .filter(role -> role.primary() || !role.released() && !(role.revoked() && freed.test(plain(role.uuid())))).toList();
+    }
+
+    /** 超过名额的官网账号（只报告，不处理）。 */
+    public java.util.Map<String, java.util.List<RoleMapping>> overLimit() {
+        var owners = new java.util.ArrayList<String>();
+        try (var db = connect(); var q = db.prepareStatement("SELECT owner_id FROM ("
+                + "SELECT owner_id FROM website_primary_profiles UNION ALL SELECT owner_id FROM website_alt_profiles) m"
+                + " GROUP BY owner_id HAVING COUNT(*)>" + (MAX_ALTS + 1) + " ORDER BY owner_id"); var rows = q.executeQuery()) {
+            while (rows.next()) owners.add(rows.getString(1));
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+        var result = new java.util.LinkedHashMap<String, java.util.List<RoleMapping>>();
+        for (String owner : owners) {
+            var roles = occupying(owner);
+            if (roles.size() > MAX_ALTS + 1) result.put(owner, roles);
+        }
+        return result;
+    }
+
+    private void writeProfile(Connection db, String owner, String uuid, String name, String password, boolean alt,
                                      String premium) throws SQLException {
         boolean owned;
         String table = alt ? "website_alt_profiles" : "website_primary_profiles";
@@ -1009,6 +1078,7 @@ public final class YgLoginProfiles {
                 owned = rows.next();
                 if (owned && isRevoked(rows.getString(2))) {
                     if (!uuid.equals(rows.getString(1))) throw new IllegalStateException("该官网账号已有其他主号");
+                    requireSlot(db, owner, uuid, alt);
                     reopenProfile(db, owner, uuid, name, password, premium, table, null);
                     return;
                 }
@@ -1038,6 +1108,7 @@ public final class YgLoginProfiles {
                 if (owned) throw new IllegalStateException("主号关联与游戏档案不一致，请联系管理员");
             }
         }
+        requireSlot(db, owner, uuid, alt);
         if (alt && (password == null || password.length() < 8 || password.length() > 128)) {
             throw new IllegalArgumentException("请先在官网为该小号设置 8 到 128 位独立游戏密码");
         }

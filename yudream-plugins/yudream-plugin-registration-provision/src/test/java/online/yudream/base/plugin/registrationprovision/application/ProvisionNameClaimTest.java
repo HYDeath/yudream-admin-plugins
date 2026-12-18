@@ -131,7 +131,7 @@ class ProvisionNameClaimTest {
     @Test void firstOpeningNeedsAGroupLink() {
         link = QqGroupMembership.Link.NOT_LINKED;
         var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1FreshName", "synthetic-pass-1", ""));
-        assertTrue(ex.getMessage().contains("请先关联 QQ 群"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("请先加入并关联 QQ 群"), ex.getMessage());
         assertTrue(skins.isEmpty(), "被拒时不建角色");
         assertEquals(true, service().status("1001").get("requireQqLink"));
     }

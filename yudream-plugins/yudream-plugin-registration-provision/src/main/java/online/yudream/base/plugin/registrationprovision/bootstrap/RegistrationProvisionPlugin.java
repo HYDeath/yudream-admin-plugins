@@ -18,7 +18,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.10";
+    public static final String VERSION = "0.3.20";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 
@@ -28,15 +28,19 @@ public final class RegistrationProvisionPlugin implements YuDreamPlugin {
         ProvisionService service = new ProvisionService(context, new ProvisionRepository(context.documents()), settings);
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.class, service);
         context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission.class, service);
+        context.exposeService(online.yudream.base.plugin.registrationprovision.api.WebsiteAccounts.class, service);
         context.registerHttpController(new ProvisionController(service, settings));
         warnMissingPrivileges();
         // BUG-012：仍有游戏登录的角色不得被 yudream-skin 删除或改名释放角色名。
         if (context.dependencyAvailable("yudream-skin")) {
             try {
-                var logins = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+                var repository = new ProvisionRepository(context.documents());
+                var logins = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles(repository::slotFreed);
                 context.registerExtension(online.yudream.base.plugin.skin.api.PluginSkinPlayerReleaseGuard.class,
                         new online.yudream.base.plugin.registrationprovision.application.GameLoginReleaseGuard(
-                                logins::configured, logins::hasGameLogin));
+                                logins::configured, logins::hasGameLogin,
+                                uuid -> logins.mappingsByUuid(uuid).stream().anyMatch(role -> !role.primary() && role.revoked())
+                                        && repository.slotFreed(uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT))));
                 // 正版角色：premiumId 与官方改名同步到共享登录库（Microsoft 登录 / 定时续签 / YGLogin 改名回推）。
                 context.registerExtension(online.yudream.base.plugin.skin.api.PluginOfficialProfileSync.class,
                         new online.yudream.base.plugin.registrationprovision.application.OfficialProfileLoginSync(

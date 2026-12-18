@@ -41,7 +41,7 @@ class BindSettingsTest {
         BindSettings source = new BindSettings("trust", List.of(), 3, 10, 6,
                 true, false, false, "", "numeric", "绑定", "解绑",
                 "kick", "ok", "fail", "bye", "nope", List.of(),
-                true, false, false, true, false, true, List.of("staff"), "lock").normalized();
+                true, false, false, true, false, true, List.of("staff"), "lock", false, "", "", 0L).normalized();
 
         BindSettings restored = BindSettings.fromDocument(source.toDocument());
 

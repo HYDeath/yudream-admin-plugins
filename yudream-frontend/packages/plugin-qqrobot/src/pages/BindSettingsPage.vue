@@ -34,6 +34,7 @@ const anchors = [
   { value: 'code', label: '验证码' },
   { value: 'message', label: '消息模板' },
   { value: 'event', label: '联动事件' },
+  { value: 'entry', label: '入群才能进服' },
   { value: 'leave', label: '退群处理' },
   { value: 'card', label: '群名片更改' },
 ]
@@ -121,6 +122,11 @@ const messageFields = computed(() => [
   { key: 'unbindFailMessage', label: '解绑失败消息', hint: '未绑定或参数错误' },
 ] as const)
 
+const unlinkedOptions = [
+  { label: '照常进服', value: 'allow' },
+  { label: '宽限到指定日期', value: 'until' },
+  { label: '立即限制', value: 'block' },
+]
 const leaveOptions = [
   { label: '只通知，不停用', value: 'notify' },
   { label: '停用游戏登录', value: 'lock' },
@@ -188,8 +194,9 @@ onMounted(() => { void load(); void loadServers(); void loadLeaves() })
                   <YdInput v-model="draft.commonPrefix" placeholder="默认无前缀" />
                 </label>
                 <label class="qqrobot-field">
-                  <span>每个社交账号可绑定的游戏账号</span>
-                  <YdNumberField v-model="draft.accountsPerSocial" :min="1" :max="20" />
+                  <span>每个官网账号 / QQ 的游戏 ID 数</span>
+                  <YdNumberField v-model="draft.accountsPerSocial" :min="1" :max="2" />
+                  <small class="qqrobot-muted">主号包含在内，最多 2 个。</small>
                 </label>
               </div>
               <div class="qqrobot-switch-list">
@@ -272,6 +279,28 @@ onMounted(() => { void load(); void loadServers(); void loadLeaves() })
                   暂无联动命令，绑定成功时不做额外操作。
                 </span>
               </div>
+            </YdSettingsSection></template>
+<template #entry><YdSettingsSection title="入群才能进服" description="开启后，主号和小号都要求官网账号审核通过、且本人 QQ 在已启用的群内；退群 10 分钟内不受影响。所有接入进服检查的服务器都生效。">
+              <div class="qqrobot-switch-list">
+                <label class="qqrobot-switch-row">
+                  <span><strong>在 QQ 群内才能进服</strong><small>默认关闭。开启前请先在群组管理里配置并启用 QQ 群。</small></span>
+                  <YdSwitch v-model="draft.groupEntryRequired" />
+                </label>
+              </div>
+              <div v-if="draft.groupEntryRequired" class="qqrobot-grid">
+                <label class="qqrobot-field">
+                  <span>从未关联过 QQ 群的老玩家</span>
+                  <YdSelect v-model="draft.groupEntryUnlinked" :options="unlinkedOptions" placeholder="请选择" aria-label="从未关联过 QQ 群的老玩家" />
+                  <small class="qqrobot-muted">开启之前就通过审核的玩家。开启之后的新玩家一律须先入群；关联过又退群的不算在内。</small>
+                </label>
+                <label v-if="draft.groupEntryUnlinked === 'until'" class="qqrobot-field">
+                  <span>宽限到（当天仍可进服）</span>
+                  <YdInput v-model="draft.groupEntryUnlinkedUntil" type="date" />
+                </label>
+              </div>
+              <p v-if="draft.groupEntryRequired && draft.groupEntrySince" class="qqrobot-muted">
+                开启时间：{{ new Date(draft.groupEntrySince).toLocaleString() }}
+              </p>
             </YdSettingsSection></template>
 <template #leave><YdSettingsSection title="退群处理" description="只处理已在群组管理中配置并启用的群。成员退群后先等 10 分钟，期间重新入群或在群里发言就取消；仍在另一个已启用的群时不处理。">
               <YdSelect v-model="draft.groupLeaveMode" :options="leaveOptions" aria-label="退群处理方式" />

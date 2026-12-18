@@ -11,7 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 public final class ProvisionService implements online.yudream.base.plugin.registrationprovision.api.WebsitePrimaryAdmission,
-        online.yudream.base.plugin.registrationprovision.api.WebsiteRoles {
+        online.yudream.base.plugin.registrationprovision.api.WebsiteRoles,
+        online.yudream.base.plugin.registrationprovision.api.WebsiteAccounts {
     private final PluginContext context;
     private final ProvisionRepository repository;
     private final ProvisionSettings settings;
@@ -41,6 +42,10 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         this.repository = repository;
         this.settings = settings;
         this.gameNameTaken = gameNameTaken;
+    }
+
+    private online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles profiles() {
+        return new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles(repository::slotFreed);
     }
 
     public synchronized Map<String, Object> provision(String userId, String playerName) {
@@ -169,6 +174,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (Boolean.TRUE.equals(existing.get("gameLoginLocked"))) return reopenPrimary(owner, playerName, gamePassword, claimed, existing);
         if (repository.find(owner).map(row -> !Boolean.TRUE.equals(row.get("gameLoginReady"))).orElse(true)) {
             requireLinked(owner);
+            requireGameIdSlot(owner, "", playerName); // 先核对再建角色，被拒时不留下多余角色
             java.util.Optional<MojangNames.Premium> premium;
             try {
                 premium = premiumLookup.apply(playerName);
@@ -182,7 +188,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 if (!p.name().equals(playerName)) throw new IllegalStateException("该游戏 ID 与正版玩家「" + p.name() + "」仅大小写不同，请更换游戏 ID");
                 if (claimed.isEmpty()) throw new IllegalStateException("该游戏 ID 是正版玩家名，非正版本人不能使用；如果你是该正版账号本人，请确认「我是正版玩家」");
                 if (!p.uuid().equals(claimed)) throw new IllegalStateException("正版 UUID 与该游戏 ID 不符，请刷新后重试");
-                if (new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().premiumTaken(claimed)) {
+                if (profiles().premiumTaken(claimed)) {
                     throw new IllegalStateException("该正版账号已绑定其他游戏档案，请联系管理员");
                 }
             } else if (!claimed.isEmpty()) {
@@ -196,12 +202,11 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!owner.equals(profile.ownerId()) || !profile.uuid().equals(record.get("profileUuid"))) throw new IllegalStateException("角色归属已变化");
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
-        if (official(skin, uuid)) {
-            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
-                    .create(owner, uuid, playerName, gamePassword, true);
-        } else {
-            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
-                    .createWithPremium(owner, uuid, playerName, gamePassword, claimed);
+        boolean isOfficial = official(skin, uuid);
+        synchronized (gameIdLock(owner)) {
+            requireGameIdSlot(owner, uuid, playerName);
+            if (isOfficial) profiles().create(owner, uuid, playerName, gamePassword, true);
+            else profiles().createWithPremium(owner, uuid, playerName, gamePassword, claimed);
         }
         if (!claimed.isEmpty()) record.put("premiumUuid", claimed);
         record.put("gameLoginReady", true);
@@ -225,7 +230,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!claimed.isEmpty() && !claimed.equals(premium)) throw new IllegalStateException("正版身份与停用前不一致，请联系管理员");
         var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
         if (official(skin, uuid)) premium = uuid;
-        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().reopen(owner, uuid, name, gamePassword, false, premium,
+        profiles().reopen(owner, uuid, name, gamePassword, false, premium,
                 String.valueOf(lock.getOrDefault("skinId", "")));
         var record = new LinkedHashMap<>(existing);
         record.put("gameLoginReady", true);
@@ -262,7 +267,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!settings.requireQqLink()) return;
         switch (link(owner)) {
             case LINKED -> { }
-            case NOT_LINKED -> throw new IllegalStateException("开通前请先关联 QQ 群：获取验证码，在 QQ 群里发出，再回到官网点「是我」");
+            case NOT_LINKED -> throw new IllegalStateException("开通前请先加入并关联 QQ 群：获取 6 位验证码填进入群申请；已在群里的，在群里发出后回到官网点「是我」");
             default -> throw new IllegalStateException("暂时无法确认 QQ 群关联状态，请稍后重试或联系管理员");
         }
     }
@@ -287,7 +292,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     }
 
     private boolean lockedAlt(String owner, String uuid) {
-        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        var profiles = profiles();
         return profiles.configured() && profiles.lockedAlts(owner).stream().anyMatch(alt -> uuid.equalsIgnoreCase(alt.uuid()));
     }
 
@@ -313,16 +318,47 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
         var lock = repository.findLock(uuid);
         if (lock.isPresent() || lockedAlt(owner, uuid)) requireBackInGroup(owner);
+        synchronized (gameIdLock(owner)) {
+        requireGameIdSlot(owner, uuid, profile.name());
         if (lock.isPresent() && gamePassword != null) {
             // 已停用小号重新开通：恢复停用前的正版 / 皮肤库关联
             String premium = official(skin, uuid) ? uuid : String.valueOf(lock.get().getOrDefault("premiumId", ""));
-            new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().reopen(owner, uuid, profile.name(), gamePassword, true, premium,
+            profiles().reopen(owner, uuid, profile.name(), gamePassword, true, premium,
                     String.valueOf(lock.get().getOrDefault("skinId", "")));
             repository.deleteLock(uuid);
             return;
         }
-        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
+        profiles()
                 .provisionAlt(owner, uuid, profile.name(), gamePassword, official(skin, uuid));
+        }
+    }
+
+    /** 与 qqrobot 绑定共用的进程内锁（两个插件类加载器不同，用驻留字符串）；数据库侧另有事务内核对。 */
+    private static Object gameIdLock(String owner) {
+        return ("yg-game-ids:" + owner).intern();
+    }
+
+    /**
+     * 主号、小号与 QQ 侧绑定记录合并去重后最多 {@value #MAX_GAME_IDS} 个。已占用名额的角色重新开通不受影响；
+     * 已超额的老账号不处理，只是不能再新增。
+     */
+    private void requireGameIdSlot(String owner, String uuid, String name) {
+        java.util.Map<String, String> used = new java.util.HashMap<>();
+        for (var role : occupyingRoles(owner)) used.put(role.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT), role.name());
+        if (used.containsKey(uuid) || used.values().stream().anyMatch(name::equalsIgnoreCase)) return;
+        java.util.Map<String, String> bound;
+        try {
+            bound = membership().map(api -> api.boundRoles(owner)).orElse(java.util.Map.of());
+        } catch (RuntimeException | LinkageError error) {
+            throw new IllegalStateException("暂时无法核对游戏 ID 数量，请稍后重试", error);
+        }
+        bound.forEach((id, player) -> {
+            if (!player.equalsIgnoreCase(name) && used.values().stream().noneMatch(player::equalsIgnoreCase))
+                used.put(id.replace("-", ""), player);
+        });
+        used.remove(uuid);
+        if (used.size() >= MAX_GAME_IDS)
+            throw new IllegalStateException(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.LIMIT_REACHED);
     }
 
     @Override
@@ -351,15 +387,29 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     @Override
     public java.util.List<RoleLogin> roleLogins(String owner) {
         String id = required(owner);
-        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        var profiles = profiles();
         return profiles.configured() ? profiles.mappingsOf(id).stream().map(this::toRoleLogin).toList() : java.util.List.of();
+    }
+
+    @Override
+    public java.util.List<RoleLogin> occupyingRoles(String owner) {
+        String id = required(owner);
+        var profiles = profiles();
+        return profiles.configured() ? profiles.occupying(id).stream().map(this::toRoleLogin).toList() : java.util.List.of();
+    }
+
+    /** 超过两个游戏 ID 的老账号：只报告，不停用、不删除。 */
+    public java.util.List<Map<String, Object>> overLimit() {
+        return profiles().overLimit().entrySet().stream().map(row -> Map.<String, Object>of("userId", row.getKey(),
+                "count", row.getValue().size(), "roles", row.getValue().stream().map(role -> Map.of("name", role.name(),
+                        "primary", role.primary(), "locked", role.revoked())).toList())).toList();
     }
 
     @Override
     public java.util.Optional<RoleLogin> roleLogin(String profileUuid) {
         String uuid = profileUuid == null ? "" : profileUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) return java.util.Optional.empty();
-        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        var profiles = profiles();
         if (!profiles.configured()) return java.util.Optional.empty();
         var found = profiles.mappingsByUuid(uuid);
         if (found.size() > 1) throw new IllegalStateException("游戏档案同时存在主号与小号映射，请联系管理员");
@@ -378,7 +428,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
 
     /** 停用前快照存入 provision_game_locks（同一事务提交前写入，写入失败则不停用）；主号另把落地记录标记为已停用。 */
     private void lockGameLogin(String owner, String playerUuid, boolean includePrimary, String reason) {
-        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        var profiles = profiles();
         if (!profiles.configured()) return;
         String who = owner == null || owner.isBlank() ? null : owner;
         java.util.function.Consumer<online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.Snapshot> save = snapshot -> {
@@ -427,7 +477,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     }
 
     public java.util.List<online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.GameRole> gameRoles(String owner) {
-        return new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles().roles(required(owner));
+        return profiles().roles(required(owner));
     }
 
     public void changeGamePassword(String owner, String name, String currentPassword, String newPassword) {
@@ -435,12 +485,84 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         authorizedReview(owner, true);
         if (context.framework().users().findById(Long.valueOf(owner)).filter(user -> "ACTIVE".equals(user.status())).isEmpty())
             throw new IllegalStateException("当前官网账号不可用");
-        new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles()
+        profiles()
                 .changePassword(owner, name, currentPassword, newPassword);
     }
 
     @Override
+    public Account account(String owner) {
+        String id = required(owner);
+        var user = context.framework().users().findById(Long.valueOf(id));
+        var admission = context.service("registration-review", RegistrationReviewApi.class)
+                .orElseThrow(() -> new IllegalStateException("注册审核服务暂不可用")).admission(id);
+        long since = number(repository.find(id).orElse(Map.of()).get("startedAt"));
+        if (since == 0) since = admission.map(RegistrationReviewApi.Admission::updatedAt).orElse(0L);
+        Standing standing;
+        if (user.filter(row -> "ACTIVE".equals(row.status())).isEmpty()) standing = Standing.DISABLED;
+        else if (admission.filter(RegistrationReviewApi.Admission::approved).isEmpty()) standing = Standing.NOT_APPROVED;
+        else standing = settings.blockRiskReview() && restricted(id) ? Standing.RESTRICTED : Standing.APPROVED;
+        return new Account(id, standing, since);
+    }
+
+    private boolean restricted(String owner) {
+        if (!context.dependencyAvailable("account-risk")) return false;
+        var risk = context.service("account-risk", AccountRiskApi.class)
+                .orElseThrow(() -> new IllegalStateException("账号风控服务暂不可用")).decision(owner);
+        return risk != null && ("BLOCKED".equals(risk.status()) || "REVIEW".equals(risk.status()));
+    }
+
+    private static long number(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        try {
+            return value == null ? 0 : Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException error) {
+            return 0;
+        }
+    }
+
+    @Override
+    public java.util.Optional<String> ownerOf(String profileUuid) {
+        String uuid = profileUuid == null ? "" : profileUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!uuid.matches("[0-9a-f]{32}")) return java.util.Optional.empty();
+        return context.service("yudream-skin", PluginSkinService.class)
+                .orElseThrow(() -> new IllegalStateException("官网角色服务暂不可用")).findProfileByUuid(uuid)
+                .map(PluginSkinProfile::ownerId).filter(owner -> owner != null && owner.matches("[1-9][0-9]{0,18}"))
+                .or(() -> roleLogin(uuid).map(RoleLogin::owner));
+    }
+
+    /** 官网据此决定要不要提示玩家先入群；读取失败时按不需要显示，进服检查另行判断。 */
+    private boolean groupEntryRequired() {
+        try {
+            return membership().map(api -> api.entryRequired()).orElse(false);
+        } catch (RuntimeException | LinkageError error) {
+            return false;
+        }
+    }
+
+    static final String GROUP_CHECK_FAILED = "暂时无法确认你的账号与 QQ 群状态，请稍后重试。";
+
+    /** 开启「须在 QQ 群内」后对主号与小号同样生效；查不到时按暂时不可用拒绝，不说成「不在群内」。 */
+    @Override
+    public java.util.Optional<String> entryRefusal(String authenticatedUuid) {
+        try {
+            var group = membership().orElse(null);
+            if (group == null || !group.entryRequired()) return java.util.Optional.empty();
+            var owner = ownerOf(authenticatedUuid);
+            return group.entryRefusal(owner.isEmpty() ? null : account(owner.get()));
+        } catch (RuntimeException | LinkageError error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "QQ group entry check failed uuid={0}: {1}", authenticatedUuid, error.toString());
+            return java.util.Optional.of(GROUP_CHECK_FAILED);
+        }
+    }
+
+    @Override
     public Decision decision(String playerName, String authenticatedUuid) {
+        Decision decision = reviewDecision(authenticatedUuid);
+        return decision != Decision.DENIED && entryRefusal(authenticatedUuid).isPresent() ? Decision.DENIED : decision;
+    }
+
+    private Decision reviewDecision(String authenticatedUuid) {
         if (authenticatedUuid == null || !authenticatedUuid.matches("(?i)(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})")) return Decision.DENIED;
         var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
         String uuid = authenticatedUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
@@ -469,11 +591,12 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         var review = context.service("registration-review", RegistrationReviewApi.class)
                 .flatMap(api -> api.admission(owner));
         result.put("requireQqLink", settings.requireQqLink());
+        result.put("groupEntryRequired", groupEntryRequired());
         result.put("reviewStatus", review.map(RegistrationReviewApi.Admission::status).orElse("pending"));
         if (Boolean.TRUE.equals(result.get("gameLoginLocked"))) result.put("admissionAllowed", false);
         // 已停用（解绑或退群）的小号：官网据此显示「已停用 / 重新开通」而不是「未开通」
         try {
-            var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+            var profiles = profiles();
             result.put("lockedAlts", profiles.configured()
                     ? profiles.lockedAlts(owner).stream().map(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.LockedAlt::name)
                             .filter(name -> name != null && !name.isBlank()).toList()
@@ -486,6 +609,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
             boolean allowed = decision(String.valueOf(result.get("profileName")),
                     String.valueOf(result.get("profileUuid"))) == Decision.APPROVED;
             result.put("admissionAllowed", allowed);
+            if (!allowed) entryRefusal(String.valueOf(result.get("profileUuid"))).ifPresent(reason -> result.put("entryMessage", reason));
             // 进服地址只给已开通且准入的玩家
             if (allowed && !settings.serverAddress().isBlank()) {
                 result.put("serverAddress", settings.serverAddress());

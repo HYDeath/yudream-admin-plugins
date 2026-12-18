@@ -35,6 +35,19 @@ final class YmclGameSessionIdentity {
         return Ownership.NOT_OWNED;
     }
 
+    /** 因「须在 QQ 群内」不能进服的原因；没有开启该要求、或注册落地插件不支持时为空（免密查询与进服检查仍会拦截）。 */
+    static Optional<String> entryRefusal(PluginContext context, String profileUuid) {
+        if (!context.dependencyAvailable("registration-provision")) {
+            return Optional.empty();
+        }
+        try {
+            return context.service("registration-provision", WebsitePrimaryAdmission.class)
+                    .flatMap(api -> api.entryRefusal(profileUuid));
+        } catch (LinkageError olderProvision) {
+            return Optional.empty();
+        }
+    }
+
     /** 已停用 / 账号禁用 / 未通过审核的角色不给免密；注册落地插件不可用时按拒绝处理（失效关闭）。 */
     static boolean denied(PluginContext context, String player, String profileUuid) {
         if (!context.dependencyAvailable("registration-provision")) {

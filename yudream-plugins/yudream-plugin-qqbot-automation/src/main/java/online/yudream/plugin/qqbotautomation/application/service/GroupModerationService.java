@@ -95,6 +95,11 @@ public class GroupModerationService {
     }
 
     public CompletionStage<?> approveJoin(String connectionId, String groupId, String userId, boolean approve, String joinRequestId) {
+        return approveJoin(connectionId, groupId, userId, approve, joinRequestId, null);
+    }
+
+    /** reason 为拒绝时给申请人看的原因。 */
+    public CompletionStage<?> approveJoin(String connectionId, String groupId, String userId, boolean approve, String joinRequestId, String reason) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("group_id", groupId);
         payload.put("user_id", userId);
@@ -105,7 +110,7 @@ public class GroupModerationService {
             payload.put("request_id", joinRequestId);
         }
         if (!approve) {
-            payload.put("reject_reason", "入群验证未通过");
+            payload.put("reject_reason", reason == null || reason.isBlank() ? "入群验证未通过" : reason);
         }
         return framework.messagingRaw().invoke(connectionId, "set_group_add_request", payload);
     }

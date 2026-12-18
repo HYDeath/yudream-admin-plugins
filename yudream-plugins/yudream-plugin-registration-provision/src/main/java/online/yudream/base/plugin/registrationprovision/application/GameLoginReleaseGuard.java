@@ -19,10 +19,22 @@ public final class GameLoginReleaseGuard implements PluginSkinPlayerReleaseGuard
 
     private final BooleanSupplier configured;
     private final Predicate<String> hasGameLogin;
+    private final Predicate<String> slotFreed;
 
-    public GameLoginReleaseGuard(BooleanSupplier configured, Predicate<String> hasGameLogin) {
+    public GameLoginReleaseGuard(BooleanSupplier configured, Predicate<String> hasGameLogin, Predicate<String> slotFreed) {
         this.configured = configured;
         this.hasGameLogin = hasGameLogin;
+        this.slotFreed = slotFreed;
+    }
+
+    public GameLoginReleaseGuard(BooleanSupplier configured, Predicate<String> hasGameLogin) {
+        this(configured, hasGameLogin, uuid -> false);
+    }
+
+    /** 已解绑停用的小号不占两个游戏 ID 的名额。 */
+    @Override
+    public boolean slotFreed(PluginSkinProfile profile) {
+        return profile != null && profile.uuid() != null && configured.getAsBoolean() && slotFreed.test(profile.uuid());
     }
 
     @Override

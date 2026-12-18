@@ -19,6 +19,12 @@ public class YuDreamSkinAdminController {
         return http.players(request);
     }
 
+    /** 角色数超过上限的老账号（只读）。 */
+    @PluginHttpEndpoint(method = "GET", path = "/admin/over-limit", permission = YuDreamSkinPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse overLimit(PluginHttpRequest request) {
+        return http.overLimit();
+    }
+
     @PluginHttpEndpoint(method = "POST", path = "/admin/players", permission = YuDreamSkinPlugin.MANAGE_PERMISSION)
     public PluginHttpResponse createPlayer(PluginHttpRequest request) {
         return http.createPlayer(request);

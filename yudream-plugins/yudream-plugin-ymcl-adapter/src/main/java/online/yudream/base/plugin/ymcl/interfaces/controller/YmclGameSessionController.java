@@ -58,6 +58,10 @@ public class YmclGameSessionController {
             case OWNED -> {
             }
         }
+        var refusal = YmclGameSessionIdentity.entryRefusal(context, profileUuid);
+        if (refusal.isPresent()) {
+            return error(403, "entry_denied", refusal.get());
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sessionId", sessions.register(userId, profileUuid));
         // int：宿主把 long 序列化成字符串，契约要求数字
