@@ -6,6 +6,7 @@
       {"key":"requireReviewApproved","label":"必须管理员批准后落地","type":"switch","default":true},
       {"key":"autoCreateSkinProfile","label":"自动创建皮肤站角色","type":"switch","default":true},
       {"key":"blockRiskReview","label":"风控复核状态阻止自动落地","type":"switch","default":true},
+      {"key":"requireQqLink","label":"开通主号前必须关联 QQ 群","type":"switch","default":true,"help":"只影响首次开通；玩家在官网获取验证码、在已配置的群里发出并确认本人后即可开通。已开通的玩家不受影响。"},
       {"key":"autoWhitelist","label":"自动加入服务器白名单","type":"switch","default":false,"help":"需要后续配置服务器桥接后才会执行。"},
       {"key":"autoReward","label":"自动发布新手奖励事件","type":"switch","default":false,"help":"需要奖励发放插件启用后才会执行。"}
     ]},

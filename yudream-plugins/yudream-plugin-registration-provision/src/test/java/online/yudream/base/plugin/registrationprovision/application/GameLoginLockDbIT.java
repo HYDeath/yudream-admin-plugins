@@ -152,7 +152,7 @@ class GameLoginLockDbIT {
                 assertTrue(altNotBack.getMessage().contains("还未重新加入 QQ 群"), altNotBack.getMessage());
                 member = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN;
                 var unsure = assertThrows(IllegalStateException.class, () -> service.completePrimary(OWNER, "ItMain", "fresh-pass-123", ""));
-                assertTrue(unsure.getMessage().contains("稍后重试"), unsure.getMessage());
+                assertTrue(unsure.getMessage().contains("暂时无法确认"), unsure.getMessage());
                 assertTrue(q(db, "SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + MAIN + "'").startsWith("!"), "被拒时保持停用");
                 member = online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP;
 

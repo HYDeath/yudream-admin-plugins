@@ -2,6 +2,7 @@ package online.yudream.base.plugin.registrationprovision.application;
 
 import java.lang.reflect.Proxy;
 import java.util.*;
+import online.yudream.base.plugin.registrationprovision.api.QqGroupMembership;
 import online.yudream.base.plugin.registrationprovision.infrastructure.ProvisionRepository;
 import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
 import online.yudream.base.plugin.skin.api.PluginSkinProfile;
@@ -37,6 +38,11 @@ class ProvisionNameClaimTest {
                 default -> throw new UnsupportedOperationException(m.getName());
             });
     boolean approved = true;
+    QqGroupMembership.Link link = QqGroupMembership.Link.LINKED;
+    QqGroupMembership membership = new QqGroupMembership() {
+        @Override public Status status(String owner) { return Status.UNKNOWN; }
+        @Override public Link link(String owner) { return link; }
+    };
     final RegistrationReviewApi review = userId -> Optional.of(new RegistrationReviewApi.Admission(userId, approved ? "approved" : "pending", approved, approved, "triple", 1L));
     final PluginUserService users = (PluginUserService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginUserService.class}, (proxy, method, args) -> {
@@ -53,6 +59,7 @@ class ProvisionNameClaimTest {
                 case "service" -> switch ((String) a[0]) {
                     case "registration-review" -> Optional.of(review);
                     case "yudream-skin" -> Optional.of(skin);
+                    case "qqrobot" -> Optional.ofNullable(membership);
                     default -> Optional.empty();
                 };
                 case "dependencyAvailable" -> true;
@@ -117,6 +124,31 @@ class ProvisionNameClaimTest {
         assertTrue(skins.isEmpty(), "no skin profile may be created for an existing game profile");
         assertThrows(IllegalStateException.class, () -> service().provision("1001", "S1OldPlayer"));
         assertTrue(skins.isEmpty());
+    }
+
+    @Test void firstOpeningNeedsAGroupLink() {
+        link = QqGroupMembership.Link.NOT_LINKED;
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1FreshName", "synthetic-pass-1", ""));
+        assertTrue(ex.getMessage().contains("请先关联 QQ 群"), ex.getMessage());
+        assertTrue(skins.isEmpty(), "被拒时不建角色");
+        assertEquals(true, service().status("1001").get("requireQqLink"));
+    }
+
+    @Test void unknownLinkStateOrOldQqrobotIsRefused() {
+        membership = owner -> QqGroupMembership.Status.IN_GROUP; // 旧版实现没有 link
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1FreshName", "synthetic-pass-1", ""));
+        assertTrue(ex.getMessage().contains("暂时无法确认 QQ 群关联状态"), ex.getMessage());
+        membership = null;
+        assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1FreshName", "synthetic-pass-1", ""));
+        assertTrue(skins.isEmpty());
+    }
+
+    @Test void linkRequirementCanBeTurnedOff() {
+        link = QqGroupMembership.Link.NOT_LINKED;
+        new ProvisionSettings(store).update(Map.of("requireQqLink", false));
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary("1001", "S1OldPlayer", "synthetic-pass-1", ""));
+        assertEquals("游戏档案已存在，请使用老玩家关联流程", ex.getMessage(), "越过关联检查，走到后面的核对");
+        assertThrows(IllegalArgumentException.class, () -> new ProvisionSettings(store).update(Map.of("requireQqLink", "no")));
     }
 
     @Test void freshNameStillCreatesOwnedSkinProfile() {

@@ -168,6 +168,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         var existing = repository.find(owner).orElse(Map.of());
         if (Boolean.TRUE.equals(existing.get("gameLoginLocked"))) return reopenPrimary(owner, playerName, gamePassword, claimed, existing);
         if (repository.find(owner).map(row -> !Boolean.TRUE.equals(row.get("gameLoginReady"))).orElse(true)) {
+            requireLinked(owner);
             java.util.Optional<MojangNames.Premium> premium;
             try {
                 premium = premiumLookup.apply(playerName);
@@ -252,8 +253,30 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         }
         switch (status == null ? online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN : status) {
             case IN_GROUP -> { }
-            case NOT_IN_GROUP -> throw new IllegalStateException("你还未重新加入 QQ 群，入群后再来重新开通");
-            default -> throw new IllegalStateException("暂时无法确认你是否已在 QQ 群内，请稍后重试");
+            case NOT_IN_GROUP -> throw new IllegalStateException("你还未重新加入 QQ 群：请先入群，再在官网获取验证码并在群里发出，10 分钟内回来重新开通");
+            default -> throw new IllegalStateException("暂时无法确认你是否已在 QQ 群内：请在官网获取验证码并在群里发出，10 分钟内回来重新开通");
+        }
+    }
+
+    /** 首次开通主号：须先把本人 QQ 群身份关联到官网账号；已开通的老玩家不受影响。查不到则拒绝（fail closed）。 */
+    private void requireLinked(String owner) {
+        if (!settings.requireQqLink()) return;
+        switch (link(owner)) {
+            case LINKED -> { }
+            case NOT_LINKED -> throw new IllegalStateException("开通前请先关联 QQ 群：获取验证码，在 QQ 群里发出，再回到官网点「是我」");
+            default -> throw new IllegalStateException("暂时无法确认 QQ 群关联状态，请稍后重试或联系管理员");
+        }
+    }
+
+    private online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Link link(String owner) {
+        try {
+            var link = context.service("qqrobot", online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class)
+                    .map(api -> api.link(owner)).orElse(null);
+            return link == null ? online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Link.UNKNOWN : link;
+        } catch (RuntimeException | LinkageError error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "QQ group link check failed owner={0}: {1}", owner, error.toString());
+            return online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Link.UNKNOWN;
         }
     }
 
@@ -435,10 +458,11 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     public Map<String,Object> status(String userId) {
         String owner = required(userId);
         var stored = repository.find(owner);
-        if (stored.isEmpty()) return Map.of("userId", owner, "status", "NOT_STARTED");
+        if (stored.isEmpty()) return Map.of("userId", owner, "status", "NOT_STARTED", "requireQqLink", settings.requireQqLink());
         var result = new LinkedHashMap<>(stored.get());
         var review = context.service("registration-review", RegistrationReviewApi.class)
                 .flatMap(api -> api.admission(owner));
+        result.put("requireQqLink", settings.requireQqLink());
         result.put("reviewStatus", review.map(RegistrationReviewApi.Admission::status).orElse("pending"));
         if (Boolean.TRUE.equals(result.get("gameLoginLocked"))) result.put("admissionAllowed", false);
         // 已停用（解绑或退群）的小号：官网据此显示「已停用 / 重新开通」而不是「未开通」
