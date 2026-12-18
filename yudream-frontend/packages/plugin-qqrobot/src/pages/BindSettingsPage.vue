@@ -72,7 +72,8 @@ async function save() {
     toast.success('绑定设置已保存')
   }
   catch (error) {
-    toast.error(String((error as Error)?.message ?? '保存失败'))
+    const reply = (error as { response?: { data?: { message?: string } } })?.response?.data?.message
+    toast.error(String(reply ?? (error as Error)?.message ?? '保存失败'))
   }
   finally {
     saving.value = false
@@ -298,8 +299,8 @@ onMounted(() => { void load(); void loadServers(); void loadLeaves() })
                   <YdInput v-model="draft.groupEntryUnlinkedUntil" type="date" />
                 </label>
               </div>
-              <p v-if="draft.groupEntryRequired && draft.groupEntrySince" class="qqrobot-muted">
-                开启时间：{{ new Date(draft.groupEntrySince).toLocaleString() }}
+              <p v-if="draft.groupEntryRequired && Number(draft.groupEntrySince)" class="qqrobot-muted">
+                开启时间：{{ new Date(Number(draft.groupEntrySince)).toLocaleString() }}
               </p>
             </YdSettingsSection></template>
 <template #leave><YdSettingsSection title="退群处理" description="只处理已在群组管理中配置并启用的群。成员退群后先等 10 分钟，期间重新入群或在群里发言就取消；仍在另一个已启用的群时不处理。">

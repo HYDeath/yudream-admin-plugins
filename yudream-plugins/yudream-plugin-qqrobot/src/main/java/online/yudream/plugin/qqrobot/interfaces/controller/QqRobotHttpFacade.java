@@ -221,7 +221,13 @@ public class QqRobotHttpFacade {
 
     public PluginHttpResponse saveBindSettings(PluginHttpRequest request) {
         return handle(() -> {
-            BindSettings saved = settings.saveBindSettings(mapper.convertValue(read(request), BindSettings.class));
+            BindSettings saved;
+            try {
+                saved = settings.saveBindSettings(mapper.convertValue(read(request), BindSettings.class));
+            } catch (QqRobotException error) {
+                // 宿主会把普通 JSON 响应包成「操作成功」，这里要让管理员看到拒绝的原因
+                return PluginHttpResponse.rawJson(error.status(), Map.of("code", error.status(), "message", error.getMessage()));
+            }
             bridge.syncSettings();
             return PluginHttpResponse.ok(saved);
         });

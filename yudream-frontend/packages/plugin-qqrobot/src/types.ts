@@ -34,7 +34,8 @@ export interface BindSettings {
   groupEntryRequired: boolean
   groupEntryUnlinked: '' | 'block' | 'until' | 'allow'
   groupEntryUnlinkedUntil: string
-  groupEntrySince: number
+  /** 宿主把 long 序列化成字符串 */
+  groupEntrySince: number | string
   renameOnBindSuccess: boolean
   preventUserRename: boolean
   ignoreAlreadyBoundName: boolean

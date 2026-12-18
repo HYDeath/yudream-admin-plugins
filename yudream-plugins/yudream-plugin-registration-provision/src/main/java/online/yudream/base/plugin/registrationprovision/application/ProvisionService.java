@@ -586,7 +586,8 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     public Map<String,Object> status(String userId) {
         String owner = required(userId);
         var stored = repository.find(owner);
-        if (stored.isEmpty()) return Map.of("userId", owner, "status", "NOT_STARTED", "requireQqLink", settings.requireQqLink());
+        if (stored.isEmpty()) return Map.of("userId", owner, "status", "NOT_STARTED", "requireQqLink", settings.requireQqLink(),
+                "groupEntryRequired", groupEntryRequired());
         var result = new LinkedHashMap<>(stored.get());
         var review = context.service("registration-review", RegistrationReviewApi.class)
                 .flatMap(api -> api.admission(owner));
