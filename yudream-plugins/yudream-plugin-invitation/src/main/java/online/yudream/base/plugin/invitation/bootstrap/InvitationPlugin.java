@@ -1,3 +1,29 @@
 package online.yudream.base.plugin.invitation.bootstrap;
-import online.yudream.base.plugin.invitation.api.InvitationApi;import online.yudream.base.plugin.invitation.application.InvitationService;import online.yudream.base.plugin.invitation.infrastructure.InvitationRepository;import online.yudream.base.plugin.invitation.interfaces.InvitationController;import online.yudream.base.plugin.spi.annotation.*;import online.yudream.base.plugin.spi.core.*;
-@PluginSpec(code=InvitationPlugin.CODE,name="邀请系统",version=InvitationPlugin.VERSION,description="邀请关系、有效在线门槛、里程碑状态与奖励事件联动")@PluginPermissions({@PluginPermission(code=InvitationPlugin.USE_PERMISSION,name="使用邀请系统",module="邀请系统",description="查看邀请关系和绑定邀请"),@PluginPermission(code=InvitationPlugin.MANAGE_PERMISSION,name="管理邀请系统",module="邀请系统",description="上报有效在线时长和处理邀请状态")})public final class InvitationPlugin implements YuDreamPlugin{public static final String CODE="invitation",VERSION="0.1.1",USE_PERMISSION="plugin:invitation:use",MANAGE_PERMISSION="plugin:invitation:manage";public void onEnable(PluginContext c){InvitationService s=new InvitationService(c,new InvitationRepository(c.documents()));c.exposeService(InvitationApi.class,s);c.registerHttpController(new InvitationController(s));}}
+
+import online.yudream.base.plugin.invitation.api.InvitationApi;
+import online.yudream.base.plugin.invitation.application.InvitationService;
+import online.yudream.base.plugin.invitation.infrastructure.InvitationRepository;
+import online.yudream.base.plugin.invitation.interfaces.InvitationController;
+import online.yudream.base.plugin.spi.annotation.PluginPermission;
+import online.yudream.base.plugin.spi.annotation.PluginPermissions;
+import online.yudream.base.plugin.spi.annotation.PluginSpec;
+import online.yudream.base.plugin.spi.core.PluginContext;
+import online.yudream.base.plugin.spi.core.YuDreamPlugin;
+
+@PluginSpec(code = InvitationPlugin.CODE, name = "邀请系统", version = InvitationPlugin.VERSION,
+        description = "自定义邀请码、邀请关系、有效在线门槛、里程碑状态与奖励事件联动")
+@PluginPermissions({
+        @PluginPermission(code = InvitationPlugin.USE_PERMISSION, name = "使用邀请系统", module = "邀请系统", description = "查看和修改自己的邀请码、填写邀请人"),
+        @PluginPermission(code = InvitationPlugin.MANAGE_PERMISSION, name = "管理邀请系统", module = "邀请系统", description = "上报有效在线时长和核对重复邀请关系")
+})
+public final class InvitationPlugin implements YuDreamPlugin {
+    public static final String CODE = "invitation", VERSION = "0.2.0";
+    public static final String USE_PERMISSION = "plugin:invitation:use", MANAGE_PERMISSION = "plugin:invitation:manage";
+
+    @Override
+    public void onEnable(PluginContext context) {
+        var service = new InvitationService(context, new InvitationRepository(context.documents()));
+        context.exposeService(InvitationApi.class, service);
+        context.registerHttpController(new InvitationController(service));
+    }
+}
