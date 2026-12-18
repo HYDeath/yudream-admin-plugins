@@ -22,13 +22,15 @@ public final class SettingsService {
     }
     public boolean enabled() { return Boolean.TRUE.equals(cached.get("enabled")) && configured(); }
     public boolean configured() { return !appId().isBlank() && !redirectUri().isBlank() && !secret.isBlank(); }
+    /** 测试用：登录后另外查一次 unionid，只用于和群成员事件比对。 */
+    public boolean unionProbe() { return Boolean.TRUE.equals(cached.get("unionProbe")); }
     public String appId() { return text("appId", ""); }
     public String redirectUri() { return text("redirectUri", ""); }
     public String displayName() { return text("displayName", "QQ 登录"); }
     public int sort() { return ((Number) cached.getOrDefault("sort", 80)).intValue(); }
     public Optional<String> appKey() { return secret.isBlank() ? Optional.empty() : Optional.of(secret); }
     public Map<String,Object> effective() {
-        return Map.of("enabled", Boolean.TRUE.equals(cached.get("enabled")), "appId", appId(), "redirectUri", redirectUri(), "displayName", displayName(), "sort", sort(), "appKeyConfigured", !secret.isBlank(), "configured", configured(), "active", enabled());
+        return Map.of("enabled", Boolean.TRUE.equals(cached.get("enabled")), "unionProbe", unionProbe(), "appId", appId(), "redirectUri", redirectUri(), "displayName", displayName(), "sort", sort(), "appKeyConfigured", !secret.isBlank(), "configured", configured(), "active", enabled());
     }
     public synchronized Map<String,Object> update(Map<String,Object> patch) {
         Map<String,Object> next = new LinkedHashMap<>(cached);
@@ -36,7 +38,7 @@ public final class SettingsService {
         for (var entry : patch.entrySet()) {
             String key = entry.getKey(); Object value = entry.getValue();
             switch (key) {
-                case "enabled" -> { if (!(value instanceof Boolean)) throw new IllegalArgumentException("开关必须为布尔值"); next.put(key, value); }
+                case "enabled", "unionProbe" -> { if (!(value instanceof Boolean)) throw new IllegalArgumentException("开关必须为布尔值"); next.put(key, value); }
                 case "sort" -> { if (!(value instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < 1 || n.intValue() > 999) throw new IllegalArgumentException("排序必须为 1~999 的整数"); next.put(key, n.intValue()); }
                 case "appId", "redirectUri", "displayName", "appKey" -> {
                     if (!(value instanceof String)) throw new IllegalArgumentException("配置必须为文本");

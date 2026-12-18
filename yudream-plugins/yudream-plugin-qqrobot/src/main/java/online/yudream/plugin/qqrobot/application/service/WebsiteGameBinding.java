@@ -24,6 +24,17 @@ public final class WebsiteGameBinding {
         this.bindings = bindings;
     }
 
+    private online.yudream.base.plugin.spi.system.user.PluginUserService users;
+
+    /** 换成 {@link LinkedUsers} 包装后的用户服务；不设置时直接用宿主的。 */
+    public void attachUsers(online.yudream.base.plugin.spi.system.user.PluginUserService users) {
+        this.users = users;
+    }
+
+    private online.yudream.base.plugin.spi.system.user.PluginUserService users() {
+        return users != null ? users : context.framework().users();
+    }
+
     public Optional<BindingRecord> initialBinding(String player, String uuid, String serverId) {
         return skin().flatMap(skin -> skin.findProfileByName(player)
                 .filter(profile -> uuid.equals(BindingService.canonicalUuid(profile.uuid())))
@@ -32,7 +43,7 @@ public final class WebsiteGameBinding {
                     if (owner == null || skin.findProfilesByOwner(profile.ownerId()).size() != 1) {
                         return Optional.empty();
                     }
-                    var identities = context.framework().users().listMessagingIdentities(owner).stream()
+                    var identities = users().listMessagingIdentities(owner).stream()
                             .filter(WebsiteGameBinding::usable)
                             .filter(identity -> confirmedOwner(identity, owner))
                             .distinct()
@@ -76,9 +87,9 @@ public final class WebsiteGameBinding {
 
     public BindingService.BindOutcome addProfile(PluginMessagingIdentity identity, String playerName) {
         if (!usable(identity)) throw QqRobotException.badRequest("请先在官网验证当前 QQ 身份");
-        Long owner = context.framework().users().findByMessagingIdentity(identity).map(profile -> profile.id())
+        Long owner = users().findByMessagingIdentity(identity).map(profile -> profile.id())
                 .orElseThrow(() -> QqRobotException.conflict("请先在官网验证当前 QQ 身份"));
-        boolean registered = context.framework().users().listMessagingIdentities(owner).stream()
+        boolean registered = users().listMessagingIdentities(owner).stream()
                 .anyMatch(value -> sameMessagingIdentity(value, identity));
         if (!registered) throw QqRobotException.conflict("请先在官网验证当前 QQ 身份");
         if (!reviewAllows(identity)) throw QqRobotException.conflict("请先完成官网注册审核");
@@ -211,8 +222,8 @@ public final class WebsiteGameBinding {
         var identity = new PluginMessagingIdentity(protocol, "milky".equals(protocol) ? "qq" : "member_openid",
                 socialId, null, groupId, connectionId);
         if (!usable(identity)) return false;
-        return context.framework().users().findByMessagingIdentity(identity)
-                .filter(user -> context.framework().users().listMessagingIdentities(user.id()).stream()
+        return users().findByMessagingIdentity(identity)
+                .filter(user -> users().listMessagingIdentities(user.id()).stream()
                         .anyMatch(stored -> sameMessagingIdentity(stored, identity)))
                 .isPresent() && reviewAllows(identity);
     }
@@ -229,7 +240,7 @@ public final class WebsiteGameBinding {
     }
 
     public BindingService.BindOutcome addProfile(Long owner, String player) {
-        var ids = context.framework().users().listMessagingIdentities(owner).stream()
+        var ids = users().listMessagingIdentities(owner).stream()
                 .filter(WebsiteGameBinding::usable).filter(value -> confirmedOwner(value, owner)).distinct().toList();
         if (ids.isEmpty()) throw QqRobotException.conflict("请先在官网验证机器人消息身份");
         if (ids.size() > 1) {
@@ -248,7 +259,7 @@ public final class WebsiteGameBinding {
     }
 
     private boolean confirmedOwner(PluginMessagingIdentity identity, Long owner) {
-        return context.framework().users().findByMessagingIdentity(identity)
+        return users().findByMessagingIdentity(identity)
                 .map(profile -> Objects.equals(owner, profile.id())).orElse(false);
     }
 

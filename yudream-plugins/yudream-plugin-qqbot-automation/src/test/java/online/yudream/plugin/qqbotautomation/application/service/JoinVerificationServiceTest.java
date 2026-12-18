@@ -135,9 +135,9 @@ class JoinVerificationServiceTest {
     @Test
     void codesAreMaskedInAudit() {
         var join = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
-        join.handle("问题：验证码？：604827", Map.of());
+        join.handle("问题：验证码？：6048", Map.of());
         assertEquals("问题:验证码?:******", join.audit().get("comment"));
-        assertEquals("****** / ****** / 12345", JoinVerificationService.masked("６０４８２７ / 604 827 / 12345"));
+        assertEquals("****** / ****** / 123", JoinVerificationService.masked("６０４８ / 60 48 / 123"));
     }
 
     @Test

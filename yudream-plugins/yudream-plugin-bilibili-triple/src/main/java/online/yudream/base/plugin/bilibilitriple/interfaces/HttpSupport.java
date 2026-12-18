@@ -23,10 +23,11 @@ final class HttpSupport {
     static int integer(PluginHttpRequest request, String key, int fallback, int max) {
         try { return Math.max(1, Math.min(max, Integer.parseInt(query(request, key)))); } catch (NumberFormatException e) { return fallback; }
     }
-    static String target(PluginHttpRequest request) {
+    static String target(PluginHttpRequest request) { return target(request, "bindings"); }
+    static String target(PluginHttpRequest request, String parent) {
         String[] segments = request.path().split("/");
-        for (int i = 0; i + 1 < segments.length; i++) if (segments[i].equals("bindings")) return java.net.URLDecoder.decode(segments[i + 1], java.nio.charset.StandardCharsets.UTF_8);
-        throw new IllegalArgumentException("缺少绑定用户");
+        for (int i = 0; i + 1 < segments.length; i++) if (segments[i].equals(parent)) return java.net.URLDecoder.decode(segments[i + 1], java.nio.charset.StandardCharsets.UTF_8);
+        throw new IllegalArgumentException("请求地址不完整");
     }
     static PluginHttpResponse guard(Supplier<Object> call) {
         try { return PluginHttpResponse.ok(call.get()); }

@@ -322,8 +322,13 @@ public class QqRobotHttpFacade {
     }
 
     public PluginHttpResponse saveGroup(PluginHttpRequest request) {
-        return handle(() -> PluginHttpResponse.ok(groups.save(
-                mapper.convertValue(read(request), GroupSettings.class))));
+        return handle(() -> {
+            try {
+                return PluginHttpResponse.ok(groups.save(mapper.convertValue(read(request), GroupSettings.class)));
+            } catch (QqRobotException error) {
+                return PluginHttpResponse.rawJson(error.status(), Map.of("code", error.status(), "message", error.getMessage()));
+            }
+        });
     }
 
     public PluginHttpResponse deleteGroup(PluginHttpRequest request) {

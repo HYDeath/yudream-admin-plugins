@@ -22,8 +22,42 @@ public record GroupSettings(
         boolean queryOtherInventories,
         String relayConnectionId,
         String relayServerId,
-        String inventoryServerId
+        String inventoryServerId,
+        String joinNumber,
+        String joinLink
 ) {
+    /** 入群信息加入之前的构造方式。 */
+    public GroupSettings(String groupId, String displayName, boolean enabled, boolean bindEnabled,
+                         boolean cardEnabled, boolean quitNoticeEnabled, String quitMessage,
+                         String cardFormat, int cardMaxLength, boolean queryEnabled, boolean passwordEnabled,
+                         boolean welcomeEnabled, String welcomeMessage, boolean queryOtherInventories,
+                         String relayConnectionId, String relayServerId, String inventoryServerId) {
+        this(groupId, displayName, enabled, bindEnabled, cardEnabled, quitNoticeEnabled, quitMessage, cardFormat, cardMaxLength,
+                queryEnabled, passwordEnabled, welcomeEnabled, welcomeMessage, queryOtherInventories, relayConnectionId,
+                relayServerId, inventoryServerId, "", "");
+    }
+
+    public static boolean validNumber(String value) {
+        return value.matches("[1-9][0-9]{4,11}");
+    }
+
+    /** 只接受 QQ 官方的入群链接，官网会把它显示成可点击的按钮。 */
+    public static boolean validLink(String value) {
+        if (value.length() > 500) return false;
+        try {
+            var uri = java.net.URI.create(value);
+            return "https".equals(uri.getScheme()) && "qm.qq.com".equals(uri.getRawAuthority())
+                    && uri.getRawPath() != null && uri.getRawPath().length() > 1 && uri.getRawFragment() == null;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+    }
+
+    /** 官网显示的群号；没有单独填写时，QQ 号协议的群 ID 本身就是群号。 */
+    public String shownNumber() {
+        return !joinNumber.isBlank() ? joinNumber : validNumber(groupId) ? groupId : "";
+    }
+
     public GroupSettings(String groupId, String displayName, boolean enabled, boolean bindEnabled,
                          boolean cardEnabled, boolean quitNoticeEnabled, String quitMessage,
                          String cardFormat, int cardMaxLength, boolean queryEnabled, boolean passwordEnabled,
@@ -61,7 +95,9 @@ public record GroupSettings(
                 welcomeMessage == null ? base.welcomeMessage() : welcomeMessage.strip(), queryOtherInventories,
                 relayConnectionId == null ? "" : relayConnectionId.strip(),
                 relayServerId == null ? "" : relayServerId.strip(),
-                inventoryServerId == null ? "" : inventoryServerId.strip()
+                inventoryServerId == null ? "" : inventoryServerId.strip(),
+                joinNumber == null ? "" : joinNumber.strip(),
+                joinLink == null ? "" : joinLink.strip()
         );
     }
 
@@ -88,7 +124,9 @@ public record GroupSettings(
                 Map.entry("queryOtherInventories", value.queryOtherInventories()),
                 Map.entry("relayConnectionId", value.relayConnectionId()),
                 Map.entry("relayServerId", value.relayServerId()),
-                Map.entry("inventoryServerId", value.inventoryServerId())
+                Map.entry("inventoryServerId", value.inventoryServerId()),
+                Map.entry("joinNumber", value.joinNumber()),
+                Map.entry("joinLink", value.joinLink())
         );
     }
 
@@ -111,7 +149,9 @@ public record GroupSettings(
                 bool(document, "queryOtherInventories", false),
                 String.valueOf(document.getOrDefault("relayConnectionId", "")),
                 String.valueOf(document.getOrDefault("relayServerId", "")),
-                String.valueOf(document.getOrDefault("inventoryServerId", ""))
+                String.valueOf(document.getOrDefault("inventoryServerId", "")),
+                String.valueOf(document.getOrDefault("joinNumber", "")),
+                String.valueOf(document.getOrDefault("joinLink", ""))
         ).normalized();
     }
 

@@ -16,7 +16,7 @@ import {
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { computed, onMounted, ref } from 'vue'
 import { createQqRobotApi } from '../api/qqrobot-api'
-import { emptyBindSettings, type BindSettings, type GroupLeaveRecord } from '../types'
+import { emptyBindSettings, type BindSettings, type GroupLeaveRecord, type LinkGuard, type UnionProbe } from '../types'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createQqRobotApi(props.sdk)
@@ -36,6 +36,7 @@ const anchors = [
   { value: 'event', label: '联动事件' },
   { value: 'entry', label: '入群才能进服' },
   { value: 'leave', label: '退群处理' },
+  { value: 'link', label: '官网验证码' },
   { value: 'card', label: '群名片更改' },
 ]
 const modeOptions = [
@@ -164,7 +165,21 @@ async function loadLeaves() {
   }
 }
 
-onMounted(() => { void load(); void loadServers(); void loadLeaves() })
+const guard = ref<LinkGuard | null>(null)
+const probe = ref<UnionProbe | null>(null)
+const linkBusy = ref(false)
+async function linkCall(call: () => Promise<void>) {
+  if (linkBusy.value) return
+  linkBusy.value = true
+  try { await call() }
+  catch (error) { toast.error(String((error as Error)?.message ?? '操作失败')) }
+  finally { linkBusy.value = false }
+}
+const loadLink = () => linkCall(async () => { [guard.value, probe.value] = await Promise.all([api.linkGuard(), api.unionProbe()]) })
+const resetGuard = () => linkCall(async () => { guard.value = await api.resetLinkGuard(); toast.success('错误次数已清除') })
+const setProbe = (enabled: boolean, clear = false) => linkCall(async () => { probe.value = await api.saveUnionProbe({ enabled, clear }) })
+
+onMounted(() => { void loadLink();  void load(); void loadServers(); void loadLeaves() })
 </script>
 
 <template>
@@ -307,7 +322,7 @@ onMounted(() => { void load(); void loadServers(); void loadLeaves() })
               <YdSelect v-model="draft.groupLeaveMode" :options="leaveOptions" aria-label="退群处理方式" />
               <p class="qqrobot-muted">
                 {{ draft.groupLeaveMode === 'lock'
-                  ? '停用其官网账号下主号与全部小号的游戏登录，游戏 ID 保留；回群后在官网获取验证码、发到群里即可重新开通。没有关联官网账号的成员只通知。'
+                  ? '停用其官网账号下主号与全部小号的游戏登录，游戏 ID 保留；回群后在官网即可重新开通。没有关联官网账号的成员只通知。'
                   : draft.groupLeaveMode === 'notify'
                     ? '只记录和通知，不停用任何人。建议先用这个模式观察一周，再决定是否停用。'
                     : '退群后不做任何处理，也不记录。' }}
@@ -326,6 +341,29 @@ onMounted(() => { void load(); void loadServers(); void loadLeaves() })
                   </li>
                 </ul>
               </div>
+</YdSettingsSection></template>
+<template #link><YdSettingsSection title="官网验证码" description="审核通过的玩家在官网看到 4 位验证码，填进入群申请，或在群里 @机器人 / 发「绑定 验证码」，填对即关联。24 小时内玩家可在官网解除。">
+              <p v-if="guard" class="qqrobot-muted">当前有效验证码 {{ guard.activeCodes }} 个。24 小时内，同一成员填错 {{ guard.memberLimit }} 次、同一个群累计填错 {{ guard.groupLimit }} 次后停止核对；已关联的玩家不受影响。</p>
+              <ul v-if="guard?.groups.length" class="qqrobot-link-list">
+                <li v-for="row in guard.groups" :key="row.group"><strong>{{ row.group }}</strong> 填错 {{ row.misses }} 次{{ row.paused ? '，已停止核对' : '' }}</li>
+              </ul>
+              <div class="qqrobot-inline">
+                <YdButton variant="outline" size="sm" :loading="linkBusy" @click="loadLink">刷新</YdButton>
+                <YdButton v-if="guard?.groups.length" variant="outline" size="sm" :disabled="linkBusy" @click="resetGuard">清除错误次数</YdButton>
+              </div>
+              <div class="qqrobot-switch-list">
+                <label class="qqrobot-switch-row">
+                  <span><strong>测试：比对 unionid</strong><small>立即生效，默认关闭。只记录群事件里的 union_openid 与官网 QQ 登录是否一致，以及字段名；不保存 ID 和内容。「QQ 登录设置」里的同名开关也要打开，玩家需重新登录一次官网。</small></span>
+                  <YdSwitch :model-value="probe?.enabled ?? false" :disabled="linkBusy || !probe" @update:model-value="setProbe(Boolean($event))" />
+                </label>
+              </div>
+              <ul v-if="probe?.records.length" class="qqrobot-link-list">
+                <li v-for="row in probe.records" :key="row.kind">
+                  <strong>{{ row.kind }}</strong> 一致 {{ row.match ?? 0 }} · 不一致 {{ row.noMatch ?? 0 }} · 没有该字段 {{ row.absent ?? 0 }} · 未关联 {{ row.notLinked ?? 0 }} · 登录无 unionid {{ row.noLoginUnionId ?? 0 }}
+                  <small class="qqrobot-muted">字段：{{ row.fields.join('、') }}</small>
+                </li>
+              </ul>
+              <YdButton v-if="probe?.records.length" variant="ghost" size="sm" :disabled="linkBusy" @click="setProbe(probe.enabled, true)">清空比对结果</YdButton>
 </YdSettingsSection></template>
 <template #card><YdSettingsSection title="群名片更改" description="绑定成功后按该成员名下的全部游戏账号更新群名片；消息校正会增加一次绑定查询。">
               <div class="qqrobot-switch-list">

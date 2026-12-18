@@ -1,7 +1,6 @@
 package online.yudream.plugin.qqrobot.bootstrap;
 
 import online.yudream.base.plugin.spi.system.user.PluginUserService;
-import online.yudream.plugin.qqrobot.application.service.BindingService;
 import online.yudream.plugin.qqrobot.application.service.QqLinkService;
 import online.yudream.plugin.qqrobot.application.service.SettingsService;
 
@@ -9,8 +8,8 @@ import online.yudream.plugin.qqrobot.application.service.SettingsService;
 public final class QqRobotPluginTestAccess {
     private QqRobotPluginTestAccess() { }
 
-    public static QqLinkService.Accounts accounts(PluginUserService users, BindingService bindings) {
-        return QqRobotPlugin.linkAccounts(users, bindings);
+    public static QqLinkService.Accounts accounts(PluginUserService users) {
+        return QqRobotPlugin.linkAccounts(users);
     }
 
     public static QqLinkService.Groups groups(SettingsService settings) {

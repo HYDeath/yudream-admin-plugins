@@ -1,5 +1,5 @@
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
-import type { Binding, SettingSchema, TripleMeta } from '../types'
+import type { Binding, UidEntry, SettingSchema, TripleMeta } from '../types'
 export function createAdminApi(sdk: YuDreamPluginSdk) {
   const { http } = sdk
   return {
@@ -10,6 +10,8 @@ export function createAdminApi(sdk: YuDreamPluginSdk) {
       return http.request('/admin/settings', { method: 'PUT', data: values })
     },
     bindings: (page: number, size: number, keyword: string) => http.get<{ records: Binding[], total: string }>(`/admin/bindings?${new URLSearchParams({ page: String(page), size: String(size), keyword })}`),
+    uids: (page: number, size: number, keyword: string, conflicts: boolean) => http.get<{ records: UidEntry[], total: string, conflicts: string }>(`/admin/uids?${new URLSearchParams({ page: String(page), size: String(size), keyword, conflicts: String(conflicts) })}`),
+    release: (mid: string, userId: string, reason: string) => http.post(`/admin/uids/${encodeURIComponent(mid)}/release`, { userId, reason }),
     unbind: (userId: string, reason: string) => http.post(`/admin/bindings/${encodeURIComponent(userId)}/unbind`, { reason }),
   }
 }

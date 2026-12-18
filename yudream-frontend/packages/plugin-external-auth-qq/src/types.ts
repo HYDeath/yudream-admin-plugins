@@ -1,5 +1,6 @@
 export interface QqSettings {
   enabled: boolean
+  unionProbe?: boolean
   appId: string
   appKeyConfigured: boolean
   redirectUri: string

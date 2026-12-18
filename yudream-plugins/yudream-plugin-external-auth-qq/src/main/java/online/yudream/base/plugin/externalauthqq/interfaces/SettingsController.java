@@ -16,7 +16,11 @@ public final class SettingsController {
     private final SettingsService settings;
     private final com.fasterxml.jackson.databind.ObjectMapper mapper;
 
-    public SettingsController(SettingsService settings, com.fasterxml.jackson.databind.ObjectMapper mapper) {
+    private final online.yudream.base.plugin.externalauthqq.application.UnionIds unions;
+
+    public SettingsController(SettingsService settings, com.fasterxml.jackson.databind.ObjectMapper mapper,
+                              online.yudream.base.plugin.externalauthqq.application.UnionIds unions) {
+        this.unions = unions;
         this.settings = settings;
         this.mapper = mapper;
     }
@@ -28,7 +32,7 @@ public final class SettingsController {
 
     @PluginHttpEndpoint(method = "GET", path = "/admin/settings", permission = MANAGE)
     public PluginHttpResponse get(PluginHttpRequest request) {
-        return PluginHttpResponse.ok(Map.of("values", settings.effective()));
+        return PluginHttpResponse.ok(Map.of("values", settings.effective(), "unionProbe", unions.summary()));
     }
 
     @PluginHttpEndpoint(method = "PUT", path = "/admin/settings", permission = MANAGE)

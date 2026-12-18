@@ -199,9 +199,9 @@ public class QqBotService {
             groups.syncCard(event.connectionId(), channel, event.userId(), currentCard(event), memberData(event),
                     bindings, false);
         }
-        // 官网验证码：消息里出现即识别，与 @、前缀、指令设置都无关；没有命中时继续按普通消息处理，不回应。
+        // 官网验证码：@ 机器人或带「绑定」时才识别，且除验证码外没有别的内容；其余继续按普通消息处理。
         if (member != null && links != null) {
-            var linked = links.onGroupMessage(member, nicknameOf(event), content, timeOf(event));
+            var linked = links.onGroupMessage(member, nicknameOf(event), content, timeOf(event), BotMention.mentioned(event));
             if (linked.isPresent()) {
                 send(event, new PluginMessageContent(PluginMessageContent.Type.TEXT, linked.get(), null, referrer(event)));
                 return;
@@ -491,7 +491,7 @@ public class QqBotService {
             }
             return Result.empty();
         }
-        // 群里带 6 位数字的绑定类消息：不是有效的官网码（已先行匹配）也不是待兑换的游戏码时，不回应。
+        // 群里带 4 位数字的绑定类消息：不是有效的官网码（已先行匹配）也不是待兑换的游戏码时，不回应。
         if ("group".equals(scope) && (CommandSettings.ACTION_SITE_BIND.equals(match.action()) || CommandSettings.ACTION_BIND.equals(match.action()))
                 && !match.args().startsWith("玩家 ") && !QqLinkService.candidates(match.args()).isEmpty()
                 && (bridge == null || bridge.pendingCode(match.args().trim()).isEmpty())) {
@@ -873,7 +873,7 @@ public class QqBotService {
                                   String groupId, PluginMessagingIdentity identity) {
 		if (content == null || content.isBlank()) return null;
 		String code = content.trim();
-		// 群里的官网码由 QqLinkService 处理（须在官网确认）；这里只保留私聊的后台绑定码。
+		// 群里的官网码由 QqLinkService 处理；这里只保留私聊的后台绑定码。
 		if (code.matches("\\d{6}") && !"group".equals(scope)) {
 			if (users == null || siteCodes == null || identity == null || openid == null || openid.isBlank()) {
 				return Result.text("站点身份绑定服务暂不可用，请稍后重试。");
@@ -946,6 +946,8 @@ public class QqBotService {
 	private Result unbind(PluginMessagingIdentity identity, String args, CommandSettings commands) {
 		if (!settings.bindSettings().allowUnbind()) return Result.text("管理员已关闭解绑功能。");
 		if (bindings == null || bridge == null) return Result.text("绑定服务暂不可用，请稍后重试。");
+		// 玩家还能在官网否认这条关联，期间不能用它解绑游戏账号
+		if (links != null && links.pendingOwner(identity).isPresent()) return Result.text("这个 QQ 关联官网账号还不到 24 小时，暂不能在群里解绑，请到官网操作。");
 		var records = bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid());
 		String player = args.trim();
 		if (player.isBlank()) {

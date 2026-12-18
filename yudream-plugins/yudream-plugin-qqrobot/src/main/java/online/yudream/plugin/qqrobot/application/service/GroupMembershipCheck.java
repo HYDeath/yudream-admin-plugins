@@ -15,7 +15,7 @@ import online.yudream.base.plugin.spi.system.messaging.PluginMessagingRawService
 /**
  * 实时判断官网账号的 QQ 是否在任一已启用的配置群内：逐群用非官方协议连接拉取完整成员列表（no_cache）。
  * 任一群查到 → IN_GROUP；所有群都拿到了完整名册且都没有 → NOT_IN_GROUP；有群查询失败 / 无群 / 无连接 → UNKNOWN。
- * 官方协议拿不到完整名册；改为认「10 分钟内在群里发过官网验证码」（{@link QqLinkService}），先于名册判定。
+ * 官方协议拿不到完整名册；改为认「10 分钟内发过官网验证码」或「退群后又收到入群事件 / 发言」（{@link QqLinkService}），先于名册判定。
  */
 public final class GroupMembershipCheck implements QqGroupMembership {
     private static final long TOTAL_MILLIS = 10_000;
@@ -36,7 +36,7 @@ public final class GroupMembershipCheck implements QqGroupMembership {
 
     @Override
     public Status status(String owner) {
-        if (links != null && links.recentlyVerified(Long.valueOf(owner))) return Status.IN_GROUP;
+        if (links != null && links.provenInGroup(Long.valueOf(owner))) return Status.IN_GROUP;
         return roster(owner);
     }
 

@@ -35,6 +35,7 @@ abstract class GroupLeaveFixture {
     final NoticeService notices = new NoticeService(store);
     final Map<Long, List<PluginMessagingIdentity>> identities = new LinkedHashMap<>(Map.of(42L, List.of(MEMBER)));
     final PluginUserService users = proxy(PluginUserService.class, (name, a) -> switch (name) {
+        case "findById" -> Optional.of(user((Long) a[0]));
         case "findByMessagingIdentity" -> identities.entrySet().stream()
                 .filter(row -> row.getValue().stream().anyMatch(stored -> WebsiteGameBinding.sameMessagingIdentity(stored, (PluginMessagingIdentity) a[0]))).map(row -> user(row.getKey())).findFirst();
         case "listMessagingIdentities" -> identities.getOrDefault((Long) a[0], List.of());
@@ -77,7 +78,9 @@ abstract class GroupLeaveFixture {
         case "service" -> "registration-provision".equals(a[0]) ? Optional.of(roles) : Optional.empty();
         default -> throw new UnsupportedOperationException(name);
     });
-    final BindingService bindings = new BindingService(store, settings, users, java.time.Clock.systemUTC());
+    final PluginUserService siteUsers = LinkedUsers.overlay(users, () -> this.links);
+    final Map<Long, String> standing = new LinkedHashMap<>(Map.of(42L, "APPROVED", 77L, "APPROVED", 88L, "APPROVED"));
+    final BindingService bindings = new BindingService(store, settings, siteUsers, java.time.Clock.systemUTC());
     final TestClock clock = new TestClock();
     final Deque<String> digits = new ArrayDeque<>();
     final List<String> sent = new ArrayList<>();
@@ -141,11 +144,12 @@ abstract class GroupLeaveFixture {
         bindings.gameLoginRevoker(website::revokeGameLogin);
         var service = new QqBotService(settings, new BindCodeService(), notices, null, bindings, name -> Optional.empty(), new QqApiClient());
         service.attachWebsiteBinding(website);
-        service.attachSiteBindings(users, null);
+        service.attachSiteBindings(siteUsers, null);
         service.attachMessaging(messaging);
-        links = new QqLinkService(store, online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.accounts(users, bindings),
-                online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.groups(settings), clock,
-                () -> digits.isEmpty() ? "604827" : digits.poll());
+        links = new QqLinkService(store, online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.accounts(users),
+                online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.groups(settings),
+                owner -> GroupEntryGate.accountRefusal(standing.getOrDefault(owner, "APPROVED")), clock,
+                () -> digits.isEmpty() ? "6048" : digits.poll());
         leaves = service.groupLeaves(store, clock);
         service.attachGroupLink(links, leaves, null);
         leaves.resume();

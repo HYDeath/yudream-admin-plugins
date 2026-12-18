@@ -1,1 +1,7 @@
 .bili-use .bili-workflow{display:grid;grid-template-columns:minmax(260px,1fr) minmax(260px,1fr);gap:2rem}.bili-use h2,.bili-unbind h2{font-size:1.1rem;font-weight:600;margin:0 0 .75rem}.bili-use p{line-height:1.7;margin:.65rem 0;max-width:62ch}.bili-actions{display:flex;gap:.75rem;align-items:center;flex-wrap:wrap;margin:1rem 0}.bili-account-name{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:1rem 0}.bili-video-list{list-style:none;padding:0;margin:1rem 0}.bili-video-list li{padding:1rem 0;border-bottom:1px solid hsl(var(--border))}.bili-result{display:flex;gap:.8rem;flex-wrap:wrap;margin-top:.7rem}.bili-unbind{margin-top:1rem;padding-top:1rem;border-top:1px solid hsl(var(--border))}@media(max-width:767px){.bili-use .bili-workflow{grid-template-columns:1fr;gap:1.5rem}}
+
+.bili-uid { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bili-uid img, .bili-uid i { flex: none; width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
+.bili-uid i { display: grid; place-items: center; background: #fb7299; color: #fff; font-size: 11px; font-weight: 700; }
+.bili-uid b, .bili-uid small { display: block; overflow-wrap: anywhere; }
+.bili-owner { display: flex; align-items: center; gap: 10px; padding: 4px 0; }

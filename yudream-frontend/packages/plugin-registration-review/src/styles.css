@@ -12,3 +12,8 @@
 .registration-review-plugin .rr-label { flex: 0 0 180px; padding-top: 6px; color: var(--color-text-2, #4e5969); font-size: 13px; }
 .registration-review-plugin .rr-control { flex: 1; min-width: 0; }
 .registration-review-plugin .rr-empty { padding: 48px 0; text-align: center; color: var(--color-text-3, #86909c); }
+
+.review-bili { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.review-bili img, .review-bili i { flex: none; width: 32px; height: 32px; border-radius: 50%; object-fit: cover; }
+.review-bili i { display: grid; place-items: center; background: #fb7299; color: #fff; font-size: 10px; font-weight: 700; }
+.review-bili b, .review-bili small { display: block; overflow-wrap: anywhere; }

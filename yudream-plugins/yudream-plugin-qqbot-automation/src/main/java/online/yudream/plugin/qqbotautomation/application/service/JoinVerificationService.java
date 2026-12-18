@@ -66,7 +66,7 @@ public class JoinVerificationService implements AutoCloseable {
         String comment = joinComment(event);
         LOG.info(PluginLogger.JOIN, "收到入群申请"
                 + context(event)
-                + ", requestId=" + blankToDash(requestId)
+                + ", requestId=" + blankToDash(shortId(requestId))
                 + ", nativeType=" + blankToDash(nativeKind)
                 + ", official=" + moderation.isOfficial(event.connectionId())
                 + ", enabled=" + policy.enabled()
@@ -90,11 +90,11 @@ public class JoinVerificationService implements AutoCloseable {
         long now = System.currentTimeMillis();
         decided.entrySet().removeIf(item -> now - item.getValue() > TimeUnit.HOURS.toMillis(24));
         if (decided.containsKey(key)) {
-            LOG.info(PluginLogger.JOIN, "该申请已处理过，跳过" + context(event) + ", requestId=" + requestId);
+            LOG.info(PluginLogger.JOIN, "该申请已处理过，跳过" + context(event) + ", requestId=" + shortId(requestId));
             return;
         }
         if (inFlight.size() >= 128 || !inFlight.add(key)) {
-            LOG.info(PluginLogger.JOIN, "该申请正在处理，跳过重复事件" + context(event) + ", requestId=" + requestId);
+            LOG.info(PluginLogger.JOIN, "该申请正在处理，跳过重复事件" + context(event) + ", requestId=" + shortId(requestId));
             return;
         }
         try {
@@ -105,17 +105,17 @@ public class JoinVerificationService implements AutoCloseable {
             Decision decision = ruleDecision(comment, policy);
             LOG.info(PluginLogger.JOIN, "规则匹配结果=" + decision
                     + context(event)
-                    + ", requestId=" + requestId
+                    + ", requestId=" + shortId(requestId)
                     + ", comment=" + preview(comment));
             if (decision == Decision.UNDECIDED && policy.aiFallbackEnabled()) {
-                LOG.info(PluginLogger.JOIN, "规则未命中，请求 AI 兜底" + context(event) + ", requestId=" + requestId);
+                LOG.info(PluginLogger.JOIN, "规则未命中，请求 AI 兜底" + context(event) + ", requestId=" + shortId(requestId));
                 track(framework.ai().chat(new PluginAiChatRequest("只输出 ALLOW 或 REJECT。根据入群验证文本判断是否可通过，无法确认时输出 REJECT。", comment,
                         blank(policy.providerCode()), blank(policy.modelCode()), List.of(),
                         new PluginAiExecutionContext(null, event.userId(), event.connectionId(), event.channelId(), event.messageId(), "GROUP_JOIN_VERIFICATION", requestId, List.of(), List.of()), false)), 30)
                         .whenComplete((result, error) -> {
                             if (closed) return;
                             if (error != null) {
-                                LOG.warn(PluginLogger.JOIN, "AI 兜底失败" + context(event) + ", requestId=" + requestId, error);
+                                LOG.warn(PluginLogger.JOIN, "AI 兜底失败" + context(event) + ", requestId=" + shortId(requestId), error);
                             }
                             String reply = error == null && result != null ? result.content() : "";
                             String answer = reply == null ? "" : reply.trim();
@@ -124,7 +124,7 @@ public class JoinVerificationService implements AutoCloseable {
                                     : policy.failClosed() ? Decision.REJECT : Decision.APPROVE;
                             LOG.info(PluginLogger.JOIN, "AI 兜底结果=" + aiDecision
                                     + context(event)
-                                    + ", requestId=" + requestId
+                                    + ", requestId=" + shortId(requestId)
                                     + ", reply=" + preview(reply));
                             decide(event, key, requestId, comment, aiDecision);
                         });
@@ -132,12 +132,12 @@ public class JoinVerificationService implements AutoCloseable {
             }
             Decision finalDecision = decision == Decision.UNDECIDED ? (policy.failClosed() ? Decision.REJECT : Decision.APPROVE) : decision;
             if (decision == Decision.UNDECIDED && policy.failClosed()) {
-                LOG.info(PluginLogger.JOIN, "规则未命中且未开 AI 兜底，按失败关闭拒绝" + context(event) + ", requestId=" + requestId);
+                LOG.info(PluginLogger.JOIN, "规则未命中且未开 AI 兜底，按失败关闭拒绝" + context(event) + ", requestId=" + shortId(requestId));
             }
             decide(event, key, requestId, comment, finalDecision);
         } catch (RuntimeException error) {
             inFlight.remove(key);
-            LOG.error(PluginLogger.JOIN, "入群审核处理异常" + context(event) + ", requestId=" + requestId, error);
+            LOG.error(PluginLogger.JOIN, "入群审核处理异常" + context(event) + ", requestId=" + shortId(requestId), error);
         }
     }
 
@@ -145,7 +145,7 @@ public class JoinVerificationService implements AutoCloseable {
     private synchronized void website(PluginEvent event, String key, String requestId, String comment, int attempt) {
         if (closed) { inFlight.remove(key); return; }
         var verdict = websiteAdmission.apply(event);
-        LOG.info(PluginLogger.JOIN, "官网核对结果=" + verdict.outcome() + context(event) + ", requestId=" + requestId
+        LOG.info(PluginLogger.JOIN, "官网核对结果=" + verdict.outcome() + context(event) + ", requestId=" + shortId(requestId)
                 + (verdict.reason() == null || verdict.reason().isBlank() ? "" : ", reason=" + verdict.reason()));
         switch (verdict.outcome()) {
             case IGNORED -> {
@@ -156,7 +156,7 @@ public class JoinVerificationService implements AutoCloseable {
                 if (attempt < LOOKUP_RETRY.length) {
                     delay.accept(() -> website(event, key, requestId, comment, attempt + 1), LOOKUP_RETRY[attempt]);
                 } else {
-                    LOG.warn(PluginLogger.JOIN, "官网核对一直不可用，已拒绝并请申请人稍后重试" + context(event) + ", requestId=" + requestId);
+                    LOG.warn(PluginLogger.JOIN, "官网核对一直不可用，已拒绝并请申请人稍后重试" + context(event) + ", requestId=" + shortId(requestId));
                     decide(event, key, requestId, comment, Decision.REJECT, UNAVAILABLE_REASON, 0);
                 }
             }
@@ -186,7 +186,7 @@ public class JoinVerificationService implements AutoCloseable {
         if (decision == Decision.UNDECIDED) {
             inFlight.remove(key);
             LOG.info(PluginLogger.JOIN, "未做出通过/拒绝（规则未命中且未失败关闭），留给群主手动处理"
-                    + context(event) + ", requestId=" + requestId + ", comment=" + preview(comment));
+                    + context(event) + ", requestId=" + shortId(requestId) + ", comment=" + preview(comment));
             return;
         }
         boolean approve = decision == Decision.APPROVE;
@@ -200,7 +200,7 @@ public class JoinVerificationService implements AutoCloseable {
         LOG.info(PluginLogger.JOIN, "准备发送审批: decision=" + decision
                 + ", protocol=" + (official ? "official" : "milky")
                 + context(event)
-                + ", requestId=" + requestId
+                + ", requestId=" + shortId(requestId)
                 + ", comment=" + preview(comment));
         CompletionStage<?> action;
         try {
@@ -216,7 +216,7 @@ public class JoinVerificationService implements AutoCloseable {
             synchronized (this) {
                 if (closed) { inFlight.remove(key); return; }
                 if (error != null && websiteReason != null && attempt < SEND_RETRY.length) {
-                    LOG.warn(PluginLogger.JOIN, "审批接口调用失败，稍后重试" + context(event) + ", requestId=" + requestId, error);
+                    LOG.warn(PluginLogger.JOIN, "审批接口调用失败，稍后重试" + context(event) + ", requestId=" + shortId(requestId), error);
                     delay.accept(() -> decide(event, key, requestId, comment, decision, websiteReason, attempt + 1), SEND_RETRY[attempt]);
                     return;
                 }
@@ -230,8 +230,8 @@ public class JoinVerificationService implements AutoCloseable {
         if (error == null) {
             if (decided.size() >= 4096) decided.entrySet().stream().min(Map.Entry.comparingByValue()).ifPresent(e -> decided.remove(e.getKey()));
             decided.put(key, System.currentTimeMillis());
-            LOG.info(PluginLogger.JOIN, "审批已处理: decision=" + decision + ", status=" + status + context(event) + ", requestId=" + requestId);
-        } else LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision + context(event) + ", requestId=" + requestId, error);
+            LOG.info(PluginLogger.JOIN, "审批已处理: decision=" + decision + ", status=" + status + context(event) + ", requestId=" + shortId(requestId));
+        } else LOG.error(PluginLogger.JOIN, "审批接口调用失败: decision=" + decision + context(event) + ", requestId=" + shortId(requestId), error);
         audit(event, key, requestId, comment, decision, status, error);
     }
 
@@ -428,11 +428,16 @@ public class JoinVerificationService implements AutoCloseable {
         return value == null || value.isBlank() ? "-" : value;
     }
 
-    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\p{Nd}(?:[\\s.-]?\\p{Nd}){5,}");
+    private static final java.util.regex.Pattern DIGITS = java.util.regex.Pattern.compile("\\p{Nd}(?:[\\s.-]?\\p{Nd}){3,}");
 
-    /** 申请内容里可能有官网验证码：6 位及以上的数字不写日志、不入库。 */
+    /** 申请内容里可能有官网验证码：4 位及以上的数字不写日志、不入库。 */
     static String masked(String value) {
         return value == null ? "" : DIGITS.matcher(java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFKC)).replaceAll("******");
+    }
+
+    /** 日志里只留申请编号的末 6 位，够对照审计记录即可。 */
+    private static String shortId(String value) {
+        return value == null || value.length() <= 6 ? value : "…" + value.substring(value.length() - 6);
     }
 
     private String preview(String value) {

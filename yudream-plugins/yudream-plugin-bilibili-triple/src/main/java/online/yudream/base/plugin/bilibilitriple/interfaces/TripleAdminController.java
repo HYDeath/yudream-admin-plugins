@@ -24,4 +24,14 @@ public final class TripleAdminController {
     public PluginHttpResponse unbind(PluginHttpRequest request) {
         return HttpSupport.guard(() -> { service.adminUnbind(HttpSupport.target(request), HttpSupport.user(request), String.valueOf(HttpSupport.body(request).getOrDefault("reason", ""))); return Map.of("unbound", true); });
     }
+    @PluginHttpEndpoint(method="GET", path="/admin/uids", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse uids(PluginHttpRequest request) { return HttpSupport.guard(() -> service.adminUids(HttpSupport.integer(request, "page", 1, 100000), HttpSupport.integer(request, "size", 20, 100), HttpSupport.query(request, "keyword"), "true".equals(HttpSupport.query(request, "conflicts")))); }
+    @PluginHttpEndpoint(method="POST", path="/admin/uids/{mid}/release", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse release(PluginHttpRequest request) {
+        return HttpSupport.guard(() -> {
+            var body = HttpSupport.body(request);
+            service.adminRelease(HttpSupport.target(request, "uids"), String.valueOf(body.getOrDefault("userId", "")), HttpSupport.user(request), String.valueOf(body.getOrDefault("reason", "")));
+            return Map.of("released", true);
+        });
+    }
 }

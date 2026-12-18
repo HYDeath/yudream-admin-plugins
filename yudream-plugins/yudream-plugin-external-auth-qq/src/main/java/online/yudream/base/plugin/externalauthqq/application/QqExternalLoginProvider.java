@@ -33,10 +33,14 @@ public final class QqExternalLoginProvider implements PluginExternalLoginProvide
     private final SettingsService settings;
     private final ObjectMapper mapper;
     private final HttpClient client;
+    private final UnionIds unions;
+    private final java.util.concurrent.ExecutorService background = java.util.concurrent.Executors.newSingleThreadExecutor(
+            runnable -> { Thread thread = new Thread(runnable, "external-auth-qq-union"); thread.setDaemon(true); return thread; });
 
-    public QqExternalLoginProvider(SettingsService settings, ObjectMapper mapper) {
+    public QqExternalLoginProvider(SettingsService settings, ObjectMapper mapper, UnionIds unions) {
         this.settings = settings;
         this.mapper = mapper;
+        this.unions = unions;
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .followRedirects(HttpClient.Redirect.NEVER)
@@ -96,7 +100,36 @@ public final class QqExternalLoginProvider implements PluginExternalLoginProvide
                 "fmt", "json"));
         String nickname = text(profile, "nickname", "QQ 用户");
         String avatar = firstText(profile, "figureurl_qq_2", "figureurl_qq_1", "figureurl");
+        if (settings.unionProbe()) lookupUnionId(accessToken, openid);
         return new PluginExternalLoginIdentity(openid, nickname, avatar, "", "", null);
+    }
+
+    /** 登录已经完成后在后台另查一次；没有权限或失败都不影响登录，只记下结果状态。 */
+    private void lookupUnionId(String accessToken, String openid) {
+        try {
+            background.execute(() -> {
+                String unionId = "", state;
+                try {
+                    HttpResponse<String> response = client.send(HttpRequest.newBuilder()
+                            .uri(URI.create(ME + "?" + params("access_token", accessToken, "unionid", "1", "fmt", "json")))
+                            .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                    String body = response.body() == null ? "" : response.body();
+                    int start = body.indexOf('{'), end = body.lastIndexOf('}');
+                    JsonNode node = start >= 0 && end > start ? mapper.readTree(body.substring(start, end + 1)) : mapper.createObjectNode();
+                    unionId = openid.equals(node.path("openid").asText("")) ? node.path("unionid").asText("").trim() : "";
+                    String code = node.path("error").asText(node.path("ret").asText(""));
+                    state = !unionId.isEmpty() ? "ok" : code.matches("[0-9]{1,8}") && !code.equals("0") ? "error-" + code : "absent";
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (Exception error) {
+                    state = "request-failed";
+                }
+                unions.save(openid, unionId, state);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            // 插件正在停用
+        }
     }
 
     private void requireEnabled() {
@@ -170,6 +203,7 @@ public final class QqExternalLoginProvider implements PluginExternalLoginProvide
 
     @Override
     public void close() {
+        background.shutdownNow();
         client.shutdownNow();
     }
 

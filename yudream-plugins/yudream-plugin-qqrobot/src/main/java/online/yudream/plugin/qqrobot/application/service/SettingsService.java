@@ -142,6 +142,12 @@ public class SettingsService {
             throw QqRobotException.badRequest("群号不能为空");
         }
         GroupSettings normalized = settings.normalized();
+        if (!normalized.joinNumber().isEmpty() && !GroupSettings.validNumber(normalized.joinNumber())) {
+            throw QqRobotException.badRequest("群号应为 5 到 12 位数字");
+        }
+        if (!normalized.joinLink().isEmpty() && !GroupSettings.validLink(normalized.joinLink())) {
+            throw QqRobotException.badRequest("入群链接只接受 https://qm.qq.com/ 开头的官方链接");
+        }
         documents.save(COLLECTION, GROUP_PREFIX + normalized.groupId(), normalized.toDocument());
         return normalized;
     }

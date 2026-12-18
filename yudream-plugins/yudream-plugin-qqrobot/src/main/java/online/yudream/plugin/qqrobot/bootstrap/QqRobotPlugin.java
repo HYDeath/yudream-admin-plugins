@@ -95,8 +95,11 @@ public class QqRobotPlugin implements YuDreamPlugin {
             };
         });
         BindCodeService codes = new BindCodeService();
-        BindingService bindings = new BindingService(context.documents(), settings, context.framework().users(), java.time.Clock.systemUTC());
-		var myAccounts = new online.yudream.plugin.qqrobot.application.service.MyGameAccountsService(context.framework().users(), bindings);
+        // 刚用验证码关联的群身份先只记在本插件，本插件内的身份查询都走这层包装
+        var linkRef = new java.util.concurrent.atomic.AtomicReference<online.yudream.plugin.qqrobot.application.service.QqLinkService>();
+        var siteUsers = online.yudream.plugin.qqrobot.application.service.LinkedUsers.overlay(context.framework().users(), linkRef::get);
+        BindingService bindings = new BindingService(context.documents(), settings, siteUsers, java.time.Clock.systemUTC());
+		var myAccounts = new online.yudream.plugin.qqrobot.application.service.MyGameAccountsService(siteUsers, bindings);
 		context.registerAiTool(new online.yudream.plugin.qqrobot.application.service.MyGameAccountsAiTool(myAccounts, settings));
 		context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.MyGameAccountsController(myAccounts));
         GroupService groups = new GroupService(settings, context.framework().messaging(),
@@ -141,17 +144,27 @@ public class QqRobotPlugin implements YuDreamPlugin {
             }
         };
         RegistrationReviewIntegration registration = new RegistrationReviewIntegration(context, settings);
+        registration.attachUsers(siteUsers);
         var websiteBinding = new online.yudream.plugin.qqrobot.application.service.WebsiteGameBinding(context, registration, bindings);
+        websiteBinding.attachUsers(siteUsers);
         bindings.primaryLookup(websiteBinding::primaryName);
         bindings.altRevoker(websiteBinding::revokeAlt);
         bindings.gameLoginRevoker(websiteBinding::revokeGameLogin);
         bindings.websiteRoles(websiteBinding::occupyingRoles);
+        var accounts = new online.yudream.plugin.qqrobot.application.service.WebsiteAccountLookup(context);
         var links = new online.yudream.plugin.qqrobot.application.service.QqLinkService(context.documents(),
-                linkAccounts(context.framework().users(), bindings), linkGroups(settings), java.time.Clock.systemUTC());
+                linkAccounts(context.framework().users()), linkGroups(settings),
+                owner -> online.yudream.plugin.qqrobot.application.service.GroupEntryGate.accountRefusal(accounts.standing(owner)),
+                java.time.Clock.systemUTC());
+        links.attachReserved(code -> codes.peek(code).isPresent());
+        codes.attachReserved(links::activeCode);
+        links.onUndone(nickname -> notices.publish("warning", "QQ 关联被玩家否认",
+                "玩家在官网否认了 QQ 昵称「" + nickname + "」的关联，已解除。对方可能已经凭验证码进群，请到群里核对。"));
+        linkRef.set(links);
         online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck membership = null;
         if (context.dependencyAvailable("registration-provision")) {
             try {
-                var users = context.framework().users();
+                var users = siteUsers;
                 membership = new online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck(
                                 () -> settings.groups(1, 100).stream().filter(group -> group.enabled())
                                         .map(group -> group.groupId()).toList(),
@@ -167,10 +180,8 @@ public class QqRobotPlugin implements YuDreamPlugin {
             }
         }
         // 入群申请核对：由 qqbot-automation 在群策略开启「以官网审核结果为准」时调用
-        var accounts = new online.yudream.plugin.qqrobot.application.service.WebsiteAccountLookup(context);
         context.exposeService(online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi.class, (identity, nickname, answers, appliedAt) -> {
-            var decision = links.admit(identity, nickname, answers, appliedAt,
-                    owner -> online.yudream.plugin.qqrobot.application.service.GroupEntryGate.accountRefusal(accounts.standing(owner)));
+            var decision = links.admit(identity, nickname, answers, appliedAt);
             return java.util.Map.of("outcome", decision.outcome().name(), "reason", decision.reason());
         });
         bridge.attachWebsiteBinding(websiteBinding);
@@ -190,11 +201,19 @@ public class QqRobotPlugin implements YuDreamPlugin {
         qqBot.attachGroups(groups);
         var leaves = qqBot.groupLeaves(context.documents(), java.time.Clock.systemUTC());
         qqBot.attachGroupLink(links, leaves, membership);
+        leaves.alsoRun(links::tick);
         leaves.start();
         context.onDispose(leaves::stop);
         context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.QqLinkController(links, leaves));
+        // 群成员 union_openid 与官网 QQ 登录是否一致的比对（默认关，只记结果与字段名）
+        var probe = new online.yudream.plugin.qqrobot.application.service.UnionProbeService(context, settings, links);
+        context.onDispose(context.interactions().onMessage(new PluginInteractionFilter(
+                java.util.Set.of("message_receive", "group_member_decrease", "group_member_increase"), null, null, null), probe::onEvent));
+        context.onDispose(context.interactions().onNative(new PluginInteractionFilter(
+                java.util.Set.of("group_request", "group_member_decrease", "group_member_increase"), null, null, null), probe::onEvent));
+        context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.UnionProbeController(probe));
         qqBot.attachMessaging(context.framework().messaging());
-		qqBot.attachSiteBindings(context.framework().users(), context.framework().qqBindings());
+		qqBot.attachSiteBindings(siteUsers, context.framework().qqBindings());
         // 其它插件的已注册命令由宿主 dispatcher 分发；已发布 SPI 不提供命令重发端口。
         registerInteractions(context, qqBot);
         context.registerHttpController(new QqBotController(qqBot, settings, secretReader));
@@ -215,11 +234,11 @@ public class QqRobotPlugin implements YuDreamPlugin {
 
     /** 宿主身份归属：归属须经官网账号身份列表复核；写入不会覆盖已属于其他账号的身份。 */
     static online.yudream.plugin.qqrobot.application.service.QqLinkService.Accounts linkAccounts(
-            online.yudream.base.plugin.spi.system.user.PluginUserService users, BindingService bindings) {
+            online.yudream.base.plugin.spi.system.user.PluginUserService users) {
         return new online.yudream.plugin.qqrobot.application.service.QqLinkService.Accounts() {
             @Override
             public java.util.Optional<Long> owner(online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity identity) {
-                return bindings.siteOwner(identity);
+                return BindingService.siteOwner(users, identity);
             }
 
             @Override
@@ -252,9 +271,11 @@ public class QqRobotPlugin implements YuDreamPlugin {
             }
 
             @Override
-            public List<String> codeGroupNames() {
+            public List<online.yudream.plugin.qqrobot.application.service.QqLinkService.JoinInfo> codeGroups() {
                 return settings.groups(1, 100).stream().filter(group -> group.enabled() && group.bindEnabled())
-                        .map(group -> group.displayName().isBlank() ? "服务器 QQ 群" : group.displayName()).distinct().toList();
+                        .map(group -> new online.yudream.plugin.qqrobot.application.service.QqLinkService.JoinInfo(
+                                group.displayName().isBlank() ? "服务器 QQ 群" : group.displayName(), group.shownNumber(), group.joinLink()))
+                        .toList();
             }
         };
     }

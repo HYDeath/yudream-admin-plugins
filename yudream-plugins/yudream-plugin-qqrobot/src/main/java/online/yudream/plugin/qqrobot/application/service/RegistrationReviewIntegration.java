@@ -108,6 +108,17 @@ public final class RegistrationReviewIntegration {
         });
     }
 
+    private online.yudream.base.plugin.spi.system.user.PluginUserService users;
+
+    /** 换成 {@link LinkedUsers} 包装后的用户服务；不设置时直接用宿主的。 */
+    public void attachUsers(online.yudream.base.plugin.spi.system.user.PluginUserService users) {
+        this.users = users;
+    }
+
+    private online.yudream.base.plugin.spi.system.user.PluginUserService users() {
+        return users != null ? users : context.framework().users();
+    }
+
     private static Class<?> apiType() throws ClassNotFoundException {
         return Class.forName(API_TYPE, false, RegistrationReviewIntegration.class.getClassLoader());
     }
@@ -117,11 +128,11 @@ public final class RegistrationReviewIntegration {
             return Optional.empty();
         }
         try {
-            Optional<PluginUserProfile> result = context.framework().users().findByMessagingIdentity(identity);
+            Optional<PluginUserProfile> result = users().findByMessagingIdentity(identity);
             if (result.isPresent() || !"milky".equalsIgnoreCase(identity.protocol())) {
                 return result;
             }
-            return context.framework().users().findByQq(identity.identity());
+            return users().findByQq(identity.identity());
         } catch (RuntimeException exception) {
             return Optional.empty();
         }

@@ -44,12 +44,18 @@ public final class GroupLeaveService {
     private final Clock clock;
     private ScheduledExecutorService timer;
     private long purgedAt;
+    private Runnable extra = () -> { };
 
     public GroupLeaveService(PluginDocumentStore documents, SettingsService settings, Settler settler, Clock clock) {
         this.documents = documents;
         this.settings = settings;
         this.settler = settler;
         this.clock = clock;
+    }
+
+    /** 与退群检查同一个定时器上的附带工作（新关联到期写入宿主）。 */
+    public void alsoRun(Runnable extra) {
+        this.extra = extra;
     }
 
     public synchronized void start() {
@@ -63,6 +69,7 @@ public final class GroupLeaveService {
         timer.scheduleWithFixedDelay(() -> {
             try {
                 tick();
+                extra.run();
             } catch (RuntimeException | LinkageError error) {
                 log("退群等待检查失败: " + error);
             }

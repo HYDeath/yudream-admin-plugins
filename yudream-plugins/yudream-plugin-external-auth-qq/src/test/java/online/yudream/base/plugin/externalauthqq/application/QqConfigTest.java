@@ -26,7 +26,7 @@ class QqConfigTest {
         settings.update(Map.of("enabled",true,"appId","123456","appKey","synthetic-config-key","redirectUri","https://test.example/external-login/callback","displayName","QQ 登录","sort",80));
         assertTrue(settings.enabled());assertTrue((Boolean)settings.effective().get("appKeyConfigured"));
         int count=reads[0];settings.enabled();settings.configured();settings.displayName();assertEquals(count,reads[0]);
-        try(var provider=new QqExternalLoginProvider(settings,new ObjectMapper())){
+        try(var provider=new QqExternalLoginProvider(settings,new ObjectMapper(),null)){
             String url=provider.authorizationUrl(new PluginExternalLoginAuthorizeRequest("oauth2","synthetic-state"));
             assertTrue(url.contains("redirect_uri=https%3A%2F%2Ftest.example%2Fexternal-login%2Fcallback"));
             assertTrue(url.contains("state=synthetic-state"));assertFalse(url.contains("synthetic-config-key"));

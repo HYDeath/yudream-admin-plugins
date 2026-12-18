@@ -34,7 +34,8 @@ class BilibiliFlowTest {
         public Clock withZone(ZoneId z){return this;}
         public Instant instant(){return Instant.ofEpochMilli(at);}
     }
-    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service;
+    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; boolean done=true, imageDown=false; int calls=0;
+    @AfterEach void close() { media.close(); }
     @BeforeEach void setup() {
         docs=new Documents();secrets=new Secrets();time=new Time();var json=new ObjectMapper();
         settings=new SettingsService(docs,new JsonSupport(json));
@@ -42,13 +43,15 @@ class BilibiliFlowTest {
         bindings=new BindingRepository(docs,secrets,json);
         BiliGateway gateway=new BiliGateway(){
             public List<Comment> recentComments(String bvid, long from) {
-                return List.of(new Comment("123", "100001", comment, time.millis()/1000));
+                return List.of(new Comment("124", "999999", comment, time.millis()/1000 + 5), new Comment("123", "100001", comment, time.millis()/1000, "评论昵称", "//i0.hdslb.com/bfs/face/a.jpg"));
             }
             public Qr generateQr(){return new Qr("https://passport.bilibili.com/synthetic", "synthetic-key", "synthetic-cookie", time.millis()+180000);}
-            public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-csrf","synthetic-buvid"));}
-            public List<Video> checkTriples(Session s,List<String>b,int n){return List.of(new Video(b.getFirst(),true,n,true,true));}
+            public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-csrf","synthetic-buvid"), "https://i0.hdslb.com/bfs/face/a.jpg");}
+            public Info info(String bvid){calls++;return new Info("视频标题","某位 UP","http://i1.hdslb.com/bfs/archive/c.jpg");}
+            public Image image(String url){if(imageDown)throw new IllegalStateException();return new Image("image/jpeg",new byte[]{1,2,3});}
+            public List<Video> checkTriples(Session s,List<String>b,int n){return List.of(new Video(b.getFirst(),true,done?n:0,true,done));}
         };
-        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time);
+        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time,uids=new UidRegistry(docs),media=new MediaCache(docs,gateway,time));
     }
     String comment = "";
     @Test void commentsAreOptInScopedAndDoNotBind() {
@@ -73,6 +76,7 @@ class BilibiliFlowTest {
         assertThrows(IllegalArgumentException.class, () -> service.checkComment("42"));
     }
     void scan() {
+        time.at+=70_000;
         String ticket=(String)service.startQr("42",true).get("ticket");
         time.at+=4000;
         assertEquals("success",service.pollQr("42",ticket).get("status"));
@@ -149,5 +153,76 @@ class BilibiliFlowTest {
         scan();service.confirm("42");
         assertEquals(1,service.adminBindings(1,1,"").get("total"));
         assertEquals(List.of(),service.adminBindings(2,1,"").get("records"));
+    }
+
+    // ---------- UID 永久登记 ----------
+    void refuses(String userId) {
+        time.at+=70_000;
+        String ticket=(String)service.startQr(userId,true).get("ticket"); time.at+=4000;
+        var error=assertThrows(IllegalStateException.class,()->service.pollQr(userId,ticket));
+        assertFalse(error.getMessage().contains("42"),"不透露是哪个账号");
+        assertFalse(service.status(userId).containsKey("candidate"));
+    }
+    @Test void scannedUidIsKeptEvenWhenTripleIsNotDoneAndSurvivesEverything() {
+        done=false; scan(); time.at+=11000;
+        assertEquals(false,service.check("42").get("completed"));
+        refuses("43");
+        service.reset("42"); time.at+=400L*24*3600_000L;
+        refuses("43");
+        scan(); service.confirm("42"); service.adminUnbind("42","1","测试");
+        refuses("43");
+        assertEquals(List.of("42"),new UidRegistry(docs).find("100001").orElseThrow().owners(),"重启后仍在");
+        scan(); assertFalse(docs.values.toString().contains("synthetic-session"));
+    }
+    @Test void commentUidIsKeptWithNameAndTheEarliestCommentCounts() {
+        settings.update(Map.of("commentEnabled",true));
+        comment=(String)service.startComment("42").get("phrase");
+        service.checkComment("42");
+        assertEquals("评论昵称",uids.find("100001").orElseThrow().name());
+        assertTrue(uids.find("999999").isEmpty(),"照抄口令的人不会被登记");
+        refuses("43");
+    }
+    @Test void releaseNeedsAReasonAndIsNotUndoneByOldRecords() {
+        scan(); service.confirm("42");
+        assertThrows(IllegalStateException.class,()->service.adminRelease("100001","42","1","理由"),"先解绑");
+        docs.save("comment_receipts","9",Map.of("userId","42","mid","100001"));
+        service.adminUnbind("42","1","测试");
+        assertThrows(IllegalArgumentException.class,()->service.adminRelease("100001","42","1"," "));
+        time.at+=1000;
+        service.adminRelease("100001","42","1","换号");
+        assertTrue(docs.values.toString().contains("uid_released"));
+        service.backfill(); service.importVerified("42","100001",time.at-5000);
+        assertTrue(uids.find("100001").isEmpty());
+        time.at+=70_000; String ticket=(String)service.startQr("43",true).get("ticket"); time.at+=4000;
+        assertEquals("success",service.pollQr("43",ticket).get("status"));
+    }
+    @Test void backfillKeepsConflictsForTheAdministrator() {
+        docs.save("comment_receipts","1",Map.of("userId","42","mid","100001","bvid","BV1TEST00001"));
+        docs.save("proofs","43",Map.of("userId","43","mid","100001","bvid","BV1TEST00001","policy",settings.policyKey(),"verifiedAt",time.at,"expiresAt",time.at+60000));
+        assertEquals(1L,service.backfill().get("conflicts"));
+        service.backfill();
+        assertEquals(Set.of("42","43"),Set.copyOf(uids.find("100001").orElseThrow().owners()));
+        assertTrue(service.evidence("43").isPresent(),"已有结果不受影响");
+        assertEquals(1,service.adminUids(1,20,"100001",true).get("total"));
+        assertTrue(service.profile("100001").orElseThrow().conflict());
+    }
+    @Test void onlyOneOfManyConcurrentClaimsWins() throws Exception {
+        var won=new java.util.concurrent.atomic.AtomicInteger(); var pool=java.util.concurrent.Executors.newFixedThreadPool(16);
+        var other=new UidRegistry(docs);
+        for(int i=0;i<64;i++){String user="u"+i;var registry=i%2==0?uids:other;pool.submit(()->{try{registry.claim("777",user,"","","scan",1);won.incrementAndGet();}catch(IllegalStateException ignored){}});}
+        pool.shutdown(); assertTrue(pool.awaitTermination(20,java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(1,won.get());
+    }
+    // ---------- 封面与头像 ----------
+    @Test void videosAreCachedAndFallBackToTheNumber() {
+        var video=service.videos().getFirst();
+        assertEquals("视频标题",video.get("title")); assertEquals("data:image/jpeg;base64,AQID",video.get("cover"));
+        service.videos(); assertEquals(1,calls);
+        docs.delete("video_info","BV1TEST00001"); imageDown=true; docs.values.keySet().removeIf(key->key.startsWith("media:"));
+        var plain=new MediaCache(docs,new BiliGateway(){
+            public List<Comment> recentComments(String b,long f){return List.of();} public Qr generateQr(){return null;} public Login pollQr(String k,String c){return null;}
+            public List<Video> checkTriples(Session a,List<String> b,int c){return List.of();}
+        },time).videos(List.of("BV1TEST00001")).getFirst();
+        assertEquals("",plain.get("title")); assertEquals("",plain.get("cover")); assertEquals("BV1TEST00001",plain.get("bvid"));
     }
 }

@@ -19,30 +19,38 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * 官网账号与 QQ 群成员身份的关联：官网发一次性验证码，玩家在已配置的群里发出，官网展示发码人昵称，
- * 玩家点「是我」后才真正关联。消息只做本地匹配；不论是否 @ 机器人、有没有「绑定」前缀都识别。
+ * 官网账号与 QQ 群成员身份的关联：官网给每个账号一个 4 位验证码，玩家填进入群申请（{@link #admit}），
+ * 或在已配置的群里 @ 机器人 / 带「绑定」发出（{@link #onGroupMessage}），填对即关联，不再需要回官网确认。
  *
- * <p>验证码与待确认状态只在内存里（不落库、不写日志），重启后玩家重新获取即可；
- * 同一个验证码也可以填在入群申请里（{@link #admit}）：审核通过才放行并直接关联，确认入群前不算在群内。
- * 关联结果由宿主保存，本类只落库「何时关联 / 是否已退群 / 最近一次用验证码证明在群内的时间」。</p>
+ * <p>验证码落库、重启后仍有效，用过或玩家换码即作废，{@link #CODE_IDLE} 内没有在官网看过也作废；不写日志、不进回复。
+ * 4 位数容易猜，所以按成员和按群限制错误次数；填对后的 {@link #UNDO_TTL} 内玩家可在官网解除这条关联，
+ * 这段时间关联只记在本插件（{@code hostPending}），到期才写进宿主的身份表 —— 宿主没有解除接口。</p>
  */
 public final class QqLinkService {
     static final String MEMBERS = "qqrobot-member";
-    static final long CODE_TTL = 10 * 60_000L;
+    static final String CODES = "qqrobot-link-code";
+    /** 官网不再查看验证码多久后作废；有效码越少越难猜中。 */
+    static final long CODE_IDLE = 14 * 24 * 3600_000L;
+    /** 查看时间最多每天写一次库。 */
+    private static final long SEEN_STEP = 24 * 3600_000L;
+    static final long UNDO_TTL = 24 * 3600_000L;
     /** 用验证码证明在群内后，多久内允许在官网重新开通。 */
     static final long PRESENCE_TTL = 10 * 60_000L;
-    static final int MAX_MISSES = 8;
-    static final long MISS_WINDOW = 10 * 60_000L;
-    private static final int MAX_CANDIDATES = 5;
+    static final int MAX_MISSES = 5;
+    static final int GROUP_MAX_MISSES = 30;
+    static final long MISS_WINDOW = 24 * 3600_000L;
     /** 提及标签、网址里的数字不算玩家输入的验证码。 */
     private static final Pattern NOISE = Pattern.compile("<[^<>]{1,300}>|https?://\\S+");
-    /** 独立的 6 位数字：两侧不能再有数字 / 英文字母 / 下划线，也不能是用 - 或 . 连起来的更长号码。 */
+    /** 独立的 4 位数字：两侧不能再有数字 / 英文字母 / 下划线，也不能是用 - 或 . 连起来的更长号码。 */
     private static final Pattern CODE = Pattern.compile(
-            "(?<![\\p{Nd}A-Za-z_@])(?<![\\p{Nd}][-.])[0-9]{6}(?![\\p{Nd}A-Za-z_])(?![-.]\\p{Nd})");
+            "(?<![\\p{Nd}A-Za-z_@])(?<![\\p{Nd}][-.:/])[0-9]{4}(?![\\p{Nd}A-Za-z_])(?![-.:/]\\p{Nd})");
+    /** 群消息去掉验证码后只能剩这些字，避免把「绑定要 1500 块」当成验证码。 */
+    private static final Pattern FILLER = Pattern.compile("@\\S+|站点|绑定|官网|入群|关联|账号|验证码|我的|你好|谢谢|是|码|[\\s\\p{P}\\p{S}]");
 
     /** 宿主的身份归属读写；bind 在身份已属于其他账号时抛异常，不会覆盖。 */
     public interface Accounts {
@@ -51,181 +59,328 @@ public final class QqLinkService {
         void bind(Long owner, PluginMessagingIdentity identity);
     }
 
+    /** 官网展示的入群方式；number / link 由管理员在群设置里填写，可为空。 */
+    public record JoinInfo(String name, String number, String link) { }
+
     /** 已配置、已启用的群。 */
     public interface Groups {
         boolean enabled(String groupId);
         boolean acceptsCode(String groupId);
         String name(String groupId);
-        List<String> codeGroupNames();
+        List<JoinInfo> codeGroups();
     }
 
-    private record Code(String value, long expiresAt) { }
-    private record Claim(String id, PluginMessagingIdentity identity, String nickname, String group, long at, long expiresAt) { }
+    private record Code(String value, long createdAt, long seenAt) { }
 
     private final PluginDocumentStore documents;
     private final Accounts accounts;
     private final Groups groups;
+    private final Function<Long, Optional<String>> refusal;
     private final Clock clock;
     private final java.util.function.Supplier<String> digits;
     private final Map<Long, Code> codes = new HashMap<>();
-    private final Map<Long, Claim> claims = new HashMap<>();
     private final Map<Long, String> conflicts = new HashMap<>();
     private final Map<String, Deque<Long>> misses = new HashMap<>();
+    private Predicate<String> reserved = code -> false;
+    private java.util.function.Consumer<String> undone = nickname -> { };
 
-    public QqLinkService(PluginDocumentStore documents, Accounts accounts, Groups groups, Clock clock) {
-        this(documents, accounts, groups, clock, randomDigits());
+    /**
+     * @param refusal 官网账号不能关联 / 入群的原因，可以时为空；暂时查不到时抛异常，绝不放行
+     */
+    public QqLinkService(PluginDocumentStore documents, Accounts accounts, Groups groups,
+                         Function<Long, Optional<String>> refusal, Clock clock) {
+        this(documents, accounts, groups, refusal, clock, randomDigits());
     }
 
-    QqLinkService(PluginDocumentStore documents, Accounts accounts, Groups groups, Clock clock,
-                  java.util.function.Supplier<String> digits) {
+    QqLinkService(PluginDocumentStore documents, Accounts accounts, Groups groups, Function<Long, Optional<String>> refusal,
+                  Clock clock, java.util.function.Supplier<String> digits) {
         this.documents = documents;
         this.accounts = accounts;
         this.groups = groups;
+        this.refusal = refusal;
         this.clock = clock;
         this.digits = digits;
+        for (int page = 1; ; page++) {
+            var rows = documents.findAll(CODES, page, 500);
+            for (var row : rows) {
+                long owner = number(row.get("owner"));
+                String value = string(row.get("code"));
+                if (owner > 0 && value.matches("[0-9]{4}")) {
+                    codes.put(owner, new Code(value, number(row.get("createdAt")), number(row.get("seenAt"))));
+                }
+            }
+            if (rows.size() < 500) break;
+        }
+    }
+
+    /** 正在使用的游戏绑定码也可能是 4 位：发码时避开，群里收到时让游戏绑定处理。 */
+    public void attachReserved(Predicate<String> reserved) {
+        this.reserved = reserved;
+    }
+
+    /** 玩家在官网否认一条新关联时通知管理员（对方可能已经凭它进群）。 */
+    public void onUndone(java.util.function.Consumer<String> undone) {
+        this.undone = undone;
     }
 
     private static java.util.function.Supplier<String> randomDigits() {
         SecureRandom random = new SecureRandom();
-        return () -> String.format("%06d", random.nextInt(1_000_000));
+        return () -> String.format("%04d", random.nextInt(10_000));
     }
 
     // ---------- 官网 ----------
 
-    /** 每个账号同时只有一个有效码；重新获取会作废旧码和未确认的认领。 */
-    public synchronized Map<String, Object> issue(Long owner) {
+    /** 每个账号同时只有一个码；没有要求换码时一直返回同一个。 */
+    public synchronized Map<String, Object> issue(Long owner, boolean renew) {
         purge();
-        if (groups.codeGroupNames().isEmpty()) throw QqRobotException.unavailable("QQ 群关联暂未开放，请联系管理员");
-        codes.remove(owner);
-        claims.remove(owner);
-        conflicts.remove(owner);
-        String value = null;
-        for (int attempt = 0; attempt < 200 && value == null; attempt++) {
-            String next = digits.get();
-            if (!guessable(next) && codes.values().stream().noneMatch(code -> code.value().equals(next))) value = next;
+        if (groups.codeGroups().isEmpty()) throw QqRobotException.unavailable("QQ 群关联暂未开放，请联系管理员");
+        Optional<String> refused;
+        try {
+            refused = refusal.apply(owner);
+        } catch (RuntimeException error) {
+            throw QqRobotException.unavailable("官网账号暂时无法查询，请稍后重试");
         }
-        if (value == null) throw QqRobotException.unavailable("暂时无法生成验证码，请稍后重试");
-        codes.put(owner, new Code(value, clock.millis() + CODE_TTL));
+        if (refused.isPresent()) throw QqRobotException.conflict(refused.get());
+        conflicts.remove(owner);
+        if (renew || !codes.containsKey(owner)) {
+            String value = null;
+            for (int attempt = 0; attempt < 500 && value == null; attempt++) {
+                String next = digits.get();
+                if (!guessable(next) && !activeCode(next) && !reserved.test(next)) value = next;
+            }
+            if (value == null) throw QqRobotException.unavailable("暂时无法生成验证码，请稍后重试");
+            store(owner, new Code(value, clock.millis(), clock.millis()));
+        }
         return status(owner);
+    }
+
+    private void store(Long owner, Code code) {
+        documents.save(CODES, owner.toString(), Map.of("owner", owner.toString(), "code", code.value(),
+                "createdAt", code.createdAt(), "seenAt", code.seenAt()));
+        codes.put(owner, code);
+    }
+
+    private void drop(Long owner) {
+        documents.delete(CODES, owner.toString());
+        codes.remove(owner);
+    }
+
+    /** 该数字是否是某个账号正在使用的验证码（游戏绑定码生成时避开）。 */
+    public synchronized boolean activeCode(String value) {
+        return codes.values().stream().anyMatch(code -> code.value().equals(value));
     }
 
     public synchronized Map<String, Object> status(Long owner) {
         purge();
         Map<String, Object> result = new LinkedHashMap<>();
         Code code = codes.get(owner);
-        Claim claim = claims.get(owner);
         String conflict = conflicts.get(owner);
-        result.put("state", claim != null ? "claimed" : code != null ? "waiting" : conflict != null ? "conflict" : "idle");
+        result.put("state", code != null ? "waiting" : conflict != null ? "conflict" : "idle");
         result.put("serverTime", Instant.ofEpochMilli(clock.millis()).toString());
         if (code != null) {
+            if (clock.millis() - code.seenAt() >= SEEN_STEP) {
+                code = new Code(code.value(), code.createdAt(), clock.millis());
+                store(owner, code);
+            }
             result.put("code", code.value());
-            result.put("expiresAt", Instant.ofEpochMilli(code.expiresAt()).toString());
+            result.put("expiresAt", Instant.ofEpochMilli(code.seenAt() + CODE_IDLE).toString());
         }
-        if (claim != null) {
-            result.put("claim", Map.of("id", claim.id(), "nickname", claim.nickname(), "group", claim.group(),
-                    "sentAt", Instant.ofEpochMilli(claim.at()).toString(),
-                    "expiresAt", Instant.ofEpochMilli(claim.expiresAt()).toString()));
-        }
-        if (conflict != null && code == null && claim == null) result.put("message", conflict);
+        if (conflict != null) result.put("message", conflict);
         List<Map<String, Object>> links = new ArrayList<>();
-        for (var identity : present(owner)) {
+        for (var identity : linkedIdentities(owner, false)) {
             var member = member(identity);
-            links.add(Map.of("group", groups.name(identity.groupOpenid()), "nickname", string(member.get("nickname")),
-                    "linkedAt", time(member.get("linkedAt"))));
+            boolean undo = undoable(member);
+            if (absent(member) && !undo) continue;
+            links.add(Map.of("id", key(identity), "group", groups.name(identity.groupOpenid()), "nickname", string(member.get("nickname")),
+                    "linkedAt", time(member.get("linkedAt")), "inGroup", !absent(member),
+                    "undoUntil", undo ? time(member.get("undoUntil")) : ""));
         }
-        result.put("linked", !links.isEmpty());
+        result.put("linked", linked(owner));
         result.put("presence", presence(owner).name().toLowerCase(java.util.Locale.ROOT));
         result.put("links", links);
-        result.put("groups", groups.codeGroupNames());
+        var open = groups.codeGroups();
+        result.put("groups", open.stream().map(JoinInfo::name).distinct().toList());
+        Optional<String> refused;
+        try {
+            refused = refusal.apply(owner);
+        } catch (RuntimeException error) {
+            refused = Optional.of("暂时无法核对官网审核状态，请稍后刷新。");
+        }
+        result.put("approved", refused.isEmpty());
+        result.put("notice", refused.orElse(""));
+        // 群号与入群链接在审核通过后才给
+        result.put("joinGroups", refused.isPresent() ? List.of() : open.stream()
+                .map(group -> Map.of("name", group.name(), "number", group.number(), "link", group.link())).toList());
         long verified = verifiedAt(owner);
         result.put("inGroupUntil", verified == 0 ? "" : Instant.ofEpochMilli(verified + PRESENCE_TTL).toString());
+        result.put("reopenReady", provenInGroup(owner));
         return result;
     }
 
-    /** 玩家点「是我」：此时才写入关联。claimId 防止确认到刷新之后的另一个人。 */
-    public synchronized Map<String, Object> confirm(Long owner, String claimId) {
-        purge();
-        Claim claim = claims.get(owner);
-        if (claim == null || !claim.id().equals(claimId)) throw QqRobotException.conflict("确认已过期，请重新获取验证码");
-        var current = owner(claim.identity());
-        if (current.isPresent() && !current.get().equals(owner)) {
-            claims.remove(owner);
-            throw QqRobotException.conflict(TAKEN);
+    /** 「不是我，解除」：只撤销刚用验证码建立、还在可解除时间内的这一条关联。 */
+    public synchronized Map<String, Object> undo(Long owner, String linkId) {
+        var row = linkId == null || linkId.isBlank() ? Optional.<Map<String, Object>>empty() : documents.findById(MEMBERS, linkId);
+        if (row.isEmpty() || number(row.get().get("owner")) != owner || !undoable(row.get())) {
+            throw QqRobotException.conflict("这条关联已超过可自行解除的时间，请联系管理员处理");
         }
-        if (current.isEmpty()) {
-            try {
-                bind(owner, claim.identity());
-            } catch (IllegalArgumentException | IllegalStateException error) {
-                claims.remove(owner);
-                throw QqRobotException.conflict("关联失败，该 QQ 可能已关联其他官网账号，请重新获取验证码或联系管理员");
-            }
-        }
-        claims.remove(owner);
-        verified(owner, claim.identity(), claim.nickname(), claim.at(), true);
+        var member = new LinkedHashMap<>(row.get());
+        member.remove("owner");
+        member.put("linkedAt", 0L);
+        member.put("verifiedAt", 0L);
+        member.put("hostPending", false);
+        member.put("undoUntil", 0L);
+        member.put("undoneAt", clock.millis());
+        documents.save(MEMBERS, linkId, member);
+        undone.accept(string(member.get("nickname")));
         return status(owner);
     }
 
-    public synchronized Map<String, Object> reject(Long owner, String claimId) {
-        Claim claim = claims.get(owner);
-        if (claim != null && claim.id().equals(claimId)) claims.remove(owner);
-        return status(owner);
+    private boolean undoable(Map<String, Object> member) {
+        return Boolean.TRUE.equals(member.get("hostPending")) && number(member.get("undoUntil")) > clock.millis();
     }
 
     // ---------- 群消息 ----------
 
     private static final String TAKEN = "这个 QQ 在本群已关联其他官网账号，不能重复关联。如需更换请联系管理员。";
+    private static final String OTHER_QQ = "这个官网账号在本群已关联另一个 QQ，不能重复关联。如需更换请联系管理员。";
+    private static final String WRONG = "验证码不对或已失效，请到官网查看你的 4 位验证码。";
 
     /**
-     * 处理一条群消息。命中有效码时返回要回的话；没有命中（含错误次数过多）一律返回空，调用方不得回应。
-     * 返回值与日志都不含验证码。
+     * 处理一条群消息，返回要回的话；不是在提交验证码，或错误次数过多时返回空。返回值与日志都不含验证码。
+     *
+     * @param mentioned 是否 @ 了机器人；没有 @ 时必须带「绑定」
      */
-    public synchronized Optional<String> onGroupMessage(PluginMessagingIdentity identity, String nickname, String content, long sentAt) {
-        if (codes.isEmpty() || identity == null || identity.groupOpenid() == null || !groups.acceptsCode(identity.groupOpenid())) {
-            return Optional.empty();
-        }
-        var candidates = candidates(content);
-        if (candidates.isEmpty()) return Optional.empty();
+    public synchronized Optional<String> onGroupMessage(PluginMessagingIdentity identity, String nickname, String content,
+                                                        long sentAt, boolean mentioned) {
+        if (identity == null || identity.groupOpenid() == null || !groups.acceptsCode(identity.groupOpenid())) return Optional.empty();
+        var submitted = submitted(content, mentioned);
+        if (submitted.isEmpty() || reserved.test(submitted.get())) return Optional.empty();
         purge();
-        if (codes.isEmpty()) return Optional.empty();
-        String key = key(identity);
-        if (blocked(key)) return Optional.empty();
-        Long owner = match(key, candidates);
-        if (owner == null) return Optional.empty();
+        if (blocked(identity) != null) return Optional.empty();
+        Long owner = match(identity, submitted.get());
+        if (owner == null) return Optional.of(WRONG);
         long now = clock.millis();
         Optional<Long> current;
+        Optional<String> refused;
         try {
             current = owner(identity);
+            refused = refusal.apply(owner);
         } catch (RuntimeException error) {
             return Optional.of("官网账号暂时无法查询，请稍后再发一次验证码。");
         }
-        codes.remove(owner);
-        misses.remove(key);
+        if (refused.isPresent()) return Optional.of(refused.get() + "。");
         long at = Math.min(sentAt, now);
-        if (current.isPresent() && current.get().equals(owner)) {
-            rebind(owner, identity);
-            verified(owner, identity, nickname, at, false);
-            return Optional.of("已确认你在群内，请在 10 分钟内回到官网继续操作。");
-        }
-        if (current.isPresent()) {
+        if (current.isPresent() && !current.get().equals(owner)) {
+            drop(owner);
             conflicts.put(owner, TAKEN);
             return Optional.of(TAKEN);
         }
-        claims.put(owner, new Claim(UUID.randomUUID().toString(), identity, clean(nickname), groups.name(identity.groupOpenid()),
-                at, now + CODE_TTL));
-        return Optional.of("已收到验证码，请回到官网核对昵称并点「是我」完成关联。");
+        if (current.isPresent()) {
+            rebind(owner, identity);
+            verified(owner, identity, nickname, at);
+            accepted(owner, identity);
+            return Optional.of("已确认你在群内，请在 10 分钟内回到官网继续操作。");
+        }
+        if (sameGroup(owner, identity)) {
+            drop(owner);
+            conflicts.put(owner, OTHER_QQ);
+            return Optional.of(OTHER_QQ);
+        }
+        try {
+            link(owner, identity, nickname, Map.of("left", false, "pendingJoin", false, "verifiedAt", at));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return Optional.of("关联失败，该 QQ 可能已关联其他官网账号，请联系管理员。");
+        }
+        accepted(owner, identity);
+        String name = clean(nickname).replaceAll("[<>@\\[\\]]", "");
+        return Optional.of("已关联官网账号" + (name.isBlank() ? "" : "，QQ 昵称「" + name + "」") + "。如果不是你本人操作，可在 24 小时内到官网解除。");
     }
 
-    /** 验证码对应的官网账号；都不对时记入该成员的错误次数并返回 null。 */
-    private Long match(String key, List<String> candidates) {
-        for (String candidate : candidates) {
-            for (var row : codes.entrySet()) {
-                if (MessageDigest.isEqual(row.getValue().value().getBytes(StandardCharsets.US_ASCII),
-                        candidate.getBytes(StandardCharsets.US_ASCII))) return row.getKey();
-            }
+    /** 群消息里提交的验证码：@ 机器人或带「绑定」，且除验证码外没有别的内容。 */
+    static Optional<String> submitted(String content, boolean mentioned) {
+        if (content == null || content.length() > 400) return Optional.empty();
+        String text = NOISE.matcher(Normalizer.normalize(content, Normalizer.Form.NFKC)).replaceAll(" ");
+        if (!mentioned && !text.contains("绑定")) return Optional.empty();
+        var found = candidates(text);
+        if (found.size() != 1) return Optional.empty();
+        String rest = FILLER.matcher(CODE.matcher(text).replaceAll(" ")).replaceAll("");
+        return rest.isBlank() ? Optional.of(found.getFirst()) : Optional.empty();
+    }
+
+    /** 验证码对应的官网账号；不对时记入该成员和该群的错误次数并返回 null。 */
+    private Long match(PluginMessagingIdentity identity, String candidate) {
+        for (var row : codes.entrySet()) {
+            if (MessageDigest.isEqual(row.getValue().value().getBytes(StandardCharsets.US_ASCII),
+                    candidate.getBytes(StandardCharsets.US_ASCII))) return row.getKey();
         }
-        var row = misses.computeIfAbsent(key, ignored -> new ArrayDeque<>());
-        for (int index = 0; index < candidates.size(); index++) row.addLast(clock.millis());
+        for (String key : List.of(key(identity), groupKey(identity))) {
+            misses.computeIfAbsent(key, ignored -> new ArrayDeque<>()).addLast(clock.millis());
+        }
         return null;
+    }
+
+    private void accepted(Long owner, PluginMessagingIdentity identity) {
+        drop(owner);
+        conflicts.remove(owner);
+        misses.remove(key(identity));
+    }
+
+    /** 同一个群里一个官网账号只对应一个 QQ：防止把验证码交给别人一起进群，也不覆盖已有关联。 */
+    private boolean sameGroup(Long owner, PluginMessagingIdentity identity) {
+        return linkedIdentities(owner, false).stream().anyMatch(other -> other.protocol().equals(identity.protocol())
+                && string(other.groupOpenid()).equals(string(identity.groupOpenid())) && !key(other).equals(key(identity)));
+    }
+
+    /**
+     * 写入一条新关联。官方群身份先只记在本插件，可解除时间过后由 {@link #tick} 写进宿主；
+     * QQ 号身份照旧直接写宿主，不提供自行解除。
+     */
+    private void link(Long owner, PluginMessagingIdentity identity, String nickname, Map<String, Object> presence) {
+        long now = clock.millis();
+        boolean official = "official".equals(identity.protocol());
+        var before = documents.findById(MEMBERS, key(identity));
+        var member = new LinkedHashMap<>(member(identity));
+        member.put("owner", owner.toString());
+        if (!clean(nickname).isBlank()) member.put("nickname", clean(nickname));
+        member.putIfAbsent("nickname", "");
+        member.putAll(presence);
+        member.put("linkedAt", now);
+        member.put("linkedBy", "code");
+        member.put("hostPending", official);
+        member.put("undoUntil", official ? now + UNDO_TTL : 0L);
+        save(identity, member);
+        if (official) return;
+        try {
+            bind(owner, identity);
+        } catch (RuntimeException error) {
+            before.ifPresentOrElse(row -> documents.save(MEMBERS, key(identity), row), () -> documents.delete(MEMBERS, key(identity)));
+            throw error;
+        }
+    }
+
+    /** 可解除时间已过的关联写进宿主；身份在此期间已被宿主判给别的账号时以宿主为准。 */
+    public synchronized void tick() {
+        long now = clock.millis();
+        for (var row : documents.findByField(MEMBERS, "hostPending", true, 1, 500)) {
+            if (number(row.get("undoUntil")) > now || number(row.get("promoteAfter")) > now) continue;
+            long owner = number(row.get("owner"));
+            var identity = identity(row);
+            var member = new LinkedHashMap<>(row);
+            try {
+                var current = accounts.owner(identity);
+                if (current.isPresent() && current.get() != owner) {
+                    member.remove("owner");
+                    member.put("linkedAt", 0L);
+                } else {
+                    bind(owner, identity);
+                }
+                member.put("hostPending", false);
+            } catch (RuntimeException error) {
+                member.put("promoteAfter", now + 3600_000L); // 关联照常有效，一小时后再写
+                System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "QQ 关联暂未写入宿主，稍后重试: {0}", error.getClass().getSimpleName());
+            }
+            save(identity, member);
+        }
     }
 
     // ---------- 入群申请 ----------
@@ -234,20 +389,19 @@ public final class QqLinkService {
     public enum JoinOutcome { APPROVE, REJECT, IGNORED }
     public record JoinDecision(JoinOutcome outcome, String reason) { }
 
-    static final String JOIN_NO_CODE = "请先在官网通过审核，再把官网的6位验证码填进入群申请";
-    static final String JOIN_WRONG_CODE = "验证码不对或已过期，请到官网重新获取后再申请";
-    static final String JOIN_BLOCKED = "验证码错误次数过多，请10分钟后再申请";
+    static final String JOIN_NO_CODE = "请先在官网通过审核，再把官网的4位验证码填进入群申请";
+    static final String JOIN_ONE_CODE = "入群申请里只填官网的4位验证码，不要写其他数字";
+    static final String JOIN_WRONG_CODE = "验证码不对或已失效，请到官网查看你的4位验证码";
+    static final String JOIN_BLOCKED = "验证码错误次数过多，请明天再申请或联系管理员";
+    static final String JOIN_PAUSED = "验证码核对暂停，请稍后再申请或联系管理员";
     static final String JOIN_TAKEN = "这个QQ已关联其他官网账号，请联系管理员";
     static final String JOIN_OTHER_QQ = "该官网账号已关联本群另一个QQ，请联系管理员";
 
     /**
-     * 核对一次入群申请。已关联且审核通过的成员直接放行；其余人须填对官网验证码，且该官网账号审核通过。
-     * 放行的同时写入关联，但标为「待入群」，收到入群事件或首次发言后才算在群内。
-     *
-     * @param refusal 官网账号不能放行的原因，可以放行时为空；暂时查不到时抛异常，由调用方重试，绝不放行
+     * 核对一次入群申请。已关联且审核通过的成员不用验证码直接放行；其余人须填对官网验证码，且该官网账号审核通过。
+     * 放行的同时写入关联，但标为「待入群」，收到入群事件或首次发言后才算在群内。官网账号查不到时抛异常，由调用方重试。
      */
-    public synchronized JoinDecision admit(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt,
-                                           java.util.function.Function<Long, Optional<String>> refusal) {
+    public synchronized JoinDecision admit(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt) {
         if (!WebsiteGameBinding.usable(identity) || !groups.enabled(identity.groupOpenid())) return new JoinDecision(JoinOutcome.IGNORED, "");
         purge();
         var current = owner(identity);
@@ -257,32 +411,25 @@ public final class QqLinkService {
             pendingJoin(current.get(), identity, nickname, appliedAt);
             return new JoinDecision(JoinOutcome.APPROVE, "");
         }
-        String key = key(identity);
-        if (blocked(key)) return reject(JOIN_BLOCKED);
+        String blocked = blocked(identity);
+        if (blocked != null) return reject(blocked);
         var candidates = candidates(answers == null ? "" : String.join("\n", answers));
         if (candidates.isEmpty()) return reject(JOIN_NO_CODE);
-        Long owner = match(key, candidates);
+        // 年份之类从不发放的数字不算；剩下的仍不止一个就不逐个试，免得一次申请猜多个码
+        var likely = candidates.stream().filter(value -> !guessable(value)).toList();
+        if (likely.size() > 1) return reject(JOIN_ONE_CODE);
+        Long owner = match(identity, likely.isEmpty() ? candidates.getFirst() : likely.getFirst());
         if (owner == null) return reject(JOIN_WRONG_CODE);
         var reason = refusal.apply(owner);
         if (reason.isPresent()) return reject(reason.get());
-        // 同一个群里一个官网账号只对应一个 QQ：防止把验证码交给别人一起进群
-        if (linkedIdentities(owner, false).stream().anyMatch(other -> other.protocol().equals(identity.protocol())
-                && string(other.groupOpenid()).equals(string(identity.groupOpenid())))) return reject(JOIN_OTHER_QQ);
-        var before = documents.findById(MEMBERS, key);
-        pendingJoin(owner, identity, nickname, appliedAt); // 先记「待入群」再写归属，写到一半也不会被当成已在群内
+        if (sameGroup(owner, identity)) return reject(JOIN_OTHER_QQ);
         try {
-            bind(owner, identity);
-        } catch (RuntimeException error) {
-            before.ifPresentOrElse(row -> documents.save(MEMBERS, key, row), () -> documents.delete(MEMBERS, key));
-            if (error instanceof IllegalArgumentException || error instanceof IllegalStateException) {
-                if (owner(identity).filter(value -> !value.equals(owner)).isPresent()) return reject(JOIN_TAKEN);
-            }
+            link(owner, identity, nickname, Map.of("pendingJoin", true, "pendingAt", appliedAt, "verifiedAt", 0L));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            if (owner(identity).filter(value -> !value.equals(owner)).isPresent()) return reject(JOIN_TAKEN);
             throw error;
         }
-        codes.remove(owner);
-        claims.remove(owner);
-        conflicts.remove(owner);
-        misses.remove(key);
+        accepted(owner, identity);
         return new JoinDecision(JoinOutcome.APPROVE, "");
     }
 
@@ -305,32 +452,57 @@ public final class QqLinkService {
         save(identity, member);
     }
 
-    /** 消息里出现的独立 6 位数字；全角数字按半角处理。 */
+    /** 文字里出现的独立 4 位数字（最多 5 个）；全角数字按半角处理。 */
     static List<String> candidates(String content) {
-        if (content == null || content.length() < 6) return List.of();
+        if (content == null || content.length() < 4) return List.of();
         String text = NOISE.matcher(Normalizer.normalize(content, Normalizer.Form.NFKC)).replaceAll(" ");
         var found = new LinkedHashSet<String>();
         var matcher = CODE.matcher(text);
-        while (matcher.find() && found.size() < MAX_CANDIDATES) found.add(matcher.group());
+        while (matcher.find() && found.size() < 5) found.add(matcher.group());
         return List.copyOf(found);
     }
 
-    /** 平时聊天容易撞上的数字不发：重复 / 连号 / 日期。 */
+    /** 平时容易撞上或顺手就能试的数字不发：同一个数字、连号、两两重复、年份。 */
     static boolean guessable(String code) {
-        if (!code.matches("[0-9]{6}") || code.chars().distinct().count() <= 2) return true;
+        if (!code.matches("[0-9]{4}") || code.chars().distinct().count() == 1) return true;
         if ("01234567890".contains(code) || "09876543210".contains(code)) return true;
-        return code.matches("(19|20)[0-9]{2}(0[1-9]|1[0-2])|[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])");
+        return code.matches("(\\d)\\1(\\d)\\2|(\\d\\d)\\3|(19|20)[0-9]{2}");
     }
 
-    private boolean blocked(String key) {
+    private static String groupKey(PluginMessagingIdentity identity) {
+        return "group:" + identity.groupOpenid();
+    }
+
+    /** 错误次数过多时的拒绝原因，否则为 null。 */
+    private String blocked(PluginMessagingIdentity identity) {
+        return count(key(identity)) >= MAX_MISSES ? JOIN_BLOCKED : count(groupKey(identity)) >= GROUP_MAX_MISSES ? JOIN_PAUSED : null;
+    }
+
+    private int count(String key) {
         var row = misses.get(key);
-        return row != null && row.size() >= MAX_MISSES;
+        return row == null ? 0 : row.size();
+    }
+
+    /** 后台查看：有效验证码数量、各群最近 24 小时的错误次数。 */
+    public synchronized Map<String, Object> guard() {
+        purge();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        misses.forEach((key, row) -> {
+            if (key.startsWith("group:")) rows.add(Map.of("group", groups.name(key.substring(6)), "misses", row.size(),
+                    "paused", row.size() >= GROUP_MAX_MISSES));
+        });
+        return Map.of("activeCodes", codes.size(), "memberLimit", MAX_MISSES, "groupLimit", GROUP_MAX_MISSES, "groups", rows);
+    }
+
+    /** 管理员清除错误次数，恢复核对。 */
+    public synchronized Map<String, Object> resetGuard() {
+        misses.clear();
+        return guard();
     }
 
     private void purge() {
         long now = clock.millis();
-        codes.values().removeIf(code -> code.expiresAt() <= now);
-        claims.values().removeIf(claim -> claim.expiresAt() <= now);
+        for (Long owner : codes.entrySet().stream().filter(row -> row.getValue().seenAt() + CODE_IDLE <= now).map(Map.Entry::getKey).toList()) drop(owner);
         misses.values().removeIf(row -> {
             while (!row.isEmpty() && row.peekFirst() <= now - MISS_WINDOW) row.removeFirst();
             return row.isEmpty();
@@ -349,8 +521,26 @@ public final class QqLinkService {
         if (current.isPresent() || !"official".equals(identity.protocol())) return current;
         var member = member(identity);
         long owner = number(member.get("owner"));
-        return owner > 0 && number(member.get("linkedAt")) > 0 && onConnection(accounts.identities(owner), identity)
+        return owner > 0 && number(member.get("linkedAt")) > 0
+                && (Boolean.TRUE.equals(member.get("hostPending")) || onConnection(accounts.identities(owner), identity))
                 ? Optional.of(owner) : Optional.empty();
+    }
+
+    /** 还没有写进宿主的新关联；本插件内查询身份归属时一并算上（见 {@link LinkedUsers}）。 */
+    Optional<Long> pendingOwner(PluginMessagingIdentity identity) {
+        if (identity == null || !"official".equals(identity.protocol())) return Optional.empty();
+        var member = member(identity);
+        return Boolean.TRUE.equals(member.get("hostPending")) ? Optional.of(number(member.get("owner"))) : Optional.empty();
+    }
+
+    List<PluginMessagingIdentity> pendingIdentities(Long owner) {
+        return documents.findByField(MEMBERS, "owner", owner.toString(), 1, 100).stream()
+                .filter(row -> Boolean.TRUE.equals(row.get("hostPending"))).map(QqLinkService::identity).toList();
+    }
+
+    private static PluginMessagingIdentity identity(Map<String, Object> row) {
+        return new PluginMessagingIdentity(string(row.get("protocol")), string(row.get("identityType")), string(row.get("identity")),
+                string(row.get("appId")), string(row.get("groupOpenid")), string(row.get("connectionId")));
     }
 
     /** 宿主里该账号在同一机器人连接上仍有群身份；管理员解除后，本插件记下的其他群也随之失效。 */
@@ -374,7 +564,7 @@ public final class QqLinkService {
 
     /** 在另一个已关联的群里重新验证：让宿主（群内指令）改认这个群的身份；失败不影响在群确认。 */
     private void rebind(Long owner, PluginMessagingIdentity identity) {
-        if (accounts.owner(identity).isPresent()) return;
+        if (accounts.owner(identity).isPresent() || pendingOwner(identity).isPresent()) return;
         try {
             bind(owner, identity);
         } catch (IllegalArgumentException | IllegalStateException ignored) {
@@ -404,7 +594,7 @@ public final class QqLinkService {
         next.put("left", false);
         next.put("pendingJoin", false);
         next.put("joinedAt", at);
-        // 刚通过申请核对并确认入群，等同于发过验证码；没有经过核对的回群仍须发码才能在官网重新开通
+        // 刚通过申请核对并确认入群，等同于发过验证码
         if (Boolean.TRUE.equals(member.get("pendingJoin"))) next.put("verifiedAt", at);
         save(identity, next);
         return true;
@@ -443,9 +633,10 @@ public final class QqLinkService {
         return present(owner).stream().anyMatch(identity -> !key(identity).equals(key));
     }
 
-    /** 最近 10 分钟内用验证码证明过在群内，且之后没有退群。 */
-    public boolean recentlyVerified(Long owner) {
-        return verifiedAt(owner) > 0;
+    /** 确认此刻在群内：10 分钟内发过验证码，或退群之后又收到了入群事件 / 群内发言（已关联的玩家回群不用再发码）。 */
+    public boolean provenInGroup(Long owner) {
+        return verifiedAt(owner) > 0 || present(owner).stream().map(this::member)
+                .anyMatch(member -> number(member.get("leftAt")) > 0 && number(member.get("joinedAt")) >= number(member.get("leftAt")));
     }
 
     private long verifiedAt(Long owner) {
@@ -483,21 +674,21 @@ public final class QqLinkService {
         for (var row : documents.findByField(MEMBERS, "owner", owner.toString(), 1, 100)) {
             if (!"official".equals(row.get("protocol")) || number(row.get("linkedAt")) == 0
                     || !anyGroup && !groups.enabled(string(row.get("groupOpenid")))) continue;
-            var identity = new PluginMessagingIdentity("official", string(row.get("identityType")), string(row.get("identity")),
-                    string(row.get("appId")), string(row.get("groupOpenid")), string(row.get("connectionId")));
-            if (onConnection(identities, identity) && seen.add(key(identity))) result.add(identity);
+            var identity = identity(row);
+            if ((Boolean.TRUE.equals(row.get("hostPending")) || onConnection(identities, identity)) && seen.add(key(identity))) result.add(identity);
         }
         return result;
     }
 
-    private void verified(Long owner, PluginMessagingIdentity identity, String nickname, long at, boolean linkedNow) {
+    private void verified(Long owner, PluginMessagingIdentity identity, String nickname, long at) {
         var member = new LinkedHashMap<>(member(identity));
         member.put("owner", owner.toString());
-        member.put("nickname", clean(nickname));
+        if (!clean(nickname).isBlank()) member.put("nickname", clean(nickname));
+        member.putIfAbsent("nickname", "");
         member.put("left", false);
         member.put("pendingJoin", false);
         member.put("verifiedAt", at);
-        if (linkedNow || number(member.get("linkedAt")) == 0) member.put("linkedAt", clock.millis());
+        if (number(member.get("linkedAt")) == 0) member.put("linkedAt", clock.millis());
         save(identity, member);
     }
 

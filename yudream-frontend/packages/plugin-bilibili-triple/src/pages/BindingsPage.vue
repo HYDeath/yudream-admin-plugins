@@ -6,6 +6,7 @@ import { onMounted, ref, watch } from 'vue'
 import { createAdminApi } from '../api/admin-api'
 import { errorMessage } from '../api/bili-api'
 import type { Binding } from '../types'
+import UidRegistry from './UidRegistry.vue'
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createAdminApi(props.sdk)
 const records = ref<Binding[]>([]), total = ref(0), page = ref(1), size = ref(20), keyword = ref(''), reason = ref(''), selected = ref<Binding | null>(null), busy = ref(false), error = ref('')
@@ -28,10 +29,11 @@ onMounted(load)
       <YdPagination v-model:page="page" v-model:size="size" :total="total" />
       <section v-if="selected" class="bili-unbind" aria-label="确认解绑">
         <h2>确认解绑 {{ selected.name || selected.mid }}</h2>
-        <p>该用户需要重新扫码和核验后才能建立绑定。</p>
+        <p>该用户需要重新扫码和核验后才能建立绑定。解绑不会释放 UID，其他账号仍不能使用它；要释放请到「UID 登记」。</p>
         <YdInput v-model="reason" placeholder="填写解绑原因" :disabled="busy" />
         <div class="bili-actions"><YdButton :loading="busy" :disabled="!reason.trim()" @click="unbind">确认解绑</YdButton><YdButton variant="ghost" @click="selected = null">取消</YdButton></div>
       </section>
     </YdPageMain>
+    <UidRegistry :sdk="sdk" />
   </div>
 </template>

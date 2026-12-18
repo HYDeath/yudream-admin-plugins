@@ -36,7 +36,13 @@ public final class ReviewAdminController {
             ReviewService.PageResult result = reviews.queryAdmin(first(request, "status"), first(request, "keyword"),
                     page(request), size(request));
             return PluginHttpResponse.ok(Map.of(
-                    "records", result.records().stream().map(ReviewViews::application).toList(),
+                    "records", result.records().stream().map(application -> {
+                        var view = ReviewViews.application(application);
+                        // 完整 UID 只在管理端给出；资料取不到时至少有 UID
+                        if (!application.tripleMid().isBlank()) view.put("bilibili", online.yudream.base.plugin.registrationreview.support.BilibiliLocator
+                                .profile(context, application.tripleMid()).orElse(Map.of("mid", application.tripleMid(), "name", "", "avatar", "", "conflict", false)));
+                        return view;
+                    }).toList(),
                     "total", result.total()));
         });
     }

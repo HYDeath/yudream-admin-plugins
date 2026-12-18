@@ -28,6 +28,7 @@ const columns: TableColumn<ReviewApplication>[] = [
   { id: 'applicant', header: '申请人', minWidth: 140 },
   { id: 'status', header: '状态', width: 100 },
   { id: 'score', header: '成绩', width: 130 },
+  { id: 'bilibili', header: 'B站账号', minWidth: 190 },
   { id: 'time', header: '申请时间', minWidth: 160 },
   { accessorKey: 'message', header: '消息', minWidth: 160 },
 ]
@@ -110,6 +111,11 @@ onMounted(load)
         <template #cell-applicant="{ row }">{{ row.original.userLabel || row.original.userId }}</template>
         <template #cell-status="{ row }"><YdTag :variant="statusVariant(row.original.status)">{{ statusLabel(row.original.status) }}</YdTag></template>
         <template #cell-score="{ row }">{{ row.original.scorePercent }}% · {{ row.original.correctCount }}/{{ row.original.totalCount }}</template>
+        <template #cell-bilibili="{ row }">
+          <div v-if="row.original.bilibili" class="review-bili"><img v-if="row.original.bilibili.avatar" :src="row.original.bilibili.avatar" alt=""><i v-else>bili</i>
+            <span><b>{{ row.original.bilibili.name || '昵称未取到' }}{{ row.original.bilibili.conflict ? '（多个账号用过）' : '' }}</b><small>UID {{ row.original.bilibili.mid }}</small></span></div>
+          <template v-else>—</template>
+        </template>
         <template #cell-time="{ row }">{{ formatTime(row.original.createdAt) }}</template>
       </YdResponsiveEnhancedTable>
     </YdLoadingOverlay>

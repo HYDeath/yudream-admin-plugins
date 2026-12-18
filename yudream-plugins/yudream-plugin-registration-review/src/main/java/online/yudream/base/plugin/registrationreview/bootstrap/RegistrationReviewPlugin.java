@@ -39,7 +39,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationReviewPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-review";
-    public static final String VERSION = "0.4.5";
+    public static final String VERSION = "0.4.6";
     public static final String USE_PERMISSION = "plugin:registration-review:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-review:manage";
 
@@ -49,6 +49,9 @@ public final class RegistrationReviewPlugin implements YuDreamPlugin {
         SettingsService settings = new SettingsService(context.documents(), json);
         ReviewApplicationRepository repository = new ReviewApplicationRepository(context.documents());
         ReviewService reviews = new ReviewService(context, repository, settings);
+        for (var row : repository.listAll()) {
+            online.yudream.base.plugin.registrationreview.support.BilibiliLocator.importVerified(context, row.userId(), row.tripleMid(), row.tripleVerifiedAt());
+        }
         UserLabels labels = new UserLabels(context.framework());
 
         context.exposeService(online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi.class, reviews);

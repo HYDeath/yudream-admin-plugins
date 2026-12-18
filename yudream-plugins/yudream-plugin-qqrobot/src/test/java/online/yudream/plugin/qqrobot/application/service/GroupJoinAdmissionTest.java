@@ -16,16 +16,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 入群申请核对与「在群内才能进服」。合成账号：42 = member-a（已关联），77 / 88 = 未关联。 */
 class GroupJoinAdmissionTest extends GroupLeaveFixture {
-    static final String CODE = "604827";
-    final Map<Long, String> standing = new LinkedHashMap<>(Map.of(42L, "APPROVED", 77L, "APPROVED", 88L, "APPROVED"));
+    static final String CODE = "6048";
 
     static PluginMessagingIdentity who(String member, String group) {
         return new PluginMessagingIdentity("official", "member_openid", member, "app", group, "conn-1");
     }
 
     QqLinkService.JoinDecision apply(String member, String... answers) {
-        return links.admit(who(member, "group-1"), "昵称-" + member, List.of(answers), clock.now,
-                owner -> GroupEntryGate.accountRefusal(standing.get(owner)));
+        return links.admit(who(member, "group-1"), "昵称-" + member, List.of(answers), clock.now);
     }
 
     void event(String type, String member, String content) {
@@ -38,9 +36,9 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
 
     @Test
     void approvedPlayerWithCodeIsAdmittedAndLinkedButNotYetInGroup() {
-        links.issue(77L);
+        links.issue(77L, false);
         assertEquals(JoinOutcome.APPROVE, apply("member-b", "我的验证码 " + CODE).outcome());
-        assertEquals("member-b", identities.get(77L).getFirst().identity(), "放行的同时写入关联");
+        assertEquals("member-b", siteUsers.listMessagingIdentities(77L).getFirst().identity(), "放行的同时写入关联");
         assertFalse(links.linked(77L), "发出放行不等于已经入群");
         assertEquals(Presence.PENDING, links.presence(77L));
         assertEquals("pending", links.status(77L).get("presence"));
@@ -48,13 +46,13 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
         event("group_member_increase", "member-b", "");
         assertEquals(Presence.IN, links.presence(77L));
         assertTrue(links.linked(77L));
-        assertTrue(links.recentlyVerified(77L), "刚入群即可在官网重新开通");
+        assertTrue(links.provenInGroup(77L), "刚入群即可在官网重新开通");
         assertEquals("昵称-member-b", ((Map<?, ?>) ((List<?>) links.status(77L).get("links")).getFirst()).get("nickname"));
     }
 
     @Test
     void firstMessageAlsoConfirmsTheJoin() {
-        links.issue(77L);
+        links.issue(77L, false);
         apply("member-b", CODE);
         clock.advance(5_000);
         event("message_receive", "member-b", "大家好");
@@ -63,7 +61,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
 
     @Test
     void messageFromBeforeTheRequestDoesNotConfirm() {
-        links.issue(77L);
+        links.issue(77L, false);
         apply("member-b", CODE);
         clock.advance(-60_000);
         event("message_receive", "member-b", "旧消息");
@@ -72,25 +70,27 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     }
 
     @Test
-    void codeWorksOnlyOnceAndExpires() {
-        links.issue(77L);
+    void codeWorksOnlyOnceAndLapsesWhenUnused() {
+        links.issue(77L, false);
         assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).outcome());
         assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", CODE).reason());
-        links.issue(88L);
-        clock.advance(QqLinkService.CODE_TTL);
+        links.issue(88L, false);
+        clock.advance(QqLinkService.CODE_IDLE);
         assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", CODE).reason());
-        assertNull(identities.get(88L));
+        assertFalse(links.linked(88L));
     }
 
     @Test
     void everyoneElseIsRejectedWithAReason() {
         assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c").reason());
         assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c", "朋友推荐来的").reason());
-        assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", "730194").reason());
-        assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c", "QQ 1604827999").reason(), "不从长号码里截取");
+        assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", "7301").reason());
+        assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c", "QQ 1604899").reason(), "不从长号码里截取");
+        assertEquals(QqLinkService.JOIN_ONE_CODE, apply("member-c", CODE + " 7301 8153").reason(), "一次申请只核对一个码");
         for (String state : List.of("NOT_APPROVED", "RESTRICTED", "DISABLED")) {
+            standing.put(77L, "APPROVED");
+            links.issue(77L, false);
             standing.put(77L, state);
-            links.issue(77L);
             var decision = apply("member-b", CODE);
             assertEquals(JoinOutcome.REJECT, decision.outcome(), state);
             assertTrue(decision.reason().startsWith("官网账号"), decision.reason());
@@ -117,12 +117,12 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
 
     @Test
     void missedLeaveEventIsCorrectedByTheNewRequestButAReplayedOneIsNot() {
-        links.issue(77L);
+        links.issue(77L, false);
         apply("member-b", CODE);
         long applied = clock.now;
         clock.advance(5_000);
         event("group_member_increase", "member-b", "");
-        links.admit(who("member-b", "group-1"), "x", List.of(), applied, owner -> Optional.empty());
+        links.admit(who("member-b", "group-1"), "x", List.of(), applied);
         assertEquals(Presence.IN, links.presence(77L), "同一申请重复投递不改状态");
         clock.advance(3_600_000);
         apply("member-b");
@@ -131,41 +131,40 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
 
     @Test
     void lookupFailureNeitherApprovesNorConsumesTheCode() {
-        links.issue(77L);
-        assertThrows(IllegalStateException.class, () -> links.admit(who("member-b", "group-1"), "", List.of(CODE), clock.now,
-                owner -> { throw new IllegalStateException("down"); }));
-        assertNull(identities.get(77L));
+        links.issue(77L, false);
+        standing.put(77L, "DOWN");
+        assertThrows(IllegalStateException.class, () -> apply("member-b", CODE));
+        standing.put(77L, "APPROVED");
         assertEquals(Presence.NEVER, links.presence(77L));
         assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).outcome(), "恢复后同一个码仍可用");
     }
 
     @Test
     void guessingIsLimitedPerApplicantEvenWithTheRightCode() {
-        links.issue(77L);
-        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) apply("member-x", "73019" + index);
+        links.issue(77L, false);
+        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) apply("member-x", "730" + index);
         assertEquals(QqLinkService.JOIN_BLOCKED, apply("member-x", CODE).reason());
         assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).outcome(), "不影响其他人");
         // 群消息与入群申请共用一个计数
-        links.issue(88L);
+        links.issue(88L, false);
         clock.advance(1_000);
         assertEquals(QqLinkService.JOIN_BLOCKED, apply("member-x", CODE).reason());
         clock.advance(QqLinkService.MISS_WINDOW);
-        links.issue(88L);
         assertEquals(JoinOutcome.APPROVE, apply("member-x", CODE).outcome());
     }
 
     @Test
     void oneWebsiteAccountAdmitsOnlyOneQqPerGroup() {
-        links.issue(77L);
+        links.issue(77L, false);
         apply("member-b", CODE);
-        links.issue(77L);
+        links.issue(77L, false);
         assertEquals(QqLinkService.JOIN_OTHER_QQ, apply("member-friend", CODE).reason());
-        assertEquals(List.of("member-b"), identities.get(77L).stream().map(PluginMessagingIdentity::identity).toList());
+        assertEquals(List.of("member-b"), siteUsers.listMessagingIdentities(77L).stream().map(PluginMessagingIdentity::identity).toList());
     }
 
     @Test
     void identityOfAnotherAccountIsNeverMoved() {
-        links.issue(77L);
+        links.issue(77L, false);
         assertEquals(JoinOutcome.APPROVE, apply("member-a", CODE).outcome(), "按本人已有关联放行，不看填了谁的码");
         assertEquals(List.of(MEMBER), identities.get(42L));
         assertNull(identities.get(77L));
@@ -173,27 +172,31 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     }
 
     @Test
-    void failedHostBindingLeavesNoTrace() {
-        links = new QqLinkService(store, new QqLinkService.Accounts() {
-            @Override public Optional<Long> owner(PluginMessagingIdentity identity) { return Optional.empty(); }
-            @Override public List<PluginMessagingIdentity> identities(Long owner) { return List.of(); }
-            @Override public void bind(Long owner, PluginMessagingIdentity identity) { throw new IllegalStateException("db"); }
-        }, online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.groups(settings), clock, () -> CODE);
-        links.issue(77L);
-        assertThrows(IllegalStateException.class, () -> apply("member-b", CODE));
-        assertTrue(docs.keySet().stream().noneMatch(key -> key.startsWith(QqLinkService.MEMBERS)));
-        assertEquals("waiting", links.status(77L).get("state"));
+    void groupWidePauseStopsRotatingAccountsButNotReturningPlayers() {
+        links.issue(77L, false);
+        for (int index = 0; index < QqLinkService.GROUP_MAX_MISSES; index++) apply("sock-" + index, "7301");
+        assertEquals(QqLinkService.JOIN_PAUSED, apply("member-b", CODE).reason());
+        assertEquals(JoinOutcome.APPROVE, apply("member-a").outcome(), "已关联的玩家不受影响");
+        assertEquals(Boolean.TRUE, ((Map<?, ?>) ((List<?>) links.guard().get("groups")).getFirst()).get("paused"));
+        links.resetGuard();
+        assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).outcome());
+    }
+
+    @Test
+    void birthYearInAnotherAnswerDoesNotGetInTheWay() {
+        links.issue(77L, false);
+        assertEquals(JoinOutcome.APPROVE, apply("member-b", "2005", "验证码" + CODE).outcome());
     }
 
     @Test
     void groupsNotConfiguredHereAreLeftAlone() {
-        var decision = links.admit(who("member-b", "group-9"), "", List.of(CODE), clock.now, owner -> { throw new AssertionError(); });
+        var decision = links.admit(who("member-b", "group-9"), "", List.of(CODE), clock.now);
         assertEquals(JoinOutcome.IGNORED, decision.outcome());
     }
 
     @Test
     void simultaneousRequestsWithOneCodeAdmitExactlyOne() throws Exception {
-        links.issue(77L);
+        links.issue(77L, false);
         var pool = java.util.concurrent.Executors.newFixedThreadPool(8);
         var results = new ArrayList<java.util.concurrent.Future<QqLinkService.JoinDecision>>();
         for (int index = 0; index < 8; index++) {
@@ -204,15 +207,15 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
         for (var result : results) if (result.get().outcome() == JoinOutcome.APPROVE) approved++;
         pool.shutdown();
         assertEquals(1, approved);
-        assertEquals(1, identities.get(77L).size());
+        assertEquals(1, siteUsers.listMessagingIdentities(77L).size());
     }
 
     @Test
-    void codeIsNeverStored() {
-        links.issue(77L);
-        apply("member-c", CODE.substring(0, 5) + "8");
+    void usedCodeIsRemovedEverywhere() {
+        links.issue(77L, false);
+        apply("member-c", "7301");
         apply("member-b", CODE);
-        assertFalse(docs.toString().contains(CODE));
+        assertFalse(docs.toString().contains("code=" + CODE));
     }
 
     // ---------- 在群内才能进服 ----------
@@ -258,9 +261,8 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     void anotherEnabledGroupIsEnoughAndDisabledGroupIsNot() {
         settings.saveGroup(online.yudream.plugin.qqrobot.domain.GroupSettings.defaults("group-2"));
         var gate = gate("block", "");
-        links.issue(42L);
-        links.onGroupMessage(who("member-a2", "group-2"), "A", CODE, clock.now);
-        links.confirm(42L, ((Map<?, ?>) links.status(42L).get("claim")).get("id").toString());
+        links.issue(42L, false);
+        links.onGroupMessage(who("member-a2", "group-2"), "A", CODE, clock.now, true);
         bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
         clock.advance(GroupLeaveService.WAIT + 1);
         assertTrue(gate.refuse(42L, "APPROVED", 1).isEmpty(), "还在另一个群");

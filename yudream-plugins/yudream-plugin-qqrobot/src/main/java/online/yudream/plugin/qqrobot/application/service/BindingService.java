@@ -265,11 +265,15 @@ public class BindingService {
     }
 
     private Long verifiedOwner(PluginMessagingIdentity identity) {
-        if (users == null || !WebsiteGameBinding.usable(identity)) return null;
+        return siteOwner(users, identity).orElse(null);
+    }
+
+    public static Optional<Long> siteOwner(PluginUserService users, PluginMessagingIdentity identity) {
+        if (users == null || !WebsiteGameBinding.usable(identity)) return Optional.empty();
         return users.findByMessagingIdentity(identity)
                 .filter(user -> users.listMessagingIdentities(user.id()).stream()
                         .anyMatch(stored -> WebsiteGameBinding.sameMessagingIdentity(stored, identity)))
-                .map(user -> user.id()).orElse(null);
+                .map(user -> user.id());
     }
 
     public List<BindingRecord> siteRecords(Long owner) {

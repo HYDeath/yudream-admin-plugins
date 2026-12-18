@@ -11,4 +11,4 @@ softdepend:
   - registration-review
   - registration-provision
   - yudream-skin
-
+  - external-auth-qq

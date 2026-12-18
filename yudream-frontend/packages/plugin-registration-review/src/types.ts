@@ -11,6 +11,7 @@ export interface ReviewMeta {
 export type ReviewStatus = 'questionnaire_ongoing' | 'questionnaire_pending_review' | 'passed' | 'failed' | 'approved' | 'rejected'
 
 export interface ReviewApplication {
+  bilibili?: { mid: string, name: string, avatar: string, conflict: boolean }
   id: string
   userId: string
   userLabel: string

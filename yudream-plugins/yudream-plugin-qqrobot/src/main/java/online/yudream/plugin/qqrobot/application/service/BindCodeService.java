@@ -24,6 +24,13 @@ public class BindCodeService {
         this(Clock.systemUTC());
     }
 
+    private java.util.function.Predicate<String> reserved = code -> false;
+
+    /** 官网验证码也是 4 位数字，生成时避开正在使用的。 */
+    public void attachReserved(java.util.function.Predicate<String> reserved) {
+        this.reserved = reserved;
+    }
+
     BindCodeService(Clock clock) {
         this.clock = clock;
     }
@@ -171,7 +178,7 @@ public class BindCodeService {
 			// Six decimal digits belong to the host's site-identity challenge namespace.
 			String generated = builder.toString();
 			String code = generated.matches("\\d{6}") ? "G" + generated : generated;
-            if (!pending.containsKey(code) && latest.values().stream().noneMatch(value -> value.code().equals(code))) {
+            if (!reserved.test(code) && !pending.containsKey(code) && latest.values().stream().noneMatch(value -> value.code().equals(code))) {
                 return code;
             }
         }

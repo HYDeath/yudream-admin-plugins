@@ -5,6 +5,7 @@ import java.util.*;
 import online.yudream.base.plugin.bilibilitriple.api.BilibiliTripleApi;
 import online.yudream.base.plugin.bilibilitriple.infrastructure.BindingRepository;
 import online.yudream.base.plugin.bilibilitriple.infrastructure.SessionVault;
+import online.yudream.base.plugin.bilibilitriple.infrastructure.UidRegistry;
 import online.yudream.base.plugin.bilibilitriple.infrastructure.SessionVault.Pending;
 import online.yudream.base.plugin.bilibilitriple.risk.BiliFailure;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
@@ -17,10 +18,31 @@ public final class TripleService implements BilibiliTripleApi {
     private final BindingRepository bindings;
     private final SessionVault vault;
     private final Clock clock;
+    private final UidRegistry uids;
+    private final MediaCache media;
     public TripleService(PluginDocumentStore docs, SettingsService settings, BiliGateway gateway,
-                         BindingRepository bindings, SessionVault vault, Clock clock) {
+                         BindingRepository bindings, SessionVault vault, Clock clock, UidRegistry uids, MediaCache media) {
+        this.uids = uids; this.media = media;
         this.docs = docs; this.settings = settings; this.gateway = gateway; this.bindings = bindings; this.vault = vault; this.clock = clock;
     }
+    /** 把升级前已有的绑定、凭据与评论记录补进 UID 登记；可重复执行，管理员释放过的不会被旧记录带回来。 */
+    public Map<String,Object> backfill() {
+        int before = uids.all().size();
+        for (var binding : bindings.all()) uids.restore(binding.mid(), binding.userId(), binding.name(), "bind", binding.boundAt());
+        for (String collection : List.of("proofs", "comment_receipts")) for (int page = 1; ; page++) {
+            var rows = docs.findAll(collection, page, 500);
+            for (var row : rows) uids.restore(String.valueOf(row.get("mid")), String.valueOf(row.get("userId")), "",
+                    collection.equals("proofs") && !"comment".equals(row.get("method")) ? "scan" : "comment", number(row, "verifiedAt"));
+            if (rows.size() < 500) break;
+        }
+        return Map.of("added", uids.all().size() - before, "total", uids.all().size(), "conflicts", uids.all().stream().filter(UidRegistry.Entry::conflict).count());
+    }
+    @Override public void importVerified(String userId, String mid, long verifiedAt) { uids.restore(mid, userId, "", "review", verifiedAt); }
+    @Override public Optional<Profile> profile(String mid) {
+        return uids.find(mid).map(entry -> new Profile(mid, entry.name(), media.avatar(entry.face()), entry.conflict()));
+    }
+    public List<Map<String,Object>> videos() { return media.videos(settings.bvids()); }
+
     @Override public boolean enabled() { return settings.enabled() && !settings.bvids().isEmpty(); }
     public Map<String,Object> meta() {
         Map<String,Object> out = new LinkedHashMap<>(settings.effective());
@@ -52,7 +74,8 @@ public final class TripleService implements BilibiliTripleApi {
         String bvid = (String) challenge.get("bvid");
         String phrase = ((String) challenge.get("phrase")).replace(" ", "");
         long from = number(challenge, "createdAt") / 1000;
-        for (var reply : gateway.recentComments(bvid, from)) {
+        // 口令是公开评论，别人可能照抄；最早发出的那条才是本人的
+        for (var reply : gateway.recentComments(bvid, from).stream().sorted(Comparator.comparingLong(BiliGateway.Comment::createdSeconds)).toList()) {
             if (reply.createdSeconds() < from || !reply.text().replaceAll("\\s+", "").equals(phrase)
                     || !reply.id().matches("[1-9][0-9]*") || !reply.mid().matches("[1-9][0-9]*")) continue;
             bindings.requireOwnershipAvailable(userId, reply.mid());
@@ -62,12 +85,13 @@ public final class TripleService implements BilibiliTripleApi {
             if (!settings.policyKey().equals(challenge.get("policy")) || number(challenge, "expiresAt") <= clock.millis()) break;
             var used = docs.findById("comment_receipts", reply.id());
             if (used.isPresent() && !userId.equals(used.get().get("userId"))) continue;
+            uids.claim(reply.mid(), userId, reply.name(), reply.face(), "comment", clock.millis());
             docs.save("comment_receipts", reply.id(), Map.of("userId", userId, "mid", reply.mid(), "bvid", bvid));
             docs.save("proofs", userId, Map.of("userId", userId, "method", "comment", "mid", reply.mid(),
                     "bvid", bvid, "policy", challenge.get("policy"), "verifiedAt", clock.millis(),
                     "expiresAt", clock.millis() + settings.number("proofMinutes") * 60_000L));
             docs.delete("comments", userId);
-            return Map.of("completed", true, "message", "评论口令核验成功");
+            return Map.of("completed", true, "message", "评论口令核验成功", "account", profileOf(reply.mid(), reply.name()));
         }
         return Map.of("completed", false, "message", "暂未找到匹配的评论，请确认已在指定视频下单独发布完整口令，稍后再试");
     }
@@ -98,6 +122,12 @@ public final class TripleService implements BilibiliTripleApi {
             BiliGateway.Session candidate = login.session();
             var existing = bindings.find(userId);
             if (existing.isPresent() && !existing.get().mid().equals(candidate.mid())) { vault.delete(userId); throw new IllegalArgumentException("已正式绑定其他 B站账号，不能自行换绑"); }
+            // 扫码确认就已证明 UID 归本人，三连没做完也记下，免得同一个 B 站号再去注册别的账号
+            try {
+                bindings.requireOwnershipAvailable(userId, candidate.mid());
+                uids.claim(candidate.mid(), userId, candidate.name(), login.face(), "scan", clock.millis());
+            }
+            catch (IllegalStateException taken) { vault.delete(userId); throw taken; }
             vault.save(userId, new Pending(ticket, "", "", "", pending.expiresAt(), 0, candidate, clock.millis() + settings.number("sessionMinutes") * 60_000L));
             return Map.of("status", "success", "message", "扫码已确认，尚未正式绑定", "account", account(candidate, false));
         }
@@ -109,18 +139,22 @@ public final class TripleService implements BilibiliTripleApi {
         var permanent = bindings.find(userId);
         out.put("bound", permanent.isPresent());
         permanent.ifPresent(b -> { out.put("mid", b.mid()); out.put("name", b.name()); out.put("boundAt", b.boundAt()); });
+        out.put("accounts", uids.ofUser(userId).stream().map(entry -> profileOf(entry.mid(), entry.name())).toList());
         candidate(userId).ifPresent(session -> out.put("candidate", account(session, false)));
         boolean verified = evidence(userId).isPresent();
         out.put("verified", verified);
         if (verified) {
             var proof = docs.findById("proofs", userId).orElse(Map.of());
             out.put("method", proof.getOrDefault("method", "triple"));
+            out.put("bvid", proof.getOrDefault("bvid", ""));
+            out.put("account", profileOf(String.valueOf(proof.get("mid")), ""));
         }
         return out;
     }
     public synchronized Map<String,Object> confirm(String userId) {
         requireEnabled();
         BiliGateway.Session session = candidate(userId).orElseThrow(() -> new IllegalArgumentException("请先扫码确认 B站账号"));
+        uids.claim(session.mid(), userId, session.name(), "", "bind", clock.millis());
         var binding = bindings.confirm(userId, session, clock.millis());
         // Keep no second copy of the Cookie after permanent binding.
         vault.delete(userId);
@@ -130,6 +164,7 @@ public final class TripleService implements BilibiliTripleApi {
         requireEnabled(); rate(userId);
         BiliGateway.Session session = candidate(userId).orElseGet(() -> bindings.find(userId).map(bindings::session).orElseThrow(() -> new IllegalArgumentException("请先扫码登录 B站")));
         bindings.requireOwnershipAvailable(userId, session.mid());
+        uids.claim(session.mid(), userId, session.name(), "", "scan", clock.millis());
         docs.delete("proofs", userId);
         List<BiliGateway.Video> results;
         try { results = gateway.checkTriples(session, settings.bvids(), settings.coinsRequired()); }
@@ -146,6 +181,8 @@ public final class TripleService implements BilibiliTripleApi {
                 .filter(p -> number(p, "expiresAt") > clock.millis())
                 .filter(p -> bindings.find(userId).map(b -> b.mid().equals(p.get("mid"))).orElse(true))
                 .filter(p -> bindings.all().stream().noneMatch(binding -> binding.mid().equals(p.get("mid")) && !binding.userId().equals(userId)))
+                // 凭据与 UID 登记缺一不可：登记先写，凭据后写，登记被释放后凭据同时失效
+                .filter(p -> uids.owns(userId, String.valueOf(p.get("mid"))))
                 .map(p -> new Evidence(userId, String.valueOf(p.get("mid")), String.valueOf(p.get("bvid")), number(p, "verifiedAt"), number(p, "expiresAt")));
     }
     public synchronized void reset(String userId) { vault.delete(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
@@ -161,6 +198,33 @@ public final class TripleService implements BilibiliTripleApi {
         List<BindingRepository.Binding> found = bindings.all().stream().filter(b -> keyword.isBlank() || b.userId().contains(keyword) || b.mid().contains(keyword) || b.name().contains(keyword)).sorted(Comparator.comparingLong(BindingRepository.Binding::boundAt).reversed()).toList();
         int from = Math.min((page - 1) * size, found.size());
         return Map.of("records", found.subList(from, Math.min(from + size, found.size())).stream().map(b -> Map.<String,Object>of("userId", b.userId(), "mid", b.mid(), "name", b.name(), "boundAt", b.boundAt())).toList(), "total", found.size());
+    }
+    /** 全部 UID 登记；按 UID、昵称或官网账号 ID 查找，有冲突的排在最前。 */
+    public Map<String,Object> adminUids(int page, int size, String keyword, boolean conflictsOnly) {
+        String needle = keyword.trim();
+        var found = uids.all().stream().filter(e -> !conflictsOnly || e.conflict())
+                .filter(e -> needle.isEmpty() || e.mid().contains(needle) || e.name().contains(needle) || e.owners().stream().anyMatch(owner -> owner.contains(needle))).toList();
+        int from = Math.min((page - 1) * size, found.size());
+        return Map.of("total", found.size(), "conflicts", uids.all().stream().filter(UidRegistry.Entry::conflict).count(),
+                "records", found.subList(from, Math.min(from + size, found.size())).stream().map(e -> Map.<String,Object>of("mid", e.mid(), "name", e.name(),
+                        "avatar", media.avatar(e.face()), "owners", e.owners(), "conflict", e.conflict(), "method", e.method(), "firstAt", e.firstAt(), "lastAt", e.lastAt())).toList());
+    }
+    /** 把一个 UID 从某个官网账号名下释放，之后可用于其他账号。正式绑定要先解绑；解绑本身不释放 UID。 */
+    public synchronized void adminRelease(String mid, String userId, String reviewer, String reason) {
+        if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("请填写释放原因（最多 500 字）");
+        if (!uids.owns(userId, mid)) throw new IllegalArgumentException("这个 UID 没有登记在该账号下");
+        if (bindings.find(userId).filter(binding -> binding.mid().equals(mid)).isPresent()) throw new IllegalStateException("该账号还正式绑定着这个 B 站账号，请先解绑再释放");
+        String audit = UUID.randomUUID().toString();
+        docs.save("audit", audit, Map.of("actor", reviewer, "userId", userId, "mid", mid, "action", "uid_release_requested", "reason", reason, "at", clock.millis()));
+        uids.release(mid, userId, clock.millis());
+        if (docs.findById("proofs", userId).filter(proof -> mid.equals(proof.get("mid"))).isPresent()) docs.delete("proofs", userId);
+        if (candidate(userId).filter(session -> session.mid().equals(mid)).isPresent()) vault.delete(userId);
+        docs.save("audit", audit, Map.of("actor", reviewer, "userId", userId, "mid", mid, "action", "uid_released", "reason", reason, "at", clock.millis()));
+    }
+    private Map<String,Object> profileOf(String mid, String name) {
+        var entry = uids.find(mid);
+        return Map.of("mid", mid, "name", entry.map(UidRegistry.Entry::name).filter(value -> !value.isBlank()).orElse(name),
+                "avatar", entry.map(value -> media.avatar(value.face())).orElse(""));
     }
     private Optional<BiliGateway.Session> candidate(String userId) {
         var pending = vault.find(userId);
@@ -191,6 +255,6 @@ public final class TripleService implements BilibiliTripleApi {
     }
     private final Object[] rateLocks = java.util.stream.IntStream.range(0, 64).mapToObj(i -> new Object()).toArray();
     private void requireEnabled() { if (!enabled()) throw new IllegalStateException("三连尚未开放，请管理员先启用并配置视频"); }
-    private static Map<String,Object> account(BiliGateway.Session s, boolean bound) { return Map.of("mid", s.mid(), "name", s.name(), "bound", bound); }
+    private Map<String,Object> account(BiliGateway.Session s, boolean bound) { var out = new LinkedHashMap<>(profileOf(s.mid(), s.name())); out.put("bound", bound); return out; }
     private static long number(Map<String,Object> map, String key) { return ((Number) map.getOrDefault(key, 0L)).longValue(); }
 }

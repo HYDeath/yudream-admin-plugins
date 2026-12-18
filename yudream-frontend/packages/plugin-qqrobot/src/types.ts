@@ -97,6 +97,10 @@ export interface QqIntegrationSettings {
   providerAvailable: boolean
 }
 
+export interface LinkGuard { activeCodes: number, memberLimit: number, groupLimit: number, groups: { group: string, misses: number, paused: boolean }[] }
+export interface UnionProbeRow { kind: string, match?: string, noMatch?: string, notLinked?: string, noLoginUnionId?: string, absent?: string, fields: string[], lastAt: string }
+export interface UnionProbe { enabled: boolean, records: UnionProbeRow[] }
+
 export interface GroupSettings {
   groupId: string
   displayName: string
@@ -112,6 +116,8 @@ export interface GroupSettings {
   relayConnectionId?: string
   relayServerId?: string
   inventoryServerId?: string
+  joinNumber?: string
+  joinLink?: string
   passwordEnabled: boolean
   welcomeEnabled: boolean
   welcomeMessage: string

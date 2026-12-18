@@ -69,7 +69,8 @@ public final class BilibiliClient implements BiliGateway {
         if (created >= fromSeconds) {
             comments.add(new Comment(reply.path("rpid_str").asText(reply.path("rpid").asText()),
                     reply.path("mid").asText(reply.path("member").path("mid").asText()),
-                    reply.path("content").path("message").asText(), created));
+                    reply.path("content").path("message").asText(), created,
+                    reply.path("member").path("uname").asText(""), reply.path("member").path("avatar").asText("")));
         }
     }
 
@@ -112,7 +113,7 @@ public final class BilibiliClient implements BiliGateway {
         if (!nav.path("isLogin").asBoolean(false)) throw BiliFailure.expired();
         String mid = required(nav, "mid");
         if (!mid.matches("[1-9][0-9]{0,19}")) throw failure("B站返回的用户身份无效");
-        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, jct, buvid));
+        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, jct, buvid), nav.path("face").asText(""));
     }
     @Override public List<Video> checkTriples(Session session, List<String> bvids, int coinsRequired) {
         List<Video> results = new ArrayList<>();
@@ -133,6 +134,24 @@ public final class BilibiliClient implements BiliGateway {
             if (video.completed()) break;
         }
         return List.copyOf(results);
+    }
+    @Override public Info info(String bvid) {
+        if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
+        JsonNode data = get(API + "/x/web-interface/view", Map.of("bvid", bvid), "").data();
+        return new Info(required(data, "title"), data.path("owner").path("name").asText(""), data.path("pic").asText(""));
+    }
+    @Override public Image image(String url) {
+        try {
+            var response = client.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(8))
+                    .header("User-Agent", "Mozilla/5.0 YuDreamCommunity/1.0").header("Referer", "https://www.bilibili.com/").GET().build(),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            try (var stream = response.body()) {
+                byte[] bytes = stream.readNBytes(300_001);
+                if (response.statusCode() != 200 || bytes.length > 300_000) throw failure("图片不可用");
+                return new Image(response.headers().firstValue("content-type").orElse("").split(";", 2)[0].trim().toLowerCase(Locale.ROOT), bytes);
+            }
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw failure("请求已取消"); }
+        catch (java.io.IOException e) { throw failure("图片不可用"); }
     }
     private Reply get(String endpoint, Map<String, String> params, String cookies) {
         return guard.execute(() -> {

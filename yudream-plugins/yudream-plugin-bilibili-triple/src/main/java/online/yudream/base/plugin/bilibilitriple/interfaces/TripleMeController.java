@@ -11,6 +11,8 @@ public final class TripleMeController {
     public TripleMeController(TripleService service) { this.service = service; }
     @PluginHttpEndpoint(method="GET", path="/me/meta", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse meta(PluginHttpRequest request) { return HttpSupport.guard(service::meta); }
+    @PluginHttpEndpoint(method="GET", path="/me/videos", permission=BilibiliTriplePlugin.USE_PERMISSION)
+    public PluginHttpResponse videos(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("videos", service.videos())); }
     @PluginHttpEndpoint(method="GET", path="/me/status", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse status(PluginHttpRequest request) { return HttpSupport.guard(() -> service.status(HttpSupport.user(request))); }
     @PluginHttpEndpoint(method="POST", path="/me/comment/start", permission=BilibiliTriplePlugin.USE_PERMISSION)

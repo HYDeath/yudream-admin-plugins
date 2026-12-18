@@ -13,7 +13,7 @@ import online.yudream.plugin.qqrobot.bootstrap.QqRobotPlugin;
 import java.util.Map;
 import java.util.function.Supplier;
 
-/** 官网「关联 QQ 群」：发码、查看进度、确认是本人；以及后台的退群处理记录。 */
+/** 官网「关联 QQ 群」：发码、查看状态、解除误关联；以及后台的退群处理记录与猜码限制。 */
 public final class QqLinkController {
     private final QqLinkService links;
     private final GroupLeaveService leaves;
@@ -31,23 +31,30 @@ public final class QqLinkController {
 
     @PluginHttpEndpoint(method = "POST", path = "/me/qq-link/code", permission = "plugin:qqrobot:my-accounts")
     public PluginHttpResponse code(PluginHttpRequest request) {
-        return guard(() -> links.issue(owner(request)));
+        return guard(() -> links.issue(owner(request), body(request).path("renew").asBoolean(false)));
     }
 
-    /** 旧官网页面用的地址，返回同一种验证码；同样需要在官网确认后才生效。 */
+    /** 旧官网页面用的地址，返回同一种验证码。 */
     @PluginHttpEndpoint(method = "POST", path = "/me/alts/identity-code", permission = "plugin:qqrobot:my-accounts")
     public PluginHttpResponse identityCode(PluginHttpRequest request) {
         return code(request);
     }
 
+    /** 「不是我，解除」：撤销 24 小时内刚建立的一条关联。 */
+    @PluginHttpEndpoint(method = "POST", path = "/me/qq-link/undo", permission = "plugin:qqrobot:my-accounts")
+    public PluginHttpResponse undo(PluginHttpRequest request) {
+        return guard(() -> links.undo(owner(request), body(request).path("linkId").asText("")));
+    }
+
+    /** 旧官网页面的「是我 / 不是我」：现在填对验证码即关联，这两个地址只返回当前状态。 */
     @PluginHttpEndpoint(method = "POST", path = "/me/qq-link/confirm", permission = "plugin:qqrobot:my-accounts")
     public PluginHttpResponse confirm(PluginHttpRequest request) {
-        return guard(() -> links.confirm(owner(request), claim(request)));
+        return status(request);
     }
 
     @PluginHttpEndpoint(method = "POST", path = "/me/qq-link/reject", permission = "plugin:qqrobot:my-accounts")
     public PluginHttpResponse reject(PluginHttpRequest request) {
-        return guard(() -> links.reject(owner(request), claim(request)));
+        return status(request);
     }
 
     @PluginHttpEndpoint(method = "GET", path = "/admin/group-leaves", permission = QqRobotPlugin.MANAGE_PERMISSION)
@@ -55,14 +62,24 @@ public final class QqLinkController {
         return guard(() -> Map.of("records", leaves.recent()));
     }
 
+    @PluginHttpEndpoint(method = "GET", path = "/admin/link-guard", permission = QqRobotPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse guardState() {
+        return guard(links::guard);
+    }
+
+    @PluginHttpEndpoint(method = "POST", path = "/admin/link-guard/reset", permission = QqRobotPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse resetGuard() {
+        return guard(links::resetGuard);
+    }
+
     private static Long owner(PluginHttpRequest request) {
         if (request.principal() == null || request.principal().userId() == null) throw new QqRobotException(401, "请先登录");
         return request.principal().userId();
     }
 
-    private String claim(PluginHttpRequest request) {
+    private com.fasterxml.jackson.databind.JsonNode body(PluginHttpRequest request) {
         try {
-            return json.readTree(request.body() == null || request.body().isBlank() ? "{}" : request.body()).path("claimId").asText("");
+            return json.readTree(request.body() == null || request.body().isBlank() ? "{}" : request.body());
         } catch (JsonProcessingException error) {
             throw QqRobotException.badRequest("提交内容格式错误");
         }

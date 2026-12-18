@@ -219,6 +219,15 @@ onMounted(async () => {
           <span>显示名称</span>
           <YdInput v-model="draft.displayName" placeholder="聊天大厅" />
         </label>
+        <label class="qqrobot-field">
+          <span>群号（官网显示）</span>
+          <YdInput v-model="draft.joinNumber" inputmode="numeric" placeholder="审核通过的玩家在官网看到的群号" />
+        </label>
+        <label class="qqrobot-field">
+          <span>入群链接（可不填）</span>
+          <YdInput v-model="draft.joinLink" placeholder="https://qm.qq.com/q/…" />
+          <small class="qqrobot-muted">只接受 https://qm.qq.com/ 开头的链接；填写后官网同时显示群号和「点击加群」。</small>
+        </label>
         <label class="qqrobot-field qqrobot-switch"><span>启用该群策略</span><YdSwitch v-model="draft.enabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>允许群内绑定</span><YdSwitch v-model="draft.bindEnabled" /></label>
         <label class="qqrobot-field qqrobot-switch"><span>允许背包与玩家查询</span><YdSwitch v-model="draft.queryEnabled" /></label>
