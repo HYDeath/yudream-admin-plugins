@@ -57,7 +57,7 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), safe(policy.riskAlertAdminUserIds()),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                text(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
+                text(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired(), policy.aiMentionOnly());
         validateEffective(normalized);
         documents.save(DEFAULT_COLLECTION, normalized.connectionId(), toDocument(normalized));
         return normalized;
@@ -190,7 +190,8 @@ public class AutomationPolicyService {
                 value(override.riskAlertGroupChannelId(), defaults.riskAlertGroupChannelId()),
                 value(override.muteCommandEnabled(), defaults.muteCommandEnabled()),
                 value(override.muteCommandLevels(), defaults.muteCommandLevels()),
-                value(override.community(), defaults.community()), value(override.websiteApprovalRequired(), defaults.websiteApprovalRequired()));
+                value(override.community(), defaults.community()), value(override.websiteApprovalRequired(), defaults.websiteApprovalRequired()),
+                value(override.aiMentionOnly(), defaults.aiMentionOnly()));
     }
 
     private List<AutomationPolicyOverride> mergedOverrides(String connectionId) {
@@ -263,7 +264,8 @@ public class AutomationPolicyService {
                 longValue(document.get("riskMuteHighSeconds"), defaults.riskMuteHighSeconds()),
                 text(document.get("riskAlertGroupChannelId")),
                 bool(document.get("muteCommandEnabled"), false), muteLevels(document.get("muteCommandLevels")),
-                CommunitySettings.from(document.get("community")), bool(document.get("websiteApprovalRequired"), false));
+                CommunitySettings.from(document.get("community")), bool(document.get("websiteApprovalRequired"), false),
+                bool(document.get("aiMentionOnly"), true));
     }
 
     private AutomationPolicyOverride overrideFromDocument(Map<String, Object> document) {
@@ -281,7 +283,8 @@ public class AutomationPolicyService {
                 nullableLong(document.get("riskMuteHighSeconds")),
                 nullableText(document.get("riskAlertGroupChannelId")),
                 nullableBoolean(document.get("muteCommandEnabled")), muteLevels(document.get("muteCommandLevels")),
-                document.get("community") == null ? null : CommunitySettings.from(document.get("community")), nullableBoolean(document.get("websiteApprovalRequired")));
+                document.get("community") == null ? null : CommunitySettings.from(document.get("community")), nullableBoolean(document.get("websiteApprovalRequired")),
+                nullableBoolean(document.get("aiMentionOnly")));
     }
 
     private AutomationPolicyOverride normalize(AutomationPolicyOverride policy) {
@@ -293,7 +296,7 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), nullableList(policy.riskAlertAdminUserIds()),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                nullableText(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
+                nullableText(policy.riskAlertGroupChannelId()), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired(), policy.aiMentionOnly());
     }
 
     private Map<String, Object> toDocument(AutomationPolicy policy) {
@@ -326,6 +329,7 @@ public class AutomationPolicyService {
         value.put("muteCommandLevels", levelDocuments(policy.muteCommandLevels()));
         value.put("community", policy.community().toDocument());
         value.put("websiteApprovalRequired", policy.websiteApprovalRequired());
+        value.put("aiMentionOnly", policy.aiMentionOnly());
         value.put("updatedAt", System.currentTimeMillis());
         return value;
     }
@@ -360,6 +364,7 @@ public class AutomationPolicyService {
         if (policy.muteCommandLevels() != null) value.put("muteCommandLevels", levelDocuments(policy.muteCommandLevels()));
         if (policy.community() != null) value.put("community", policy.community().toDocument());
         put(value, "websiteApprovalRequired", policy.websiteApprovalRequired());
+        put(value, "aiMentionOnly", policy.aiMentionOnly());
         value.put("updatedAt", System.currentTimeMillis());
         return value;
     }
@@ -398,7 +403,7 @@ public class AutomationPolicyService {
                 policy.riskAlertGroup(), policy.riskAlertAdmin(), policy.riskAlertAdminUserIds(),
                 policy.riskMuteEnabled(), policy.riskMuteLowConfidence(), policy.riskMuteLowSeconds(),
                 policy.riskMuteHighConfidence(), policy.riskMuteHighSeconds(),
-                policy.riskAlertGroupChannelId(), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired());
+                policy.riskAlertGroupChannelId(), policy.muteCommandEnabled(), policy.muteCommandLevels(), policy.community(), policy.websiteApprovalRequired(), policy.aiMentionOnly());
     }
 
     private List<MuteLevel> muteLevels(Object value) {

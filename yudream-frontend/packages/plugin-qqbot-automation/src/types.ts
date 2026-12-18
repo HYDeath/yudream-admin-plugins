@@ -63,6 +63,8 @@ export interface AutomationPolicy {
   mediaProviderEndpoint: string
   joinVerificationEnabled: boolean
   websiteApprovalRequired: boolean
+  /** 仅 @ 时响应：未 @ 机器人的群消息不送 AI。 */
+  aiMentionOnly: boolean
   approvedAnswers: string[]
   rejectedAnswers: string[]
   aiFallbackEnabled: boolean
@@ -94,6 +96,7 @@ export interface AutomationPolicyOverride {
   mediaProviderEndpoint: string | null
   joinVerificationEnabled: boolean | null
   websiteApprovalRequired: boolean | null
+  aiMentionOnly: boolean | null
   approvedAnswers: string[] | null
   rejectedAnswers: string[] | null
   aiFallbackEnabled: boolean | null
@@ -165,6 +168,7 @@ export const POLICY_OVERRIDE_FIELDS = [
   'mediaProviderEndpoint',
   'joinVerificationEnabled',
   'websiteApprovalRequired',
+  'aiMentionOnly',
   'approvedAnswers',
   'rejectedAnswers',
   'aiFallbackEnabled',
@@ -199,6 +203,7 @@ export function emptyPolicy(connectionId = '', channelId = ''): AutomationPolicy
     mediaProviderEndpoint: '',
     joinVerificationEnabled: false,
     websiteApprovalRequired: false,
+    aiMentionOnly: true,
     approvedAnswers: [],
     rejectedAnswers: [],
     aiFallbackEnabled: false,
@@ -245,6 +250,7 @@ export function emptyOverride(connectionId = '', channelId = ''): AutomationPoli
     mediaProviderEndpoint: null,
     joinVerificationEnabled: null,
     websiteApprovalRequired: null,
+    aiMentionOnly: null,
     approvedAnswers: null,
     rejectedAnswers: null,
     aiFallbackEnabled: null,
@@ -278,6 +284,7 @@ export function policyFromOverride(override: AutomationPolicyOverride): Automati
     mediaProviderEndpoint: override.mediaProviderEndpoint ?? '',
     joinVerificationEnabled: override.joinVerificationEnabled ?? false,
     websiteApprovalRequired: override.websiteApprovalRequired ?? false,
+    aiMentionOnly: override.aiMentionOnly ?? true,
     approvedAnswers: override.approvedAnswers ?? [],
     rejectedAnswers: override.rejectedAnswers ?? [],
     aiFallbackEnabled: override.aiFallbackEnabled ?? false,

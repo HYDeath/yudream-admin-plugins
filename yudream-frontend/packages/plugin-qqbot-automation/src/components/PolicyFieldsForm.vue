@@ -217,6 +217,18 @@ const alertGroupOptions = computed(() => {
             <YdSwitch :model-value="Boolean(valueFor('aiFallbackEnabled'))" :disabled="isInherited('aiFallbackEnabled')" @update:model-value="update('aiFallbackEnabled', $event ?? false)" />
           </div>
         </div>
+        <div class="qa-switch-tile">
+          <div class="qa-switch-tile__text">
+            <p class="qa-switch-tile__title">仅 @ 时响应</p>
+            <p class="qa-switch-tile__desc">默认开启：没有 @ 机器人的群消息不送 AI。开启时风险监测只检查 @ 机器人的消息；要监测全群需关闭，会持续消耗 token</p>
+          </div>
+          <div class="qa-switch-tile__controls">
+            <YdTooltip v-if="allowInheritance" text="开启后自定义该字段，关闭则继承默认">
+              <YdSwitch :model-value="!isInherited('aiMentionOnly')" @update:model-value="setOverride('aiMentionOnly', $event ?? false)" />
+            </YdTooltip>
+            <YdSwitch :model-value="Boolean(valueFor('aiMentionOnly'))" :disabled="isInherited('aiMentionOnly')" @update:model-value="update('aiMentionOnly', $event ?? false)" />
+          </div>
+        </div>
         <div class="qa-switch-tile qa-switch-tile--wide">
           <div class="qa-switch-tile__text">
             <p class="qa-switch-tile__title">风险监测</p>

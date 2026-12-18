@@ -49,6 +49,9 @@ public class RiskMonitorService implements AutoCloseable {
         if (content.isBlank() || content.startsWith("/")) return;
         var policy = policies.resolve(event.connectionId(), event.channelId());
         if (!policy.enabled() || !policy.riskMonitorEnabled()) return;
+        // 「仅 @ 时响应」：未 @ 机器人的消息不缓冲、不送 AI。
+        boolean mentioned = BotMention.mentioned(event);
+        if (policy.aiMentionOnly() && !mentioned) return;
         var key = new GroupKey(event.connectionId(), event.channelId());
         if (!buffers.containsKey(key) && buffers.size() >= 512) {
             LOG.warning("[QQ 群自动化] 风险监测群缓冲已满"); return;
@@ -56,7 +59,7 @@ public class RiskMonitorService implements AutoCloseable {
         var buffer = buffers.computeIfAbsent(key, ignored -> new GroupBuffer());
         buffer.event = event; buffer.lastActivity = System.currentTimeMillis();
         if (buffer.messages.size() < 100) {
-            buffer.messages.add(new BufferedMessage(event.userId(), nickname(event), limit(content, 2000), event.messageId(), buffer.lastActivity));
+            buffer.messages.add(new BufferedMessage(event.userId(), nickname(event), limit(content, 2000), event.messageId(), buffer.lastActivity, mentioned));
         } else buffer.dropped++;
         if (buffer.messages.size() >= Math.clamp(policy.riskBatchSize(), 5, 100)) dispatch(key, buffer, policy);
     }
@@ -76,6 +79,8 @@ public class RiskMonitorService implements AutoCloseable {
     }
     private void dispatch(GroupKey key, GroupBuffer buffer, AutomationPolicy policy) {
         if (closed || buffer.inspecting || buffer.messages.isEmpty() || !permits.tryAcquire()) return;
+        if (policy.aiMentionOnly()) buffer.messages.removeIf(message -> !message.mentioned);
+        if (buffer.messages.isEmpty()) { permits.release(); return; }
         buffer.inspecting = true;
         var batch = List.copyOf(buffer.messages);
         buffer.messages.clear();
@@ -232,7 +237,7 @@ public class RiskMonitorService implements AutoCloseable {
         boolean failed() { return outcomes.stream().anyMatch(outcome -> !outcome.success()); }
     }
     private record GroupKey(String connectionId, String channelId) { }
-    private record BufferedMessage(String userId, String nickname, String content, String messageId, long timestamp) { }
+    private record BufferedMessage(String userId, String nickname, String content, String messageId, long timestamp, boolean mentioned) { }
     private record RiskFinding(BufferedMessage message, int confidence, String category, String reason) { }
     private static final class GroupBuffer {
         final List<BufferedMessage> messages = new ArrayList<>(); PluginEvent event; boolean inspecting; long lastActivity; long dropped;

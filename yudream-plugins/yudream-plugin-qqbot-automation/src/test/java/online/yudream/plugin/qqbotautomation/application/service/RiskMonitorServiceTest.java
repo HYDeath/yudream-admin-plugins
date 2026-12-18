@@ -26,7 +26,7 @@ class RiskMonitorServiceTest {
     void inspectsAfterBatchSizeAndMutesHighConfidenceSender() {
         InMemoryDocuments documents = new InMemoryDocuments();
         AutomationPolicyService policies = new AutomationPolicyService(documents);
-        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+        policies.saveDefaults(listening("connection-a", "", true, false, "", false,
                 List.of(), List.of(), false, true, "", "",
                 true, 5, 60, true, true, List.of("1001"),
                 true, 50, 600, 90, 86400, "alert-group"));
@@ -62,7 +62,7 @@ class RiskMonitorServiceTest {
     void cleanBatchProducesNoActions() {
         InMemoryDocuments documents = new InMemoryDocuments();
         AutomationPolicyService policies = new AutomationPolicyService(documents);
-        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+        policies.saveDefaults(listening("connection-a", "", true, false, "", false,
                 List.of(), List.of(), false, true, "", "",
                 true, 5, 60, true, true, List.of("1001"),
                 true, 50, 600, 90, 86400, "alert-group"));
@@ -85,7 +85,7 @@ class RiskMonitorServiceTest {
 
     @Test void flushesLowTrafficGroupsAndDeduplicatesModelFindingsWithAccurateMuteFailure() {
         var documents = new InMemoryDocuments(); var policies = new AutomationPolicyService(documents);
-        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+        policies.saveDefaults(listening("connection-a", "", true, false, "", false,
                 List.of(), List.of(), false, true, "", "", true, 5, 60, true, false, List.of(), true, 50, 600, 90, 86400, "alert-group"));
         var groups = new ArrayList<PluginMessageRequest>(); var calls = new AtomicInteger();
         var framework = frameworkWithAi(new AtomicReference<>(), "[{\"index\":1,\"confidence\":95},{\"index\":1,\"confidence\":95},{\"index\":999,\"confidence\":99}]",
@@ -103,7 +103,7 @@ class RiskMonitorServiceTest {
     }
     @Test void closeCancelsPendingInspectionAndStopsActions() {
         var documents = new InMemoryDocuments(); var policies = new AutomationPolicyService(documents);
-        policies.saveDefaults(new AutomationPolicy("connection-a", "", true, false, "", false,
+        policies.saveDefaults(listening("connection-a", "", true, false, "", false,
                 List.of(), List.of(), false, true, "", "", true, 5, 60, true, false, List.of(), true, 50, 600, 90, 86400, "alert-group"));
         var ai = new CompletableFuture<online.yudream.base.plugin.spi.system.ai.PluginAiChatResponse>();
         var rawCalls = new AtomicInteger(); var groups = new ArrayList<PluginMessageRequest>();
@@ -191,7 +191,7 @@ class RiskMonitorServiceTest {
         }
     }
 
-    private static final class InMemoryDocuments implements online.yudream.base.plugin.spi.system.storage.PluginDocumentStore {
+    static final class InMemoryDocuments implements online.yudream.base.plugin.spi.system.storage.PluginDocumentStore {
         private final Map<String, Map<String, Object>> values = new HashMap<>();
 
         @Override public synchronized Map<String, Object> save(String collection, String id, Map<String, Object> document) {
@@ -215,5 +215,15 @@ class RiskMonitorServiceTest {
                     .<Map<String, Object>>map(entry -> new HashMap<>(entry.getValue()))
                     .toList();
         }
+    }
+
+    /** 这些用例测的是监听全群时的送检与处置，显式关闭「仅 @ 时响应」。 */
+    private static AutomationPolicy listening(String connectionId, String channelId, boolean enabled, boolean mediaEnabled, String mediaEndpoint,
+            boolean joinVerification, List<String> approved, List<String> rejected, boolean aiFallback, boolean failClosed, String provider, String model,
+            boolean riskEnabled, int batch, int alertConfidence, boolean alertGroup, boolean alertAdmin, List<String> admins, boolean mute,
+            int low, long lowSeconds, int high, long highSeconds, String alertChannel) {
+        return new AutomationPolicy(connectionId, channelId, enabled, mediaEnabled, mediaEndpoint, joinVerification, approved, rejected, aiFallback,
+                failClosed, provider, model, riskEnabled, batch, alertConfidence, alertGroup, alertAdmin, admins, mute, low, lowSeconds, high, highSeconds,
+                alertChannel, false, null, null, false, false);
     }
 }
