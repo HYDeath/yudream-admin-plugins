@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AiChatbotProfileAutomationServiceTest {
     @Test void reachesProfilesBeyondOldTwoThousandLimit() throws Exception {
         var docs = new ChatbotTestSupport.Documents(); var profiles = new AiChatbotMemoryProfileService(docs); var policies = new AiChatbotPolicyService(docs);
+        policies.save(ChatbotTestSupport.policy(Map.of()));
         for (int i = 1; i <= 2501; i++) profiles.observe("connection", "group", String.valueOf(i), "openid-" + i, "成员", "", "发言");
         var done = new CountDownLatch(1);
         var analysis = new AiChatbotProfileAnalysisService(profiles, policies, ChatbotTestSupport.ai()) {
@@ -23,6 +24,7 @@ class AiChatbotProfileAutomationServiceTest {
     }
     @Test void failedAnalysisBacksOffPersistentlyAndExplicitZeroDisablesIt() throws Exception {
         var docs = new ChatbotTestSupport.Documents(); var profiles = new AiChatbotMemoryProfileService(docs); var policies = new AiChatbotPolicyService(docs);
+        policies.save(ChatbotTestSupport.policy(Map.of()));
         profiles.observe("connection", "group", "1", "openid", "成员", "", "发言");
         var calls = new AtomicInteger(); var clock = new AtomicLong(System.currentTimeMillis());
         var analysis = new AiChatbotProfileAnalysisService(profiles, policies, ChatbotTestSupport.ai()) {
@@ -47,6 +49,7 @@ class AiChatbotProfileAutomationServiceTest {
     }
     @Test void closeInterruptsInProgressAnalysis() throws Exception {
         var docs = new ChatbotTestSupport.Documents(); var profiles = new AiChatbotMemoryProfileService(docs); var policies = new AiChatbotPolicyService(docs);
+        policies.save(ChatbotTestSupport.policy(Map.of()));
         profiles.observe("connection", "group", "1", "openid", "成员", "", "发言");
         var started = new CountDownLatch(1); var interrupted = new CountDownLatch(1);
         var analysis = new AiChatbotProfileAnalysisService(profiles, policies, ChatbotTestSupport.ai()) {

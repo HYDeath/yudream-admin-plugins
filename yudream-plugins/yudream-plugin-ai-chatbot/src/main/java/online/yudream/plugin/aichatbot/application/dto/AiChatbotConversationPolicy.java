@@ -4,13 +4,23 @@ package online.yudream.plugin.aichatbot.application.dto;
 public record AiChatbotConversationPolicy(String mode, int mergeWindowMillis, int maxWaitMillis,
         int decisionIntervalSeconds, int followUpSeconds, int maxReplyMessages,
         int replyIntervalMillis, int contextCharBudget, String providerCode, String modelCode,
-        AiChatbotParticipationPolicy participation, AiChatbotTriggerProtection protection) {
+        AiChatbotParticipationPolicy participation, AiChatbotTriggerProtection protection, Boolean mentionOnly) {
     public AiChatbotConversationPolicy {
         mode = mode == null || mode.isBlank() ? "MENTION" : mode.trim().toUpperCase(java.util.Locale.ROOT);
         providerCode = providerCode == null ? "" : providerCode.trim();
         modelCode = modelCode == null ? "" : modelCode.trim();
         participation = participation == null ? AiChatbotParticipationPolicy.defaults() : participation;
         protection = protection == null ? AiChatbotTriggerProtection.defaults() : protection;
+        // 升级前保存的策略没有该字段，同样按开启处理。
+        mentionOnly = mentionOnly == null || mentionOnly;
+    }
+
+    public AiChatbotConversationPolicy(String mode, int mergeWindowMillis, int maxWaitMillis,
+            int decisionIntervalSeconds, int followUpSeconds, int maxReplyMessages,
+            int replyIntervalMillis, int contextCharBudget, String providerCode, String modelCode,
+            AiChatbotParticipationPolicy participation, AiChatbotTriggerProtection protection) {
+        this(mode, mergeWindowMillis, maxWaitMillis, decisionIntervalSeconds, followUpSeconds, maxReplyMessages,
+                replyIntervalMillis, contextCharBudget, providerCode, modelCode, participation, protection, null);
     }
 
     public AiChatbotConversationPolicy(String mode, int mergeWindowMillis, int maxWaitMillis,
@@ -28,6 +38,9 @@ public record AiChatbotConversationPolicy(String mode, int mergeWindowMillis, in
         this(mode, mergeWindowMillis, maxWaitMillis, decisionIntervalSeconds, followUpSeconds, maxReplyMessages,
                 replyIntervalMillis, contextCharBudget, providerCode, modelCode, null);
     }
+
+    /** 「仅 @ 时响应」开启时，已保存的自然/概率参与不生效，但保留原值供关闭开关后恢复。 */
+    public String effectiveMode() { return mentionOnly ? "MENTION" : mode; }
 
     public String decisionProviderCode() { return participation.providerCode().isBlank() ? providerCode : participation.providerCode(); }
     public String decisionModelCode() { return participation.modelCode().isBlank() ? modelCode : participation.modelCode(); }

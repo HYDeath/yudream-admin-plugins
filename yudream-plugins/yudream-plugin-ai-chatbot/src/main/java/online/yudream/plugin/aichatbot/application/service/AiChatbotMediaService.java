@@ -115,7 +115,7 @@ public final class AiChatbotMediaService {
         if (images.isEmpty()) return "";
         if (replying && AiChatbotConversationService.requestsImage(event.content()))
             return "\n[本条消息包含参考图；调用 image.generate 时系统会传递实际图片，不要把参考图替换为文字猜测，也不要声称没有收到图片。]";
-        if (replying && !config.visionEnabled() && policy.groupToolOpenAccess() && AiChatbotMentionOutbound.directedAtBot(event))
+        if (replying && !config.visionEnabled() && policy.groupToolOpenAccess() && BotMention.mentioned(event))
             return "\n[本条消息的实际图片附件随当前请求传递；可以结合文字回答，只有明确要求绘图或编辑时才调用 image.generate。]";
         boolean collecting = writesAllowed && policy.media().collectStickers() && groupScene(event);
         boolean recognizing = replying && policy.media().recognizeImages();
@@ -141,7 +141,7 @@ public final class AiChatbotMediaService {
                 }
                 // 自动启用前必须看完全部帧；采样预算仅用于回复识图，不能把未检查的动画帧直接放行。
                 var image = decoder.decode(remote.image(url), collecting ? "ALL" : config.gifStrategy(), collecting ? 1000 : config.maxGifFrames());
-                if(replying && AiChatbotMentionOutbound.directedAtBot(event) && policy.groupToolOpenAccess())
+                if(replying && BotMention.mentioned(event) && policy.groupToolOpenAccess())
                     rememberReference(event,source,image.frames().getFirst());
                 var description = vision.describe(image, new PluginAiExecutionContext(boundUserId, event.userId(), event.connectionId(), event.channelId(),
                         event.messageId(), "IMAGE_RECOGNITION", UUID.randomUUID().toString(), List.of(), List.of()), event.content(), recentMessages);

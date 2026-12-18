@@ -82,6 +82,7 @@ class AiChatbotKnowledgeAutomationTest {
     @Test void failedMessagesAndRetryDeadlineSurviveRestartAndRecoverIntoRealMemory() throws Exception {
         var documents = new ChatbotTestSupport.Documents(); var knowledge = new AiChatbotKnowledgeService(documents);
         var policies = new AiChatbotPolicyService(documents); var calls = new AtomicInteger(); var healthy = new AtomicBoolean();
+        policies.save(ChatbotTestSupport.policy(Map.of("connectionId", "c", "channelId", "g")));
         knowledge.settings(new GroupSettings("c", "g", true, true, 10, 1, 8));
         PluginAiService ai = ChatbotTestSupport.proxy(PluginAiService.class, (method, args) -> {
             calls.incrementAndGet();

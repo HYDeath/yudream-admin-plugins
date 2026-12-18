@@ -30,7 +30,7 @@ public final class ChatbotTestSupport {
         values.remove("chatModels"); values.remove("memoryModels");
         values.put("randomProbability", 0d);
         Map<String, Object> conversation = JSON.convertValue(online.yudream.plugin.aichatbot.application.dto.AiChatbotConversationPolicy.defaults(), Map.class);
-        conversation.put("mode", "RANDOM"); conversation.put("mergeWindowMillis", 0); conversation.put("replyIntervalMillis", 0);
+        conversation.put("mode", "RANDOM"); conversation.put("mentionOnly", false); conversation.put("mergeWindowMillis", 0); conversation.put("replyIntervalMillis", 0);
         values.putAll(changes);
         if (changes.get("conversation") instanceof Map<?, ?> patch) patch.forEach((key, value) -> conversation.put(String.valueOf(key), value));
         values.put("conversation", conversation);

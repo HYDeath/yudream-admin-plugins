@@ -78,7 +78,9 @@ public final class AiChatbotKnowledgeAutomation implements AutoCloseable {
             for (var row : groups) {
                 String connection = String.valueOf(row.get("connectionId")), channel = String.valueOf(row.get("channelId"));
                 var settings = knowledge.settings(connection, channel);
-                if (!settings.enabled() || !settings.autoExtract() || !policies.get(connection, channel).enabled()) continue;
+                var policy = policies.get(connection, channel);
+                // 仅 @ 模式不把群聊送去提取知识，升级前积压的消息也不再自动处理。
+                if (!settings.enabled() || !settings.autoExtract() || !policy.enabled() || policy.conversation().mentionOnly()) continue;
                 String key = AiChatbotKnowledgeService.groupKey(connection, channel); List<Evidence> messages = inbox(key);
                 if (messages.isEmpty()) continue;
                 if (!due(state(key), 60_000L)) continue;
