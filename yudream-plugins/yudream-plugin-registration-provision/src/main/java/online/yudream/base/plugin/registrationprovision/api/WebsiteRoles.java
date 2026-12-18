@@ -20,4 +20,20 @@ public interface WebsiteRoles {
     default boolean gameLoginLocked(String profileUuid) {
         return false;
     }
+
+    /** 官网账号名下的一个游戏角色；locked 表示游戏登录已停用，lockReason 为停用原因（未停用或未知时为空串）。 */
+    record RoleLogin(String owner, String uuid, String name, boolean primary, boolean locked, String lockReason) {}
+
+    /**
+     * 只读：该官网账号名下全部已开通的游戏角色（主号在前，含已停用的）。没有角色或未接入 YGLogin 时为空列表；
+     * 读取失败时抛异常，调用方不得当作「没有角色」处理。
+     */
+    default java.util.List<RoleLogin> roleLogins(String owner) {
+        throw new IllegalStateException("当前官网角色服务不支持按账号查询角色");
+    }
+
+    /** 只读：该 UUID 对应的官网角色；不是官网角色时为空，读取失败时抛异常。 */
+    default java.util.Optional<RoleLogin> roleLogin(String profileUuid) {
+        throw new IllegalStateException("当前官网角色服务不支持查询角色归属");
+    }
 }

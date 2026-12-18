@@ -645,20 +645,81 @@ public class QqBotService {
 		if (identity == null || ("official".equalsIgnoreCase(identity.protocol())
 				&& (identity.connectionId() == null || identity.connectionId().isBlank()
 				|| identity.groupOpenid() == null || identity.groupOpenid().isBlank()))) return;
-		var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
-				identity.groupOpenid());
-        if (!removed.isEmpty()) {
-            notices.publish("info", "QQ 退群解绑",
-                    "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId())
-                            + " 退群，已自动解绑 " + removed.size() + " 个游戏账号（主号与小号的游戏登录已停用，保留角色名，回群后可在官网重新开通）。");
+        String who = "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId()) + " 退群";
+        if (websiteBinding == null) {
+            var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
+                    identity.groupOpenid());
+            noticeUnbound(who, removed.size());
+            noticeKept(who, bindings.lastRevokeFailures());
+            return;
         }
-        var kept = bindings.lastRevokeFailures();
-        if (!kept.isEmpty()) {
+        try {
+            var owner = bindings.siteOwner(identity);
+            if (owner.isPresent()) lockSiteAccount(who, owner.get(), identity);
+            else unbindWithoutSiteAccount(who, identity);
+        } catch (RuntimeException | LinkageError error) {
+            // 账号或角色查不到时保留现状：不停用、不删绑定，交给管理员。
+            System.getLogger(QqBotService.class.getName()).log(System.Logger.Level.WARNING,
+                    "Group leave not handled: member={0} reason={1}", mask(event.userId()), error.toString());
             notices.publish("warning", "QQ 退群解绑未完成",
-                    "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId()) + " 退群，"
-                            + kept.size() + " 个小号的游戏登录停用失败，绑定已保留，请稍后在绑定管理中删除："
-                            + kept.stream().map(record -> record.playerName()).collect(java.util.stream.Collectors.joining("、")));
+                    who + "，官网账号或角色暂时无法查询，没有停用游戏登录，绑定已保留，请管理员核对后手动处理。");
         }
+    }
+
+    /** 以官网账号为准：停用其主号与全部小号，再清理这个消息身份的绑定记录（补充，重复停用无副作用）。 */
+    private void lockSiteAccount(String who, Long owner, PluginMessagingIdentity identity) {
+        var result = websiteBinding.lockAllRoles(owner);
+        var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
+                identity.groupOpenid(), uuid -> {
+                    if (result.failedUuids().contains(BindingService.canonicalUuid(uuid))) {
+                        throw QqRobotException.conflict("游戏登录停用失败，保留绑定");
+                    }
+                    websiteBinding.revokeGameLogin(owner, uuid);
+                });
+        if (!result.locked().isEmpty()) {
+            notices.publish("info", "QQ 退群停用",
+                    who + "，已停用其官网账号下 " + result.locked().size() + " 个角色的游戏登录（"
+                            + String.join("、", result.locked()) + "），解除 " + removed.size()
+                            + " 条绑定。角色名保留，重新入群后可在官网重新开通。");
+        } else {
+            noticeUnbound(who, removed.size());
+        }
+        if (!result.failed().isEmpty()) {
+            notices.publish("warning", "QQ 退群停用未完成",
+                    who + "，" + result.failed().size() + " 个角色的游戏登录停用失败，仍可登录，绑定已保留，请管理员处理："
+                            + String.join("、", result.failed()));
+        }
+        noticeKept(who, bindings.lastRevokeFailures().stream()
+                .filter(record -> !result.failedUuids().contains(BindingService.canonicalUuid(record.playerUuid()))).toList());
+    }
+
+    /** 没有对应的官网账号：不停用任何人。只解除不属于官网角色的旧绑定；属于官网角色的绑定保留，交给管理员。 */
+    private void unbindWithoutSiteAccount(String who, PluginMessagingIdentity identity) {
+        var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
+                identity.groupOpenid(), uuid -> {
+                    if (websiteBinding.websiteRole(uuid)) {
+                        throw QqRobotException.conflict("角色属于官网账号，但退群身份没有对应的官网账号");
+                    }
+                });
+        var kept = bindings.lastRevokeFailures();
+        notices.publish("warning", "QQ 退群未对应官网账号",
+                who + "，没有找到对应的官网账号，未停用任何游戏登录。"
+                        + (removed.isEmpty() ? "" : "已解除 " + removed.size() + " 条旧绑定。")
+                        + (kept.isEmpty() ? "" : "以下角色的绑定已保留，请管理员核对：" + playerNames(kept)));
+    }
+
+    private void noticeUnbound(String who, int count) {
+        if (count > 0) notices.publish("info", "QQ 退群解绑",
+                who + "，已自动解绑 " + count + " 个游戏账号（主号与小号的游戏登录已停用，保留角色名，回群后可在官网重新开通）。");
+    }
+
+    private void noticeKept(String who, List<online.yudream.plugin.qqrobot.domain.BindingRecord> kept) {
+        if (!kept.isEmpty()) notices.publish("warning", "QQ 退群解绑未完成",
+                who + "，" + kept.size() + " 个游戏账号的游戏登录停用失败，绑定已保留，请稍后在绑定管理中删除：" + playerNames(kept));
+    }
+
+    private static String playerNames(List<online.yudream.plugin.qqrobot.domain.BindingRecord> records) {
+        return records.stream().map(record -> record.playerName()).collect(java.util.stream.Collectors.joining("、"));
     }
 
     @SuppressWarnings("unchecked")
@@ -930,11 +991,10 @@ public class QqBotService {
         return data.path("author").path("user_openid").asText("");
     }
 
-    /** openid 是用户隐私标识，日志/通知里只留前后各 4 位。 */
+    /** openid 与 QQ 号是用户隐私标识（通知接口公开只读）：长标识留前后各 4 位，QQ 号等短标识只留前后各 2 位。 */
     static String mask(String value) {
-        if (value == null || value.length() <= 8) {
-            return value == null ? "" : value;
-        }
+        if (value == null || value.length() <= 4) return value == null ? "" : value;
+        if (value.length() < 16) return value.substring(0, 2) + "…" + value.substring(value.length() - 2);
         return value.substring(0, 4) + "…" + value.substring(value.length() - 4);
     }
 

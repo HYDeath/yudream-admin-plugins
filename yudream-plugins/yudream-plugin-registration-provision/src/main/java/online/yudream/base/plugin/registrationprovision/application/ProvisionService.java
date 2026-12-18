@@ -319,6 +319,34 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 && uuid.equalsIgnoreCase(String.valueOf(record.get("profileUuid")).replace("-", ""));
     }
 
+    @Override
+    public java.util.List<RoleLogin> roleLogins(String owner) {
+        String id = required(owner);
+        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        return profiles.configured() ? profiles.mappingsOf(id).stream().map(this::toRoleLogin).toList() : java.util.List.of();
+    }
+
+    @Override
+    public java.util.Optional<RoleLogin> roleLogin(String profileUuid) {
+        String uuid = profileUuid == null ? "" : profileUuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        if (!uuid.matches("[0-9a-f]{32}")) return java.util.Optional.empty();
+        var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();
+        if (!profiles.configured()) return java.util.Optional.empty();
+        var found = profiles.mappingsByUuid(uuid);
+        if (found.size() > 1) throw new IllegalStateException("游戏档案同时存在主号与小号映射，请联系管理员");
+        return found.stream().findFirst().map(this::toRoleLogin);
+    }
+
+    private RoleLogin toRoleLogin(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.RoleMapping mapping) {
+        var lock = repository.findLock(mapping.uuid());
+        String reason = lock.map(doc -> doc.get("reason")).map(String::valueOf).orElse("");
+        if (reason.isBlank() && mapping.primary() && mapping.revoked()) {
+            reason = repository.find(mapping.owner()).map(doc -> doc.get("lockReason")).map(String::valueOf).orElse("");
+        }
+        return new RoleLogin(mapping.owner(), mapping.uuid(), mapping.name(), mapping.primary(),
+                mapping.revoked() || lock.isPresent(), reason);
+    }
+
     /** 停用前快照存入 provision_game_locks（同一事务提交前写入，写入失败则不停用）；主号另把落地记录标记为已停用。 */
     private void lockGameLogin(String owner, String playerUuid, boolean includePrimary, String reason) {
         var profiles = new online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles();

@@ -123,6 +123,38 @@ public final class WebsiteGameBinding {
         }
     }
 
+    /** 退群停用结果：locked 本次停用，failed 停用失败（角色名）；failedUuids 供绑定清理跳过对应记录。 */
+    public record LeaveLock(List<String> locked, List<String> failed, java.util.Set<String> failedUuids) {}
+
+    /**
+     * 退群：以官网账号为准，停用其名下主号与全部小号（不依赖绑定记录）。单个失败不影响其余角色；
+     * 已停用的再执行一次无副作用。角色列表读取失败时抛异常，此时一个都不停用。
+     */
+    public LeaveLock lockAllRoles(Long owner) {
+        List<String> locked = new java.util.ArrayList<>();
+        List<String> failed = new java.util.ArrayList<>();
+        java.util.Set<String> failedUuids = new java.util.HashSet<>();
+        if (context.dependencyAvailable("registration-provision")) {
+            for (var role : roles().roleLogins(owner.toString())) {
+                try {
+                    revokeGameLogin(owner, role.uuid());
+                    if (!role.locked()) locked.add(role.name());
+                } catch (RuntimeException error) {
+                    failed.add(role.name());
+                    failedUuids.add(BindingService.canonicalUuid(role.uuid()));
+                    System.getLogger(WebsiteGameBinding.class.getName()).log(System.Logger.Level.WARNING,
+                            "Group leave lock failed: owner={0} player={1} reason={2}", owner, role.name(), error.getMessage());
+                }
+            }
+        }
+        return new LeaveLock(List.copyOf(locked), List.copyOf(failed), java.util.Set.copyOf(failedUuids));
+    }
+
+    /** 该 UUID 是否为某个官网账号的角色；读取失败时抛异常。 */
+    public boolean websiteRole(String playerUuid) {
+        return context.dependencyAvailable("registration-provision") && roles().roleLogin(playerUuid).isPresent();
+    }
+
     public String primaryName(Long owner) {
         return roles().primaryName(owner.toString());
     }

@@ -89,6 +89,10 @@ class GameLoginLockDbIT {
         exec(db, "DELETE FROM website_alt_profiles WHERE owner_id='" + OWNER + "'");
     }
 
+    static List<String> brief(List<online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.RoleLogin> roles) {
+        return roles.stream().map(role -> role.name() + ":" + role.primary() + ":" + role.locked() + ":" + role.lockReason()).toList();
+    }
+
     @Test
     void groupLeaveLocksMainAndAltAndReturnRestoresLinks() throws Exception {
         try (Connection db = admin()) {
@@ -107,11 +111,19 @@ class GameLoginLockDbIT {
                 assertEquals(Decision.APPROVED, service.decision("ItMain", MAIN));
                 assertEquals("play.example.test", service.status(OWNER).get("serverAddress"));
 
+                // 退群按官网账号列出全部角色（主号在前），不依赖 QQ 绑定记录
+                assertEquals(List.of("ItMain:true:false:", "ItAlt:false:false:"), brief(service.roleLogins(OWNER)));
+                assertEquals(List.of(), service.roleLogins("899000000000000012"));
+                assertEquals(OWNER, service.roleLogin(MAIN).orElseThrow().owner());
+                assertTrue(service.roleLogin(PREM).isEmpty());
+
                 // 退群：主号与小号一并停用
                 service.revokeGameLogin(null, MAIN);
                 service.revokeGameLogin(null, ALT);
                 service.revokeGameLogin(null, MAIN); // 幂等
 
+                assertEquals(List.of("ItMain:true:true:qq-group-leave", "ItAlt:false:true:qq-group-leave"),
+                        brief(service.roleLogins(OWNER)), "停用后仍列出，带停用原因与原角色名");
                 assertNull(q(db, "SELECT premiumId FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
                 assertNotEquals(OLD, q(db, "SELECT hashedPassword FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
                 assertNotNull(q(db, "SELECT hashedPassword FROM user_profiles WHERE uniqueId='" + MAIN + "'"));

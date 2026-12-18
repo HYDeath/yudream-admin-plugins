@@ -143,6 +143,9 @@ class QqBotServiceTest {
     void openidMaskKeepsBothEnds() {
         assertEquals("", QqBotService.mask(""));
         assertEquals("ABC", QqBotService.mask("ABC"));
+        assertEquals("12…45", QqBotService.mask("12345"));
+        assertEquals("12…90", QqBotService.mask("1234567890"));
+        assertEquals("C3D4…E5F6", QqBotService.mask("C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6"));
     }
 
     @Test

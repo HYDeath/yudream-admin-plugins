@@ -805,6 +805,42 @@ public final class YgLoginProfiles {
 
     public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {}
 
+    /** 官网主号 / 小号映射；name 取角色名（停用后映射名被替换，角色名仍在 user_profiles.lastNickname）。 */
+    public record RoleMapping(String owner, String uuid, String name, boolean primary, boolean revoked) {}
+
+    /** 按官网账号列出全部映射（主号在前）。不要求映射名与角色名一致，避免漏掉改过名或已停用的角色。 */
+    public java.util.List<RoleMapping> mappingsOf(String owner) {
+        return mappings("owner_id", owner);
+    }
+
+    public java.util.List<RoleMapping> mappingsByUuid(String profileUuid) {
+        return mappings("profile_uuid", plain(profileUuid));
+    }
+
+    private static java.util.List<RoleMapping> mappings(String column, String value) {
+        String sql = "SELECT m.owner_id, m.profile_uuid, m.player_name, p.lastNickname, m.main FROM ("
+                + "SELECT owner_id, profile_uuid, player_name, 1 AS main FROM website_primary_profiles WHERE " + column + "=?"
+                + " UNION ALL SELECT owner_id, profile_uuid, player_name, 0 AS main FROM website_alt_profiles WHERE " + column + "=?"
+                + ") m LEFT JOIN user_profiles p ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid"
+                + " ORDER BY m.main DESC, m.profile_uuid";
+        try (var db = connect(); var q = db.prepareStatement(sql)) {
+            q.setString(1, value);
+            q.setString(2, value);
+            var result = new java.util.ArrayList<RoleMapping>();
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) {
+                    String mapped = rows.getString(3);
+                    String nickname = rows.getString(4);
+                    result.add(new RoleMapping(rows.getString(1), rows.getString(2),
+                            nickname == null || nickname.isBlank() ? mapped : nickname, rows.getBoolean(5), isRevoked(mapped)));
+                }
+            }
+            return result;
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+    }
+
     /** 已停用（映射名为「!…」）的小号：角色名取 user_profiles.lastNickname（停用时保留）。 */
     public record LockedAlt(String name, String uuid) {}
 

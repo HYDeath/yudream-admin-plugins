@@ -221,6 +221,11 @@ public class BindingService {
         return new PluginMessagingIdentity(protocol, "milky".equals(protocol) ? "qq" : "member_openid", id, null, group, connection);
     }
 
+    /** 消息身份对应的官网账号；未对应时为空。 */
+    public Optional<Long> siteOwner(PluginMessagingIdentity identity) {
+        return Optional.ofNullable(verifiedOwner(identity));
+    }
+
     private Long verifiedOwner(PluginMessagingIdentity identity) {
         if (users == null || !WebsiteGameBinding.usable(identity)) return null;
         return users.findByMessagingIdentity(identity)
@@ -310,11 +315,15 @@ public class BindingService {
      * 失败条数见 {@link #lastRevokeFailures()}。
      */
     private List<BindingRecord> revokeAndDelete(List<BindingRecord> records) {
+        return revokeAndDelete(records, uuid -> gameLoginRevoker.accept(null, uuid));
+    }
+
+    private List<BindingRecord> revokeAndDelete(List<BindingRecord> records, java.util.function.Consumer<String> revoker) {
         List<BindingRecord> removed = new java.util.ArrayList<>();
         List<BindingRecord> failed = new java.util.ArrayList<>();
         for (BindingRecord record : records) {
             try {
-                if (!record.playerUuid().isBlank()) gameLoginRevoker.accept(null, record.playerUuid());
+                if (!record.playerUuid().isBlank()) revoker.accept(record.playerUuid());
             } catch (RuntimeException error) {
                 failed.add(record);
                 System.getLogger(BindingService.class.getName()).log(System.Logger.Level.WARNING,
@@ -360,6 +369,12 @@ public class BindingService {
 		List<BindingRecord> records = owned(socialId, protocol, connectionId, groupId);
 		return revokeAndDelete(records);
 	}
+
+    /** 退群清理绑定：由调用方决定每条记录删除前的停用动作，抛异常则保留该条绑定。 */
+    public synchronized List<BindingRecord> unbindIdentity(String socialId, String protocol,
+            String connectionId, String groupId, java.util.function.Consumer<String> revoker) {
+        return revokeAndDelete(owned(socialId, protocol, connectionId, groupId), revoker);
+    }
 
     /** 官方成员 OpenID 属于连接和群，不能清理同值但属于另一身份作用域的记录。 */
     public synchronized List<BindingRecord> unbindInGroup(String socialId, String connectionId, String groupId) {
