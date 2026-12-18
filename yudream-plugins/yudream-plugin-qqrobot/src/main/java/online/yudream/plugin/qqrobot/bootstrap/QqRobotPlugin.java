@@ -77,7 +77,7 @@ import java.util.List;
 })
 public class QqRobotPlugin implements YuDreamPlugin {
     public static final String CODE = "qqrobot";
-	public static final String VERSION = "0.9.33";
+	public static final String VERSION = "0.9.34";
     public static final String MANAGE_PERMISSION = "plugin:qqrobot:manage";
 
     private BridgeHub bridge;
@@ -145,16 +145,19 @@ public class QqRobotPlugin implements YuDreamPlugin {
         bindings.primaryLookup(websiteBinding::primaryName);
         bindings.altRevoker(websiteBinding::revokeAlt);
         bindings.gameLoginRevoker(websiteBinding::revokeGameLogin);
+        var links = new online.yudream.plugin.qqrobot.application.service.QqLinkService(context.documents(),
+                linkAccounts(context.framework().users(), bindings), linkGroups(settings), java.time.Clock.systemUTC());
+        online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck membership = null;
         if (context.dependencyAvailable("registration-provision")) {
             try {
                 var users = context.framework().users();
-                context.exposeService(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class,
-                        new online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck(
+                membership = new online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck(
                                 () -> settings.groups(1, 100).stream().filter(group -> group.enabled())
                                         .map(group -> group.groupId()).toList(),
                                 () -> context.framework().messaging().connections(),
                                 owner -> online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck.qqNumbersOf(users, owner),
-                                context.framework().messagingRaw()));
+                                context.framework().messagingRaw(), links);
+                context.exposeService(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class, membership);
             } catch (LinkageError error) {
                 System.getLogger("qqrobot").log(System.Logger.Level.WARNING,
                         "registration-provision too old for QqGroupMembership: {0}", error.toString());
@@ -175,6 +178,11 @@ public class QqRobotPlugin implements YuDreamPlugin {
         qqBot.attachBridge(bridge);
         qqBot.attachWebsiteBinding(websiteBinding);
         qqBot.attachGroups(groups);
+        var leaves = qqBot.groupLeaves(context.documents(), java.time.Clock.systemUTC());
+        qqBot.attachGroupLink(links, leaves, membership);
+        leaves.start();
+        context.onDispose(leaves::stop);
+        context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.QqLinkController(links, leaves));
         qqBot.attachMessaging(context.framework().messaging());
 		qqBot.attachSiteBindings(context.framework().users(), context.framework().qqBindings());
         // 其它插件的已注册命令由宿主 dispatcher 分发；已发布 SPI 不提供命令重发端口。
@@ -193,6 +201,52 @@ public class QqRobotPlugin implements YuDreamPlugin {
         context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.ScheduleController(schedules));
         schedules.start();
         context.onDispose(schedules::stop);
+    }
+
+    /** 宿主身份归属：归属须经官网账号身份列表复核；写入不会覆盖已属于其他账号的身份。 */
+    static online.yudream.plugin.qqrobot.application.service.QqLinkService.Accounts linkAccounts(
+            online.yudream.base.plugin.spi.system.user.PluginUserService users, BindingService bindings) {
+        return new online.yudream.plugin.qqrobot.application.service.QqLinkService.Accounts() {
+            @Override
+            public java.util.Optional<Long> owner(online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity identity) {
+                return bindings.siteOwner(identity);
+            }
+
+            @Override
+            public List<online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity> identities(Long owner) {
+                return users.listMessagingIdentities(owner);
+            }
+
+            @Override
+            public void bind(Long owner, online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity identity) {
+                users.bindMessagingIdentityOnce(owner, identity);
+            }
+        };
+    }
+
+    static online.yudream.plugin.qqrobot.application.service.QqLinkService.Groups linkGroups(SettingsService settings) {
+        return new online.yudream.plugin.qqrobot.application.service.QqLinkService.Groups() {
+            @Override
+            public boolean enabled(String groupId) {
+                return settings.configuredGroup(groupId).filter(group -> group.enabled()).isPresent();
+            }
+
+            @Override
+            public boolean acceptsCode(String groupId) {
+                return settings.configuredGroup(groupId).filter(group -> group.enabled() && group.bindEnabled()).isPresent();
+            }
+
+            @Override
+            public String name(String groupId) {
+                return settings.configuredGroup(groupId).map(group -> group.displayName()).filter(name -> !name.isBlank()).orElse("服务器 QQ 群");
+            }
+
+            @Override
+            public List<String> codeGroupNames() {
+                return settings.groups(1, 100).stream().filter(group -> group.enabled() && group.bindEnabled())
+                        .map(group -> group.displayName().isBlank() ? "服务器 QQ 群" : group.displayName()).distinct().toList();
+            }
+        };
     }
 
     static void registerInteractions(PluginContext context, QqBotService qqBot) {

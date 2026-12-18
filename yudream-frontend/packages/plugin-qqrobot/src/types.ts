@@ -1,3 +1,15 @@
+export interface GroupLeaveRecord {
+  id: string
+  state: string
+  who: string
+  leftAt: string
+  dueAt?: string
+  settledAt?: string
+  reason?: string
+  mode?: string
+  players?: string[]
+}
+
 export interface BindSettings {
   bindMode: 'dual' | 'trust'
   forcedServers: string[]
@@ -18,6 +30,7 @@ export interface BindSettings {
   unbindFailMessage: string
   bindSuccessCommands: string[]
   autoUnbindOnGroupLeave: boolean
+  groupLeaveMode: 'off' | 'notify' | 'lock'
   renameOnBindSuccess: boolean
   preventUserRename: boolean
   ignoreAlreadyBoundName: boolean
@@ -301,6 +314,7 @@ export function emptyBindSettings(): BindSettings {
     unbindFailMessage: '&8[&c!&8] &c解绑失败：#why',
     bindSuccessCommands: [],
     autoUnbindOnGroupLeave: false,
+    groupLeaveMode: 'notify',
     renameOnBindSuccess: true,
     preventUserRename: true,
     ignoreAlreadyBoundName: true,

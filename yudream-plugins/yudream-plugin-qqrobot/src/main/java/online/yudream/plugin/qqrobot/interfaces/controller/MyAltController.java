@@ -43,14 +43,6 @@ public final class MyAltController {
         });
     }
 
-    @PluginHttpEndpoint(method = "POST", path = "/me/alts/identity-code", permission = "plugin:qqrobot:my-accounts")
-    public PluginHttpResponse identityCode(PluginHttpRequest request, online.yudream.base.plugin.spi.core.PluginContext context) {
-        return guard(() -> {
-            var code = context.framework().qqBindings().issue(owner(request));
-            return Map.of("code", code.code(), "expiresAt", code.expiresAt().toString());
-        });
-    }
-
     private static Long owner(PluginHttpRequest request) {
         if (request.principal() == null || request.principal().userId() == null)
             throw new QqRobotException(401, "请先登录");

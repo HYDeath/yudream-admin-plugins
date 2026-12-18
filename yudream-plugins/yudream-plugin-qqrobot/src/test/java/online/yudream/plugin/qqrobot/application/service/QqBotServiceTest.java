@@ -192,6 +192,8 @@ class QqBotServiceTest {
 
         service.onEvent(event);
         service.onEvent(event);
+        assertFalse(bound.bySocial("123456789", 1, 20).isEmpty(), "10 分钟内不处理");
+        expireLeaves();
 
         assertTrue(bound.bySocial("123456789", 1, 20).isEmpty());
         assertTrue(bound.find("987654321", "Operator").isPresent());
@@ -209,6 +211,7 @@ class QqBotServiceTest {
         bound.bind("member-open", "User", "OtherGroup", "survival", "group-2", "connection-1");
         bound.bind("member-open", "User", "Legacy", "survival");
         bindingBot(bound).onEvent(leave("member-open", "group-1", "connection-1", "official"));
+        expireLeaves();
 
         assertFalse(bound.find("member-open", "Steve").isPresent());
         assertTrue(bound.find("member-open", "Alex").isPresent());
@@ -231,6 +234,7 @@ class QqBotServiceTest {
         settings.saveGroup(online.yudream.plugin.qqrobot.domain.GroupSettings.defaults("group-1"));
         service.onEvent(leave("", "group-1", "connection-1", "milky"));
         service.onEvent(leave("member", "group-1", "", "official"));
+        expireLeaves();
         assertTrue(bound.find("member", "Steve").isPresent());
         assertTrue(notices.active().isEmpty());
     }
@@ -242,16 +246,22 @@ class QqBotServiceTest {
         bound.bind("member", "User", "Steve", "survival");
         bound.bind("bot-1", "Bot", "BotPlayer", "survival");
         QqBotService service = bindingBot(bound);
+        var off = new LinkedHashMap<>(settings.bindSettings().toDocument());
+        off.put("groupLeaveMode", "off");
+        settings.saveBindSettings(BindSettings.fromDocument(off));
         service.onEvent(leave("member", "group-1", "connection-1", "milky"));
+        expireLeaves();
         assertTrue(bound.find("member", "Steve").isPresent());
         enableAutoUnbind();
         service.onEvent(leave("bot-1", "group-1", "connection-1", "milky"));
+        expireLeaves();
         assertTrue(bound.find("bot-1", "BotPlayer").isPresent());
         var current = settings.botSettings();
         settings.saveBotSettings(new QqBotSettings(false, current.appId(), current.appSecretRef(),
                 current.webhookPath(), current.apiBase(), true, true, true,
                 current.friendAddMessage(), current.groupAddMessage(), true));
         service.onEvent(leave("member", "group-1", "connection-1", "milky"));
+        expireLeaves();
         assertTrue(bound.find("member", "Steve").isPresent());
         assertTrue(notices.active().isEmpty());
     }
@@ -315,6 +325,7 @@ class QqBotServiceTest {
         assertTrue(htmls.getLast().contains("已绑定 QQ"));
         assertTrue(avatarPlayers.stream().allMatch("Steve"::equals));
         bindingBot(bound).onEvent(leave("member", "group-1", "connection-1", "milky"));
+        expireLeaves();
         avatarPlayers.clear();
         templates.render("builtin-player-card", variables);
         assertTrue(htmls.getLast().contains("未绑定ID"));
@@ -637,13 +648,24 @@ class QqBotServiceTest {
 
     private void enableAutoUnbind() {
         var document = new LinkedHashMap<>(settings.bindSettings().toDocument());
-        document.put("autoUnbindOnGroupLeave", true);
+        document.put("groupLeaveMode", "lock");
         document.put("accountsPerSocial", 10);
         settings.saveBindSettings(BindSettings.fromDocument(document));
     }
 
+    private final GroupLeaveFixture.TestClock clock = new GroupLeaveFixture.TestClock();
+    private GroupLeaveService leaves;
+
+    private void expireLeaves() {
+        clock.advance(GroupLeaveService.WAIT);
+        leaves.tick();
+    }
+
     private QqBotService bindingBot(BindingService bound) {
-        return new QqBotService(settings, codes, notices, null, bound, name -> Optional.empty(), new QqApiClient());
+        var service = new QqBotService(settings, codes, notices, null, bound, name -> Optional.empty(), new QqApiClient());
+        leaves = service.groupLeaves(store, clock);
+        service.attachGroupLink(null, leaves, null);
+        return service;
     }
 
     private static PluginEvent leave(String member, String group, String connection, String protocol) {

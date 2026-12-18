@@ -1,6 +1,7 @@
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import type {
   BindSettings,
+  GroupLeaveRecord,
   BotConnectionState,
   BridgeState,
   ConnectionOption,
@@ -26,6 +27,8 @@ export function createQqRobotApi(sdk: YuDreamPluginSdk) {
     bindSettings: () => sdk.http.get<BindSettings>('/admin/settings/bind'),
     saveBindSettings: (settings: BindSettings) =>
       sdk.http.request<BindSettings>('/admin/settings/bind', { method: 'PUT', data: settings }),
+
+    groupLeaves: () => sdk.http.get<{ records: GroupLeaveRecord[] }>('/admin/group-leaves'),
 
     commandSettings: () => sdk.http.get<CommandSettings>('/admin/settings/commands'),
     saveCommandSettings: (settings: CommandSettings) =>

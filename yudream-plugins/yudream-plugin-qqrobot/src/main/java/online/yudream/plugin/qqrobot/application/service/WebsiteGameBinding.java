@@ -150,6 +150,12 @@ public final class WebsiteGameBinding {
         return new LeaveLock(List.copyOf(locked), List.copyOf(failed), java.util.Set.copyOf(failedUuids));
     }
 
+    /** 若此刻停用会涉及的角色名（主号在前）；只读。 */
+    public List<String> activeRoles(Long owner) {
+        if (!context.dependencyAvailable("registration-provision")) return List.of();
+        return roles().roleLogins(owner.toString()).stream().filter(role -> !role.locked()).map(role -> role.name()).toList();
+    }
+
     /** 游戏登录已停用的官网角色，进服被拒时给玩家看的说明；未停用或查不到时为空，由调用方给出审核提示。 */
     public Optional<String> lockedMessage(String playerUuid) {
         try {

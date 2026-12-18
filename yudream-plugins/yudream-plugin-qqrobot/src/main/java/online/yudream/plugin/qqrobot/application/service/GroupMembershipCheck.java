@@ -15,7 +15,7 @@ import online.yudream.base.plugin.spi.system.messaging.PluginMessagingRawService
 /**
  * 实时判断官网账号的 QQ 是否在任一已启用的配置群内：逐群用非官方协议连接拉取完整成员列表（no_cache）。
  * 任一群查到 → IN_GROUP；所有群都拿到了完整名册且都没有 → NOT_IN_GROUP；有群查询失败 / 无群 / 无连接 → UNKNOWN。
- * 官方协议拿不到完整名册，不参与判定。
+ * 官方协议拿不到完整名册；改为认「10 分钟内在群里发过官网验证码」（{@link QqLinkService}），先于名册判定。
  */
 public final class GroupMembershipCheck implements QqGroupMembership {
     private static final long TOTAL_MILLIS = 10_000;
@@ -23,17 +23,31 @@ public final class GroupMembershipCheck implements QqGroupMembership {
     private final Supplier<List<PluginMessagingConnection>> connections;
     private final Function<String, Set<String>> qqNumbers;
     private final PluginMessagingRawService raw;
+    private final QqLinkService links;
 
     public GroupMembershipCheck(Supplier<List<String>> groupIds, Supplier<List<PluginMessagingConnection>> connections,
-                                Function<String, Set<String>> qqNumbers, PluginMessagingRawService raw) {
+                                Function<String, Set<String>> qqNumbers, PluginMessagingRawService raw, QqLinkService links) {
         this.groupIds = groupIds;
         this.connections = connections;
         this.qqNumbers = qqNumbers;
         this.raw = raw;
+        this.links = links;
     }
 
     @Override
     public Status status(String owner) {
+        if (links != null && links.recentlyVerified(Long.valueOf(owner))) return Status.IN_GROUP;
+        return roster(owner);
+    }
+
+    @Override
+    public Link link(String owner) {
+        if (links == null) return Link.UNKNOWN;
+        return links.linked(Long.valueOf(owner)) ? Link.LINKED : Link.NOT_LINKED;
+    }
+
+    /** 只按群成员名册判断。 */
+    Status roster(String owner) {
         Set<String> qqs = qqNumbers.apply(owner);
         if (qqs == null || qqs.isEmpty()) return Status.NOT_IN_GROUP;
         List<String> groups = groupIds.get().stream().filter(id -> id != null && id.matches("[1-9][0-9]{4,12}")).toList();

@@ -32,10 +32,15 @@ public record BindSettings(
         boolean ignoreAlreadyBoundName,
         boolean ignoreGroupOwner,
         boolean ignoreGroupAdmins,
-        List<String> ignoredPermissionGroups
+        List<String> ignoredPermissionGroups,
+        String groupLeaveMode
 ) {
     public static final String MODE_DUAL = "dual";
     public static final String MODE_TRUST = "trust";
+    /** 退群处理：不处理 / 只通知管理员（默认）/ 停用游戏登录。 */
+    public static final String LEAVE_OFF = "off";
+    public static final String LEAVE_NOTIFY = "notify";
+    public static final String LEAVE_LOCK = "lock";
 
     public boolean restrictChineseNames() {
         return MODE_TRUST.equals(bindMode) && forbidChinese;
@@ -50,7 +55,7 @@ public record BindSettings(
         this(bindMode, forcedServers, accountsPerSocial, codeTtlMinutes, codeLength, allowUnbind,
                 noKeywordMode, forbidChinese, commonPrefix, codeCharset, bindKeyword, unbindKeyword,
                 unboundKickMessage, bindSuccessMessage, bindFailMessage, unbindSuccessMessage,
-                unbindFailMessage, bindSuccessCommands, false, true, true, true, true, true, List.of());
+                unbindFailMessage, bindSuccessCommands, false, true, true, true, true, true, List.of(), LEAVE_NOTIFY);
     }
 
     public static BindSettings defaults() {
@@ -96,7 +101,8 @@ public record BindSettings(
                 bindSuccessCommands == null ? List.of() : bindSuccessCommands.stream()
                         .filter(command -> command != null && !command.isBlank())
                         .map(String::trim).limit(20).toList(),
-                autoUnbindOnGroupLeave,
+                // 旧开关只保留为「是否停用」的镜像；单独打开它不会开启停用。
+                LEAVE_LOCK.equals(leaveMode()),
                 renameOnBindSuccess,
                 preventUserRename,
                 ignoreAlreadyBoundName,
@@ -104,8 +110,13 @@ public record BindSettings(
                 ignoreGroupAdmins,
                 ignoredPermissionGroups == null ? List.of() : ignoredPermissionGroups.stream()
                         .filter(value -> value != null && !value.isBlank())
-                        .map(String::trim).distinct().limit(50).toList()
+                        .map(String::trim).distinct().limit(50).toList(),
+                leaveMode()
         );
+    }
+
+    private String leaveMode() {
+        return LEAVE_LOCK.equals(groupLeaveMode) || LEAVE_OFF.equals(groupLeaveMode) ? groupLeaveMode : LEAVE_NOTIFY;
     }
 
     public boolean isForced(String serverId) {
@@ -139,7 +150,8 @@ public record BindSettings(
                 Map.entry("ignoreAlreadyBoundName", value.ignoreAlreadyBoundName()),
                 Map.entry("ignoreGroupOwner", value.ignoreGroupOwner()),
                 Map.entry("ignoreGroupAdmins", value.ignoreGroupAdmins()),
-                Map.entry("ignoredPermissionGroups", value.ignoredPermissionGroups())
+                Map.entry("ignoredPermissionGroups", value.ignoredPermissionGroups()),
+                Map.entry("groupLeaveMode", value.groupLeaveMode())
         );
     }
 
@@ -173,7 +185,8 @@ public record BindSettings(
                 bool(document, "ignoreAlreadyBoundName", base.ignoreAlreadyBoundName()),
                 bool(document, "ignoreGroupOwner", base.ignoreGroupOwner()),
                 bool(document, "ignoreGroupAdmins", base.ignoreGroupAdmins()),
-                list(document, "ignoredPermissionGroups")
+                list(document, "ignoredPermissionGroups"),
+                string(document, "groupLeaveMode", base.groupLeaveMode())
         ).normalized();
     }
 

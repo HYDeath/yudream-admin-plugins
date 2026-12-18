@@ -41,11 +41,13 @@ class BindSettingsTest {
         BindSettings source = new BindSettings("trust", List.of(), 3, 10, 6,
                 true, false, false, "", "numeric", "绑定", "解绑",
                 "kick", "ok", "fail", "bye", "nope", List.of(),
-                true, false, false, true, false, true, List.of("staff")).normalized();
+                true, false, false, true, false, true, List.of("staff"), "lock").normalized();
 
         BindSettings restored = BindSettings.fromDocument(source.toDocument());
 
+        assertEquals("lock", restored.groupLeaveMode());
         assertTrue(restored.autoUnbindOnGroupLeave());
+        assertEquals("notify", BindSettings.fromDocument(java.util.Map.of("autoUnbindOnGroupLeave", true, "groupLeaveMode", "??")).groupLeaveMode());
         assertFalse(restored.renameOnBindSuccess());
         assertFalse(restored.preventUserRename());
         assertEquals(List.of("staff"), restored.ignoredPermissionGroups());

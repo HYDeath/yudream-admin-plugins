@@ -16,7 +16,7 @@ import {
 import type { YuDreamPluginSdk } from '@yudream/plugin-sdk'
 import { computed, onMounted, ref } from 'vue'
 import { createQqRobotApi } from '../api/qqrobot-api'
-import { emptyBindSettings, type BindSettings } from '../types'
+import { emptyBindSettings, type BindSettings, type GroupLeaveRecord } from '../types'
 
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createQqRobotApi(props.sdk)
@@ -121,7 +121,43 @@ const messageFields = computed(() => [
   { key: 'unbindFailMessage', label: '解绑失败消息', hint: '未绑定或参数错误' },
 ] as const)
 
-onMounted(() => { void load(); void loadServers() })
+const leaveOptions = [
+  { label: '只通知，不停用', value: 'notify' },
+  { label: '停用游戏登录', value: 'lock' },
+  { label: '不处理', value: 'off' },
+]
+const leaves = ref<GroupLeaveRecord[]>([])
+const leavesLoading = ref(false)
+const leavesError = ref('')
+
+function leaveState(row: GroupLeaveRecord) {
+  if (row.state === 'cancelled') return row.reason === 'disabled' ? '已取消（处理已关闭）' : row.reason === 'rejoined' ? '已取消（重新入群）' : '已取消（在群里发言）'
+  return ({
+    waiting: '等待中',
+    notified: '只通知，未停用',
+    locked: '已停用',
+    partial: '部分停用失败',
+    unlinked: '未关联官网账号',
+    'other-group': '仍在其他群，未处理',
+    failed: '查询失败，未停用',
+  } as Record<string, string>)[row.state] ?? row.state
+}
+
+async function loadLeaves() {
+  leavesLoading.value = true
+  leavesError.value = ''
+  try {
+    leaves.value = (await api.groupLeaves()).records
+  }
+  catch (error) {
+    leavesError.value = String((error as Error)?.message ?? '退群记录读取失败')
+  }
+  finally {
+    leavesLoading.value = false
+  }
+}
+
+onMounted(() => { void load(); void loadServers(); void loadLeaves() })
 </script>
 
 <template>
@@ -237,13 +273,29 @@ onMounted(() => { void load(); void loadServers() })
                 </span>
               </div>
             </YdSettingsSection></template>
-<template #leave><YdSettingsSection title="退群处理" description="先在群组管理中配置并启用目标群，再开启自动解绑；成员离群时按绑定身份清理游戏账号。">
-<div class="qqrobot-switch-list">
-                <label class="qqrobot-switch-row">
-                  <span><strong>退群时自动解绑所有账号</strong><small>QQ 号清理其全部游戏绑定；官方 OpenID 仅清理相同连接、相同群内的绑定。</small></span>
-                  <YdSwitch v-model="draft.autoUnbindOnGroupLeave" />
-                </label></div>
-<p class="qqrobot-muted">这里清理 QQ 与游戏角色的绑定；站点登录身份单独管理。</p>
+<template #leave><YdSettingsSection title="退群处理" description="只处理已在群组管理中配置并启用的群。成员退群后先等 10 分钟，期间重新入群或在群里发言就取消；仍在另一个已启用的群时不处理。">
+              <YdSelect v-model="draft.groupLeaveMode" :options="leaveOptions" aria-label="退群处理方式" />
+              <p class="qqrobot-muted">
+                {{ draft.groupLeaveMode === 'lock'
+                  ? '停用其官网账号下主号与全部小号的游戏登录，游戏 ID 保留；回群后在官网获取验证码、发到群里即可重新开通。没有关联官网账号的成员只通知。'
+                  : draft.groupLeaveMode === 'notify'
+                    ? '只记录和通知，不停用任何人。建议先用这个模式观察一周，再决定是否停用。'
+                    : '退群后不做任何处理，也不记录。' }}
+              </p>
+              <div class="qqrobot-leaves">
+                <div class="qqrobot-leaves-head"><strong>近 30 天退群记录</strong>
+                  <YdButton variant="outline" size="sm" :loading="leavesLoading" @click="loadLeaves">刷新</YdButton></div>
+                <p v-if="leavesError" class="qqrobot-muted">{{ leavesError }}</p>
+                <p v-else-if="!leaves.length" class="qqrobot-muted">暂无记录</p>
+                <ul v-else>
+                  <li v-for="row in leaves" :key="row.id">
+                    <span>{{ new Date(row.leftAt).toLocaleString() }}</span>
+                    <span>{{ row.who }}</span>
+                    <strong>{{ leaveState(row) }}</strong>
+                    <small v-if="row.players?.length" class="qqrobot-muted">{{ row.players.join('、') }}</small>
+                  </li>
+                </ul>
+              </div>
 </YdSettingsSection></template>
 <template #card><YdSettingsSection title="群名片更改" description="绑定成功后按该成员名下的全部游戏账号更新群名片；消息校正会增加一次绑定查询。">
               <div class="qqrobot-switch-list">

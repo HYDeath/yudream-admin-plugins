@@ -28,7 +28,7 @@ class GroupMembershipCheckTest {
     };
 
     GroupMembershipCheck check(List<String> groups, List<PluginMessagingConnection> connections, Set<String> qqs) {
-        return new GroupMembershipCheck(() -> groups, () -> connections, owner -> qqs, raw);
+        return new GroupMembershipCheck(() -> groups, () -> connections, owner -> qqs, raw, null);
     }
 
     static Map<String, Object> onebot(String... members) {

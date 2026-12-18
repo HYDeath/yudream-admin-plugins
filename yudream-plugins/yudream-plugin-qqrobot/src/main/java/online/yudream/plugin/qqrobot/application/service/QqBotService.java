@@ -52,6 +52,16 @@ public class QqBotService {
     /** 群组策略与群名片同步；单测/旧构造路径可为空。 */
     private GroupService groups;
     private WebsiteGameBinding websiteBinding;
+    private QqLinkService links;
+    private GroupLeaveService leaves;
+    private GroupMembershipCheck membership;
+
+    /** 群身份关联、退群等待；membership 可为空（未安装 registration-provision）。 */
+    public void attachGroupLink(QqLinkService links, GroupLeaveService leaves, GroupMembershipCheck membership) {
+        this.links = links;
+        this.leaves = leaves;
+        this.membership = membership;
+    }
 
     public void attachWebsiteBinding(WebsiteGameBinding value) {
         websiteBinding = value;
@@ -140,6 +150,7 @@ public class QqBotService {
             return;
         }
         if ("group_member_increase".equals(type)) {
+            seenInGroup(groupIdentity(event), event, "rejoined");
             if (groups != null) groups.welcome(event);
             return;
         }
@@ -147,6 +158,8 @@ public class QqBotService {
             handleMemberLeave(event);
             return;
         }
+        PluginMessagingIdentity member = "message_receive".equals(type) ? groupIdentity(event) : null;
+        seenInGroup(member, event, "spoke");
         if (messaging == null) {
             return;
         }
@@ -185,6 +198,14 @@ public class QqBotService {
         if ("group".equals(scope) && groups != null) {
             groups.syncCard(event.connectionId(), channel, event.userId(), currentCard(event), memberData(event),
                     bindings, false);
+        }
+        // 官网验证码：消息里出现即识别，与 @、前缀、指令设置都无关；没有命中时继续按普通消息处理，不回应。
+        if (member != null && links != null) {
+            var linked = links.onGroupMessage(member, nicknameOf(event), content, timeOf(event));
+            if (linked.isPresent()) {
+                send(event, new PluginMessageContent(PluginMessageContent.Type.TEXT, linked.get(), null, referrer(event)));
+                return;
+            }
         }
         Result reply = message(content, event.userId(), scope, platform, channel, identity);
         if (reply == null || (reply.text().isBlank() && !reply.hasImage())) {
@@ -460,7 +481,7 @@ public class QqBotService {
         }
         CommandMatcher.Match match = new CommandMatcher(commands).match(content, scope);
         if (match == null) {
-            String action = content.matches("\\d{6}") ? CommandSettings.ACTION_SITE_BIND : CommandSettings.ACTION_BIND;
+            String action = content.matches("\\d{6}") && !"group".equals(scope) ? CommandSettings.ACTION_SITE_BIND : CommandSettings.ACTION_BIND;
             if (!settings.bindSettings().noKeywordMode() || !active(commands, action, scope)) return Result.empty();
             // 没有命中任何指令时，仍要把「服务端发下来、玩家贴到群里」的验证码兑掉。
             // 这是进服拦截的主路径：玩家被挡在门外，看到的就是这串码。
@@ -470,13 +491,19 @@ public class QqBotService {
             }
             return Result.empty();
         }
+        // 群里带 6 位数字的绑定类消息：不是有效的官网码（已先行匹配）也不是待兑换的游戏码时，不回应。
+        if ("group".equals(scope) && (CommandSettings.ACTION_SITE_BIND.equals(match.action()) || CommandSettings.ACTION_BIND.equals(match.action()))
+                && !match.args().startsWith("玩家 ") && !QqLinkService.candidates(match.args()).isEmpty()
+                && (bridge == null || bridge.pendingCode(match.args().trim()).isEmpty())) {
+            return Result.empty();
+        }
         if (CommandSettings.ACTION_SITE_BIND.equals(match.action())) {
             return match.args().matches("\\d{6}") ? redeemBindCode(match.args(), openid, scope, groupId, identity)
                     : Result.text(match.command().replyHint());
         }
         // 「绑定 <码>」与直接发码等价；两种写法都接受，玩家不用记格式。
         if (CommandSettings.ACTION_BIND.equals(match.action())) {
-            if (match.args().matches("\\d{6}") && !active(commands, CommandSettings.ACTION_SITE_BIND, scope))
+            if (match.args().matches("\\d{6}") && !"group".equals(scope) && !active(commands, CommandSettings.ACTION_SITE_BIND, scope))
                 return Result.text("此处未开启站点身份绑定。");
             Result redeemed = redeemBindCode(match.args(), openid, scope, groupId, identity);
             if (redeemed != null) {
@@ -634,40 +661,105 @@ public class QqBotService {
 				groupId, event.connectionId());
     }
 
-    private synchronized void handleMemberLeave(PluginEvent event) {
-        BindSettings current = settings.bindSettings();
-        if (!current.autoUnbindOnGroupLeave() || bindings == null || event == null
-                || event.userId() == null || event.userId().isBlank() || event.userId().equals(event.selfId())
-                || settings.configuredGroup(event.channelId()).filter(group -> group.enabled()).isEmpty()) {
-            return;
+    /** 退群：只登记并开始等待，10 分钟后由 {@link GroupLeaveService} 回调 {@link #settle}。 */
+    private void handleMemberLeave(PluginEvent event) {
+        var identity = groupIdentity(event);
+        if (identity == null || leaves == null) return;
+        long at = timeOf(event);
+        if (links != null) links.left(identity, at);
+        if (BindSettings.LEAVE_OFF.equals(settings.bindSettings().groupLeaveMode())) return;
+        leaves.begin(identity, "群 " + groupLabel(identity.groupOpenid()) + " 的成员 " + mask(event.userId()) + " 退群", at);
+    }
+
+    public GroupLeaveService groupLeaves(online.yudream.base.plugin.spi.system.storage.PluginDocumentStore documents, java.time.Clock clock) {
+        return new GroupLeaveService(documents, settings, new GroupLeaveService.Settler() {
+            @Override
+            public GroupLeaveService.Outcome settle(PluginMessagingIdentity identity, String who, String mode) {
+                return QqBotService.this.settle(identity, who, mode);
+            }
+
+            @Override
+            public void gaveUp(String who) {
+                leaveNotHandled(who);
+            }
+        }, clock);
+    }
+
+    /** 重新入群或在群里发言：取消等待中的退群处理。 */
+    private void seenInGroup(PluginMessagingIdentity identity, PluginEvent event, String reason) {
+        if (identity == null) return;
+        long at = timeOf(event);
+        if (links != null) links.back(identity, at);
+        if (leaves != null) leaves.returned(identity, at, reason);
+    }
+
+    /** 已配置且启用的群里的成员身份（不含机器人自己）；其余事件返回 null。 */
+    private PluginMessagingIdentity groupIdentity(PluginEvent event) {
+        if (event.userId() == null || event.userId().isBlank() || event.userId().equals(event.selfId())) return null;
+        if (settings.configuredGroup(groupIdOf(event)).filter(group -> group.enabled()).isEmpty()) return null;
+        var identity = identityOf(event);
+        return WebsiteGameBinding.usable(identity) ? identity : null;
+    }
+
+    private String groupLabel(String groupId) {
+        String name = settings.group(groupId).displayName();
+        return name.isBlank() ? mask(groupId) : name;
+    }
+
+    /** 事件自带的发生时间（秒）；没有时用当前时间。 */
+    private static long timeOf(PluginEvent event) {
+        long seconds = QqLinkService.number(event.sequence());
+        return seconds >= 1_000_000_000L && seconds < 100_000_000_000L ? seconds * 1000 : System.currentTimeMillis();
+    }
+
+    private static String nicknameOf(PluginEvent event) {
+        if (event.nativeData() instanceof Map<?, ?> data) {
+            for (String key : List.of("sender_card", "sender_nickname")) {
+                String value = text(data.get(key), "");
+                if (!value.isBlank()) return value;
+            }
         }
-		var identity = identityOf(event);
-		if (identity == null || ("official".equalsIgnoreCase(identity.protocol())
-				&& (identity.connectionId() == null || identity.connectionId().isBlank()
-				|| identity.groupOpenid() == null || identity.groupOpenid().isBlank()))) return;
-        String who = "群 " + text(event.channelId(), "未知") + " 的成员 " + mask(event.userId()) + " 退群";
+        return currentCard(event);
+    }
+
+    /** 等待到期后的处理。账号或角色查不到时抛异常，由等待服务稍后重试，期间不停用任何人。 */
+    GroupLeaveService.Outcome settle(PluginMessagingIdentity identity, String who, String mode) {
+        boolean lock = BindSettings.LEAVE_LOCK.equals(mode);
         if (websiteBinding == null) {
+            if (!lock) return new GroupLeaveService.Outcome("notified", List.of());
             var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
                     identity.groupOpenid());
             noticeUnbound(who, removed.size());
             noticeKept(who, bindings.lastRevokeFailures());
-            return;
+            return new GroupLeaveService.Outcome("locked", List.of());
         }
-        try {
-            var owner = bindings.siteOwner(identity);
-            if (owner.isPresent()) lockSiteAccount(who, owner.get(), identity);
-            else unbindWithoutSiteAccount(who, identity);
-        } catch (RuntimeException | LinkageError error) {
-            // 账号或角色查不到时保留现状：不停用、不删绑定，交给管理员。
-            System.getLogger(QqBotService.class.getName()).log(System.Logger.Level.WARNING,
-                    "Group leave not handled: member={0} reason={1}", mask(event.userId()), error.toString());
-            notices.publish("warning", "QQ 退群解绑未完成",
-                    who + "，官网账号或角色暂时无法查询，没有停用游戏登录，绑定已保留，请管理员核对后手动处理。");
+        var owner = bindings.siteOwner(identity);
+        if (owner.isEmpty()) {
+            if (lock) unbindWithoutSiteAccount(who, identity);
+            else notices.publish("warning", "QQ 退群未对应官网账号", who + "，没有找到对应的官网账号，未停用任何游戏登录。");
+            return new GroupLeaveService.Outcome("unlinked", List.of());
         }
+        if ((links != null && links.presentElsewhere(owner.get(), identity))
+                || (membership != null && !"official".equals(identity.protocol())
+                && membership.roster(owner.get().toString()) == online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP)) {
+            return new GroupLeaveService.Outcome("other-group", List.of());
+        }
+        if (lock) return lockSiteAccount(who, owner.get(), identity);
+        var players = websiteBinding.activeRoles(owner.get());
+        if (!players.isEmpty()) {
+            notices.publish("info", "QQ 退群（只通知）", who + "，其官网账号下 " + players.size() + " 个角色仍可登录（"
+                    + String.join("、", players) + "）。当前为只通知模式，没有停用。");
+        }
+        return new GroupLeaveService.Outcome("notified", players);
+    }
+
+    void leaveNotHandled(String who) {
+        notices.publish("warning", "QQ 退群解绑未完成",
+                who + "，官网账号或角色暂时无法查询，没有停用游戏登录，绑定已保留，请管理员核对后手动处理。");
     }
 
     /** 以官网账号为准：停用其主号与全部小号，再清理这个消息身份的绑定记录（补充，重复停用无副作用）。 */
-    private void lockSiteAccount(String who, Long owner, PluginMessagingIdentity identity) {
+    private GroupLeaveService.Outcome lockSiteAccount(String who, Long owner, PluginMessagingIdentity identity) {
         var result = websiteBinding.lockAllRoles(owner);
         var removed = bindings.unbindIdentity(identity.identity(), identity.protocol(), identity.connectionId(),
                 identity.groupOpenid(), uuid -> {
@@ -691,6 +783,7 @@ public class QqBotService {
         }
         noticeKept(who, bindings.lastRevokeFailures().stream()
                 .filter(record -> !result.failedUuids().contains(BindingService.canonicalUuid(record.playerUuid()))).toList());
+        return new GroupLeaveService.Outcome(result.failed().isEmpty() ? "locked" : "partial", result.locked());
     }
 
     /** 没有对应的官网账号：不停用任何人。只解除不属于官网角色的旧绑定；属于官网角色的绑定保留，交给管理员。 */
@@ -774,11 +867,8 @@ public class QqBotService {
                                   String groupId, PluginMessagingIdentity identity) {
 		if (content == null || content.isBlank()) return null;
 		String code = content.trim();
-		if (code.matches("\\d{6}")) {
-			if ("group".equals(scope) && groupId != null && !groupId.isBlank()) {
-				var group = settings.group(groupId);
-				if (!group.enabled() || !group.bindEnabled()) return Result.text("该群不提供账号绑定服务，请到账号服务群发送验证码。");
-			}
+		// 群里的官网码由 QqLinkService 处理（须在官网确认）；这里只保留私聊的后台绑定码。
+		if (code.matches("\\d{6}") && !"group".equals(scope)) {
 			if (users == null || siteCodes == null || identity == null || openid == null || openid.isBlank()) {
 				return Result.text("站点身份绑定服务暂不可用，请稍后重试。");
 			}
