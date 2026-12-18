@@ -664,7 +664,7 @@ public class QqBotService {
     /** 退群：只登记并开始等待，10 分钟后由 {@link GroupLeaveService} 回调 {@link #settle}。 */
     private void handleMemberLeave(PluginEvent event) {
         var identity = groupIdentity(event);
-        if (identity == null || leaves == null) return;
+        if (identity == null || leaves == null || operatorInsteadOfMember(event)) return;
         long at = timeOf(event);
         if (links != null) links.left(identity, at);
         if (BindSettings.LEAVE_OFF.equals(settings.bindSettings().groupLeaveMode())) return;
@@ -699,6 +699,12 @@ public class QqBotService {
         if (settings.configuredGroup(groupIdOf(event)).filter(group -> group.enabled()).isEmpty()) return null;
         var identity = identityOf(event);
         return WebsiteGameBinding.usable(identity) ? identity : null;
+    }
+
+    /** 官方事件没有给出 member_openid 时，宿主会拿操作者（踢人的管理员）顶替；不能把他当成退群的人。 */
+    private static boolean operatorInsteadOfMember(PluginEvent event) {
+        return event.nativeData() instanceof Map<?, ?> data && data.get("native") instanceof Map<?, ?> raw
+                && text(raw.get("member_openid"), "").isBlank() && !text(raw.get("op_member_openid"), "").isBlank();
     }
 
     private String groupLabel(String groupId) {

@@ -221,6 +221,17 @@ class GroupLinkFlowTest extends GroupLeaveFixture {
     }
 
     @Test
+    void adminWhoKickedSomeoneIsNotTreatedAsTheLeaver() {
+        bot.onEvent(new PluginEvent(String.valueOf(clock.now / 1000), "group_member_decrease", "milky", "member-a", "group-1", null, null, null,
+                Map.of("protocol", "official", "appId", "app", "identityType", "member_openid", "groupOpenid", "group-1"), "group_member_decrease",
+                Map.of("group_id", "group-1", "user_id", "member-a", "native", Map.of("group_openid", "group-1", "op_member_openid", "member-a")),
+                "conn-1", "bot-1", "event-1"));
+        expire();
+        assertTrue(locked.isEmpty());
+        assertTrue(links.linked(42L));
+    }
+
+    @Test
     void nothingHappensBeforeTenMinutes() {
         bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
         clock.advance(GroupLeaveService.WAIT - 1);
