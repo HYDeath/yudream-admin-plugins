@@ -491,7 +491,7 @@ public class QqBotService {
             }
             return Result.empty();
         }
-        // 群里带 4 位数字的绑定类消息：不是有效的官网码（已先行匹配）也不是待兑换的游戏码时，不回应。
+        // 群里带 6 位数字的绑定类消息：不是有效的官网码（已先行匹配）也不是待兑换的游戏码时，不回应。
         if ("group".equals(scope) && (CommandSettings.ACTION_SITE_BIND.equals(match.action()) || CommandSettings.ACTION_BIND.equals(match.action()))
                 && !match.args().startsWith("玩家 ") && !QqLinkService.candidates(match.args()).isEmpty()
                 && (bridge == null || bridge.pendingCode(match.args().trim()).isEmpty())) {

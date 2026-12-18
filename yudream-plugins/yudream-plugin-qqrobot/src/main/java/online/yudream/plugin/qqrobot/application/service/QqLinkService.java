@@ -24,11 +24,11 @@ import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
- * 官网账号与 QQ 群成员身份的关联：官网给每个账号一个 4 位验证码，玩家填进入群申请（{@link #admit}），
+ * 官网账号与 QQ 群成员身份的关联：官网给每个账号一个 6 位验证码，玩家填进入群申请（{@link #admit}），
  * 或在已配置的群里 @ 机器人 / 带「绑定」发出（{@link #onGroupMessage}），填对即关联，不再需要回官网确认。
  *
  * <p>验证码落库、重启后仍有效，用过或玩家换码即作废，{@link #CODE_IDLE} 内没有在官网看过也作废；不写日志、不进回复。
- * 4 位数容易猜，所以按成员和按群限制错误次数；填对后的 {@link #UNDO_TTL} 内玩家可在官网解除这条关联，
+ * 6 位数仍可能被连续猜测，所以按成员和按群限制错误次数；填对后的 {@link #UNDO_TTL} 内玩家可在官网解除这条关联，
  * 这段时间关联只记在本插件（{@code hostPending}），到期才写进宿主的身份表 —— 宿主没有解除接口。</p>
  */
 public final class QqLinkService {
@@ -46,9 +46,9 @@ public final class QqLinkService {
     static final long MISS_WINDOW = 24 * 3600_000L;
     /** 提及标签、网址里的数字不算玩家输入的验证码。 */
     private static final Pattern NOISE = Pattern.compile("<[^<>]{1,300}>|https?://\\S+");
-    /** 独立的 4 位数字：两侧不能再有数字 / 英文字母 / 下划线，也不能是用 - 或 . 连起来的更长号码。 */
+    /** 独立的 6 位数字：两侧不能再有数字 / 英文字母 / 下划线，也不能是用 - 或 . 连起来的更长号码。 */
     private static final Pattern CODE = Pattern.compile(
-            "(?<![\\p{Nd}A-Za-z_@])(?<![\\p{Nd}][-.:/])[0-9]{4}(?![\\p{Nd}A-Za-z_])(?![-.:/]\\p{Nd})");
+            "(?<![\\p{Nd}A-Za-z_@])(?<![\\p{Nd}][-.:/])[0-9]{6}(?![\\p{Nd}A-Za-z_])(?![-.:/]\\p{Nd})");
     /** 群消息去掉验证码后只能剩这些字，避免把「绑定要 1500 块」当成验证码。 */
     private static final Pattern FILLER = Pattern.compile("@\\S+|站点|绑定|官网|入群|关联|账号|验证码|我的|你好|谢谢|是|码|[\\s\\p{P}\\p{S}]");
 
@@ -105,7 +105,8 @@ public final class QqLinkService {
             for (var row : rows) {
                 long owner = number(row.get("owner"));
                 String value = string(row.get("code"));
-                if (owner > 0 && value.matches("[0-9]{4}")) {
+                // 旧版发过 4 位码：不再认，玩家下次打开页面会拿到 6 位码
+                if (owner > 0 && value.matches("[0-9]{6}")) {
                     codes.put(owner, new Code(value, number(row.get("createdAt")), number(row.get("seenAt"))));
                 }
             }
@@ -113,7 +114,7 @@ public final class QqLinkService {
         }
     }
 
-    /** 正在使用的游戏绑定码也可能是 4 位：发码时避开，群里收到时让游戏绑定处理。 */
+    /** 正在使用的游戏绑定码也可能是 6 位：发码时避开，群里收到时让游戏绑定处理。 */
     public void attachReserved(Predicate<String> reserved) {
         this.reserved = reserved;
     }
@@ -125,7 +126,7 @@ public final class QqLinkService {
 
     private static java.util.function.Supplier<String> randomDigits() {
         SecureRandom random = new SecureRandom();
-        return () -> String.format("%04d", random.nextInt(10_000));
+        return () -> String.format("%06d", random.nextInt(1_000_000));
     }
 
     // ---------- 官网 ----------
@@ -243,7 +244,7 @@ public final class QqLinkService {
 
     private static final String TAKEN = "这个 QQ 在本群已关联其他官网账号，不能重复关联。如需更换请联系管理员。";
     private static final String OTHER_QQ = "这个官网账号在本群已关联另一个 QQ，不能重复关联。如需更换请联系管理员。";
-    private static final String WRONG = "验证码不对或已失效，请到官网查看你的 4 位验证码。";
+    private static final String WRONG = "验证码不对或已失效，请到官网查看你的 6 位验证码。";
 
     /**
      * 处理一条群消息，返回要回的话；不是在提交验证码，或错误次数过多时返回空。返回值与日志都不含验证码。
@@ -389,9 +390,9 @@ public final class QqLinkService {
     public enum JoinOutcome { APPROVE, REJECT, IGNORED }
     public record JoinDecision(JoinOutcome outcome, String reason) { }
 
-    static final String JOIN_NO_CODE = "请先在官网通过审核，再把官网的4位验证码填进入群申请";
-    static final String JOIN_ONE_CODE = "入群申请里只填官网的4位验证码，不要写其他数字";
-    static final String JOIN_WRONG_CODE = "验证码不对或已失效，请到官网查看你的4位验证码";
+    static final String JOIN_NO_CODE = "请先在官网通过审核，再把官网的6位验证码填进入群申请";
+    static final String JOIN_ONE_CODE = "入群申请里只填官网的6位验证码，不要写其他数字";
+    static final String JOIN_WRONG_CODE = "验证码不对或已失效，请到官网查看你的6位验证码";
     static final String JOIN_BLOCKED = "验证码错误次数过多，请明天再申请或联系管理员";
     static final String JOIN_PAUSED = "验证码核对暂停，请稍后再申请或联系管理员";
     static final String JOIN_TAKEN = "这个QQ已关联其他官网账号，请联系管理员";
@@ -452,9 +453,9 @@ public final class QqLinkService {
         save(identity, member);
     }
 
-    /** 文字里出现的独立 4 位数字（最多 5 个）；全角数字按半角处理。 */
+    /** 文字里出现的独立 6 位数字（最多 5 个）；全角数字按半角处理。 */
     static List<String> candidates(String content) {
-        if (content == null || content.length() < 4) return List.of();
+        if (content == null || content.length() < 6) return List.of();
         String text = NOISE.matcher(Normalizer.normalize(content, Normalizer.Form.NFKC)).replaceAll(" ");
         var found = new LinkedHashSet<String>();
         var matcher = CODE.matcher(text);
@@ -462,11 +463,11 @@ public final class QqLinkService {
         return List.copyOf(found);
     }
 
-    /** 平时容易撞上或顺手就能试的数字不发：同一个数字、连号、两两重复、年份。 */
+    /** 平时容易撞上或顺手就能试的数字不发：同一个数字、连号、重复的组合、年月。 */
     static boolean guessable(String code) {
-        if (!code.matches("[0-9]{4}") || code.chars().distinct().count() == 1) return true;
+        if (!code.matches("[0-9]{6}") || code.chars().distinct().count() == 1) return true;
         if ("01234567890".contains(code) || "09876543210".contains(code)) return true;
-        return code.matches("(\\d)\\1(\\d)\\2|(\\d\\d)\\3|(19|20)[0-9]{2}");
+        return code.matches("(\\d)\\1(\\d)\\2(\\d)\\3|(\\d\\d)\\4\\4|(\\d{3})\\5|(19|20)[0-9]{2}(0[1-9]|1[0-2])");
     }
 
     private static String groupKey(PluginMessagingIdentity identity) {

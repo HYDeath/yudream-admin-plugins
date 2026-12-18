@@ -26,7 +26,7 @@ public class BindCodeService {
 
     private java.util.function.Predicate<String> reserved = code -> false;
 
-    /** 官网验证码也是 4 位数字，生成时避开正在使用的。 */
+    /** 官网验证码是 6 位数字，游戏码也可能设成 6 位，生成时避开正在使用的。 */
     public void attachReserved(java.util.function.Predicate<String> reserved) {
         this.reserved = reserved;
     }

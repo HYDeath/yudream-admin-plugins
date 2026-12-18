@@ -149,7 +149,7 @@ abstract class GroupLeaveFixture {
         links = new QqLinkService(store, online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.accounts(users),
                 online.yudream.plugin.qqrobot.bootstrap.QqRobotPluginTestAccess.groups(settings),
                 owner -> GroupEntryGate.accountRefusal(standing.getOrDefault(owner, "APPROVED")), clock,
-                () -> digits.isEmpty() ? "6048" : digits.poll());
+                () -> digits.isEmpty() ? "604817" : digits.poll());
         leaves = service.groupLeaves(store, clock);
         service.attachGroupLink(links, leaves, null);
         leaves.resume();

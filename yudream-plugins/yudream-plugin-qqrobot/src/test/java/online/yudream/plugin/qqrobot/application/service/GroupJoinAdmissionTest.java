@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /** 入群申请核对与「在群内才能进服」。合成账号：42 = member-a（已关联），77 / 88 = 未关联。 */
 class GroupJoinAdmissionTest extends GroupLeaveFixture {
-    static final String CODE = "6048";
+    static final String CODE = "604817";
 
     static PluginMessagingIdentity who(String member, String group) {
         return new PluginMessagingIdentity("official", "member_openid", member, "app", group, "conn-1");
@@ -84,9 +84,9 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     void everyoneElseIsRejectedWithAReason() {
         assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c").reason());
         assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c", "朋友推荐来的").reason());
-        assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", "7301").reason());
+        assertEquals(QqLinkService.JOIN_WRONG_CODE, apply("member-c", "730158").reason());
         assertEquals(QqLinkService.JOIN_NO_CODE, apply("member-c", "QQ 1604899").reason(), "不从长号码里截取");
-        assertEquals(QqLinkService.JOIN_ONE_CODE, apply("member-c", CODE + " 7301 8153").reason(), "一次申请只核对一个码");
+        assertEquals(QqLinkService.JOIN_ONE_CODE, apply("member-c", CODE + " 730158 815326").reason(), "一次申请只核对一个码");
         for (String state : List.of("NOT_APPROVED", "RESTRICTED", "DISABLED")) {
             standing.put(77L, "APPROVED");
             links.issue(77L, false);
@@ -142,7 +142,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     @Test
     void guessingIsLimitedPerApplicantEvenWithTheRightCode() {
         links.issue(77L, false);
-        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) apply("member-x", "730" + index);
+        for (int index = 0; index < QqLinkService.MAX_MISSES; index++) apply("member-x", "73015" + index);
         assertEquals(QqLinkService.JOIN_BLOCKED, apply("member-x", CODE).reason());
         assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).outcome(), "不影响其他人");
         // 群消息与入群申请共用一个计数
@@ -174,7 +174,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     @Test
     void groupWidePauseStopsRotatingAccountsButNotReturningPlayers() {
         links.issue(77L, false);
-        for (int index = 0; index < QqLinkService.GROUP_MAX_MISSES; index++) apply("sock-" + index, "7301");
+        for (int index = 0; index < QqLinkService.GROUP_MAX_MISSES; index++) apply("sock-" + index, "730158");
         assertEquals(QqLinkService.JOIN_PAUSED, apply("member-b", CODE).reason());
         assertEquals(JoinOutcome.APPROVE, apply("member-a").outcome(), "已关联的玩家不受影响");
         assertEquals(Boolean.TRUE, ((Map<?, ?>) ((List<?>) links.guard().get("groups")).getFirst()).get("paused"));
@@ -185,7 +185,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     @Test
     void birthYearInAnotherAnswerDoesNotGetInTheWay() {
         links.issue(77L, false);
-        assertEquals(JoinOutcome.APPROVE, apply("member-b", "2005", "验证码" + CODE).outcome());
+        assertEquals(JoinOutcome.APPROVE, apply("member-b", "200508", "验证码" + CODE).outcome());
     }
 
     @Test
@@ -213,7 +213,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     @Test
     void usedCodeIsRemovedEverywhere() {
         links.issue(77L, false);
-        apply("member-c", "7301");
+        apply("member-c", "730158");
         apply("member-b", CODE);
         assertFalse(docs.toString().contains("code=" + CODE));
     }
