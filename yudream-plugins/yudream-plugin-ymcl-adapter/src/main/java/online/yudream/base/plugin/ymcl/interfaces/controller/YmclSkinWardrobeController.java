@@ -95,7 +95,49 @@ public class YmclSkinWardrobeController {
         }
     }
 
-    // GET /v1/skins/library?page&limit — 公共皮肤库（公开 + 自有纹理）
+    /** 能力清单的 skins 节点（可选功能声明）。 */
+    public Map<String, Object> capabilityNode() {
+        try {
+            return YmclSkinWardrobeHandlers.capabilityNode(context);
+        } catch (LinkageError error) {
+            return Map.of();
+        }
+    }
+
+    // GET /v1/skins/uploads — 我上传的材质
+    @PluginHttpEndpoint(method = "GET", path = "/v1/skins/uploads",
+            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+    public PluginHttpResponse uploads(PluginHttpRequest request) {
+        try {
+            return YmclSkinWardrobeHandlers.uploads(context, request, capabilities);
+        } catch (LinkageError error) {
+            return unavailable();
+        }
+    }
+
+    // PATCH /v1/skins/uploads/{hash} — 改名 / 改公开（只限自己的上传）
+    @PluginHttpEndpoint(method = "PATCH", path = "/v1/skins/uploads/{hash}",
+            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+    public PluginHttpResponse updateUpload(PluginHttpRequest request) {
+        try {
+            return YmclSkinWardrobeHandlers.updateUpload(context, request, capabilities);
+        } catch (LinkageError error) {
+            return unavailable();
+        }
+    }
+
+    // DELETE /v1/skins/uploads/{hash} — 删除自己的上传
+    @PluginHttpEndpoint(method = "DELETE", path = "/v1/skins/uploads/{hash}",
+            permission = YmclAdapterPlugin.VIEW_PERMISSION)
+    public PluginHttpResponse deleteUpload(PluginHttpRequest request) {
+        try {
+            return YmclSkinWardrobeHandlers.deleteUpload(context, request);
+        } catch (LinkageError error) {
+            return unavailable();
+        }
+    }
+
+    // GET /v1/skins/library?page&limit&q&type&sort — 公共皮肤库
     @PluginHttpEndpoint(method = "GET", path = "/v1/skins/library",
             permission = YmclAdapterPlugin.VIEW_PERMISSION)
     public PluginHttpResponse library(PluginHttpRequest request) {

@@ -24,6 +24,11 @@ public class YuDreamSkinRepository {
     private static final String USERS = "users";
     private static final String PLAYERS = "players";
     private static final String TEXTURES = "textures";
+    /**
+     * 同一文件的其他上传者（主键 = 用户 + ":" + 材质哈希）。textures 里每个文件一条主记录，归第一个上传者；
+     * 后来上传相同文件的人在这里各有自己的名称、类型、手臂和公开设置。
+     */
+    private static final String TEXTURE_UPLOADS = "texture_uploads";
     private static final String CLOSET = "closet";
     private static final String OPTIONS = "options";
     private static final String PREFS = "skin_prefs";
@@ -150,6 +155,54 @@ public class YuDreamSkinRepository {
         }
     }
 
+    /** 其他上传者的记录：文件字段取自主记录。 */
+    public Optional<SkinTexture> findExtraUpload(String userId, String hash) {
+        return documents.findById(TEXTURE_UPLOADS, closetId(userId, hash)).map(this::toExtraUpload);
+    }
+
+    public List<SkinTexture> findExtraUploads(String hash) {
+        return findAllByField(TEXTURE_UPLOADS, "textureHash", hash).stream().map(this::toExtraUpload).toList();
+    }
+
+    public List<SkinTexture> listExtraUploads() {
+        List<SkinTexture> result = new java.util.ArrayList<>();
+        for (int page = 1; ; page++) {
+            List<Map<String, Object>> batch = documents.findAll(TEXTURE_UPLOADS, page, SCAN_PAGE_SIZE);
+            batch.stream().map(this::toExtraUpload).forEach(result::add);
+            if (batch.size() < SCAN_PAGE_SIZE) {
+                return result;
+            }
+        }
+    }
+
+    public SkinTexture saveExtraUpload(SkinTexture upload) {
+        Map<String, Object> document = textureDocument(upload);
+        document.put("textureHash", upload.hash());
+        SkinTexture saved = toExtraUpload(documents.save(TEXTURE_UPLOADS, closetId(upload.uploaderId(), upload.hash()), document));
+        try {
+            textureSaved.accept(saved);
+        } catch (RuntimeException ignored) {
+            // 通知失败不影响材质保存
+        }
+        return saved;
+    }
+
+    public void deleteExtraUpload(String userId, String hash) {
+        documents.delete(TEXTURE_UPLOADS, closetId(userId, hash));
+    }
+
+    private SkinTexture toExtraUpload(Map<String, Object> document) {
+        Map<String, Object> view = new LinkedHashMap<>(document);
+        view.put("id", document.get("textureHash"));
+        return toTexture(view);
+    }
+
+    /** 有正版档案正在引用这个文件（正版皮肤 / 披风同步结果）。 */
+    public boolean usedByOfficialTextures(String hash) {
+        return !documents.findByField(OFFICIAL_TEXTURES, "skinHash", hash, 1, 1).isEmpty()
+                || !documents.findByField(OFFICIAL_TEXTURES, "capeHash", hash, 1, 1).isEmpty();
+    }
+
     public long textureCount() {
         return documents.count(TEXTURES);
     }
@@ -166,7 +219,12 @@ public class YuDreamSkinRepository {
     }
 
     public SkinClosetItem saveClosetItem(String userId, String textureHash, String itemName) {
-        return saveClosetItem(new SkinClosetItem(closetId(userId, textureHash), userId, textureHash, itemName, System.currentTimeMillis()));
+        return saveClosetItem(userId, textureHash, itemName, null, null);
+    }
+
+    public SkinClosetItem saveClosetItem(String userId, String textureHash, String itemName, String type, String model) {
+        return saveClosetItem(new SkinClosetItem(closetId(userId, textureHash), userId, textureHash, itemName,
+                System.currentTimeMillis(), type, model));
     }
 
     public SkinClosetItem saveClosetItem(SkinClosetItem item) {
@@ -175,6 +233,10 @@ public class YuDreamSkinRepository {
         document.put("textureHash", item.textureHash());
         document.put("itemName", item.itemName());
         document.put("createdAt", item.createdAt());
+        if (item.type() != null) {
+            document.put("type", item.type());
+            document.put("model", item.model());
+        }
         return toClosetItem(documents.save(CLOSET, item.id(), document));
     }
 
@@ -433,7 +495,9 @@ public class YuDreamSkinRepository {
                 string(document, "userId"),
                 string(document, "textureHash"),
                 string(document, "itemName"),
-                number(document, "createdAt")
+                number(document, "createdAt"),
+                string(document, "type"),
+                string(document, "model")
         );
     }
 

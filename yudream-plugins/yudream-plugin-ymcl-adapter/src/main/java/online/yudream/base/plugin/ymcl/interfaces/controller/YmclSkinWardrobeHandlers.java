@@ -120,8 +120,8 @@ final class YmclSkinWardrobeHandlers {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("profile", profileNode(profile));
         body.put("equipped", equippedNode(origin, items, profile));
-        body.put("skins", closetNodes(origin, skin.get(), items, false));
-        body.put("capes", closetNodes(origin, skin.get(), items, true));
+        body.put("skins", closetNodes(origin, skin.get(), owner, items, false));
+        body.put("capes", closetNodes(origin, skin.get(), owner, items, true));
         return PluginHttpResponse.rawJson(200, body);
     }
 
@@ -149,27 +149,27 @@ final class YmclSkinWardrobeHandlers {
         } catch (Exception error) {
             return badRequest(400, "invalid_body", "Request body must be JSON");
         }
+        List<PluginSkinClosetItem> items = skin.get().findClosetByOwner(owner);
+        // 没给的字段、以及与正在穿的相同的 id 都表示这一件不变：不检查是否在衣柜里，也不改动它
+        // （正在穿的可能是正版皮肤，或已从衣柜移除的材质，衣柜端点给的是 hash:… 形式的 id）。
         String skinId = textOrNull(body.get("skin_id"));
         String capeId = textOrNull(body.get("cape_id"));
-        List<PluginSkinClosetItem> items = skin.get().findClosetByOwner(owner);
-        String skinHash = resolveItemHash(items, skinId);
-        String capeHash = resolveItemHash(items, capeId);
-        if (skinId != null && skinHash == null) {
-            return badRequest(400, "unknown_skin", "skin_id is not in this wardrobe");
+        boolean changeSkin = body.containsKey("skin_id") && !isWorn(items, skinId, profile.skin());
+        boolean changeCape = body.containsKey("cape_id") && !isWorn(items, capeId, profile.cape());
+        String skinHash = changeSkin ? resolveItemHash(items, skinId, false) : null;
+        String capeHash = changeCape ? resolveItemHash(items, capeId, true) : null;
+        if (changeSkin && skinId != null && skinHash == null) {
+            return badRequest(400, "unknown_skin", "衣柜里没有这件皮肤，请刷新后再试");
         }
-        if (capeId != null && capeHash == null) {
-            return badRequest(400, "unknown_cape", "cape_id is not in this wardrobe");
+        if (changeCape && capeId != null && capeHash == null) {
+            return badRequest(400, "unknown_cape", "衣柜里没有这件披风，请刷新后再试");
         }
         try {
-            if (skinHash != null) {
-                skin.get().setProfileTexture(profile.uuid(), "skin", skinHash);
-            } else {
-                skin.get().clearProfileTexture(profile.uuid(), "skin");
+            if (changeSkin) {
+                wear(skin.get(), profile, "skin", skinHash);
             }
-            if (capeHash != null) {
-                skin.get().setProfileTexture(profile.uuid(), "cape", capeHash);
-            } else {
-                skin.get().clearProfileTexture(profile.uuid(), "cape");
+            if (changeCape) {
+                wear(skin.get(), profile, "cape", capeHash);
             }
         } catch (IllegalArgumentException error) {
             return badRequest(400, "invalid_request", String.valueOf(error.getMessage()));
@@ -209,13 +209,14 @@ final class YmclSkinWardrobeHandlers {
         String model = "slim".equalsIgnoreCase(textOrNull(body.get("model"))) ? "slim" : "classic";
         PluginSkinClosetItem item;
         try {
-            item = skin.get().uploadClosetSkin(String.valueOf(userId), name, model, data);
+            item = skin.get().uploadClosetSkin(String.valueOf(userId), name, model, data,
+                    Boolean.TRUE.equals(body.get("public")));
         } catch (IllegalArgumentException error) {
             return badRequest(400, "invalid_skin", String.valueOf(error.getMessage()));
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("skin", skinNode(origin(capabilities, request), item,
-                skin.get().findTextureByHash(item.textureHash()).orElse(null)));
+                skin.get().findTextureFor(String.valueOf(userId), item.textureHash()).orElse(null)));
         return PluginHttpResponse.rawJson(200, payload);
     }
 
@@ -245,18 +246,19 @@ final class YmclSkinWardrobeHandlers {
         String name = textOrNull(body.get("name"));
         PluginSkinClosetItem item;
         try {
-            item = skin.get().uploadClosetCape(String.valueOf(userId), name, data);
+            item = skin.get().uploadClosetCape(String.valueOf(userId), name, data,
+                    Boolean.TRUE.equals(body.get("public")));
         } catch (IllegalArgumentException error) {
             return badRequest(400, "invalid_cape", String.valueOf(error.getMessage()));
         }
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("cape", skinNode(origin(capabilities, request), item,
-                skin.get().findTextureByHash(item.textureHash()).orElse(null)));
+                skin.get().findTextureFor(String.valueOf(userId), item.textureHash()).orElse(null)));
         return PluginHttpResponse.rawJson(200, payload);
     }
 
     // ------------------------------------------------------------------
-    // GET /v1/skins/library?page&limit — 公共皮肤库（公开 + 自有纹理）
+    // GET /v1/skins/library?page&limit&q&type&sort — 公共皮肤库（只含公开上传，与官网一致）
     // ------------------------------------------------------------------
     static PluginHttpResponse library(PluginContext context, PluginHttpRequest request,
             YmclCapabilitiesController capabilities) {
@@ -268,29 +270,171 @@ final class YmclSkinWardrobeHandlers {
         if (userId == null) {
             return unauthorized();
         }
-        int page = positiveIntOrDefault(request.query().get("page"), 1);
+        int page = Math.min(positiveIntOrDefault(request.query().get("page"), 1), MAX_PAGE);
         int limit = Math.min(positiveIntOrDefault(request.query().get("limit"), 24), 48);
-        List<PluginSkinTexture> textures =
-                skin.get().findVisibleTextures(String.valueOf(userId), page, limit);
+        String type = first(request, "type").toLowerCase(Locale.ROOT);
+        if (!type.isEmpty() && !"all".equals(type) && !"skin".equals(type) && !"cape".equals(type)) {
+            return badRequest(400, "invalid_type", "type 只能是 skin 或 cape");
+        }
+        String sort = first(request, "sort").toLowerCase(Locale.ROOT);
+        if (!sort.isEmpty() && !"new".equals(sort) && !"hot".equals(sort)) {
+            return badRequest(400, "invalid_sort", "sort 只能是 new 或 hot");
+        }
+        Map<String, Object> result = skin.get().gallery(String.valueOf(userId), first(request, "q"),
+                type.isEmpty() ? "all" : type, sort.isEmpty() ? "new" : sort, page, limit);
         String origin = origin(capabilities, request);
         List<Map<String, Object>> items = new ArrayList<>();
-        for (PluginSkinTexture texture : textures) {
+        for (Object record : result.get("records") instanceof List<?> records ? records : List.of()) {
+            Map<?, ?> row = (Map<?, ?>) record;
             Map<String, Object> node = new LinkedHashMap<>();
-            String type = "cape".equalsIgnoreCase(textOrNull(texture.type())) ? "cape" : "skin";
-            node.put("id", texture.hash());
-            node.put("hash", texture.hash());
-            node.put("name", texture.name());
-            node.put("type", type);
-            node.put("variant", variantOf(texture.model()));
-            node.put("url", origin + TEXTURE_BASE_PATH + texture.hash());
+            node.put("id", row.get("hash"));
+            putTexture(node, origin, row);
+            node.put("public", true);
+            node.put("uploader", row.get("uploader"));
+            node.put("uses", row.get("uses"));
+            node.put("mine", Boolean.TRUE.equals(row.get("mine")));
             items.add(node);
         }
+        long total = result.get("total") instanceof Number number ? number.longValue() : 0;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("page", page);
-        // 满页即视为可能还有下一页（多取一条的代价大于偶尔多一次请求）。
-        body.put("has_more", textures.size() >= limit);
+        body.put("has_more", (long) page * limit < total);
         body.put("items", items);
         return PluginHttpResponse.rawJson(200, body);
+    }
+
+    // ------------------------------------------------------------------
+    // GET /v1/skins/uploads — 我上传的材质，最新在前
+    // PATCH /v1/skins/uploads/{hash} — 改名 / 改公开
+    // DELETE /v1/skins/uploads/{hash} — 删除（别人在用时改为下架）
+    // ------------------------------------------------------------------
+    static PluginHttpResponse uploads(PluginContext context, PluginHttpRequest request,
+            YmclCapabilitiesController capabilities) {
+        Optional<PluginSkinService> skin = skinService(context);
+        if (skin.isEmpty()) {
+            return unavailable();
+        }
+        Long userId = principalUserId(request);
+        if (userId == null) {
+            return unauthorized();
+        }
+        String origin = origin(capabilities, request);
+        return PluginHttpResponse.rawJson(200, Map.of("items", skin.get().myUploads(String.valueOf(userId)).stream()
+                .map(row -> uploadNode(origin, row)).toList()));
+    }
+
+    static PluginHttpResponse updateUpload(PluginContext context, PluginHttpRequest request,
+            YmclCapabilitiesController capabilities) {
+        Optional<PluginSkinService> skin = skinService(context);
+        if (skin.isEmpty()) {
+            return unavailable();
+        }
+        Long userId = principalUserId(request);
+        if (userId == null) {
+            return unauthorized();
+        }
+        String owner = String.valueOf(userId);
+        Map<String, Object> current = ownUpload(skin.get(), owner, PathSegments.segment(request.path(), 3));
+        if (current == null) {
+            return notOwnUpload();
+        }
+        Map<String, Object> body;
+        try {
+            body = readJson(request.body());
+        } catch (Exception error) {
+            return badRequest(400, "invalid_body", "请求体必须是 JSON，例如 {\"name\":\"新名字\",\"public\":true}");
+        }
+        // 没给的字段保持不变
+        Object name = body.containsKey("name") ? body.get("name") : current.get("name");
+        Object open = body.containsKey("public") ? body.get("public") : current.get("publicAccess");
+        if (!(name instanceof String text) || text.isBlank()) {
+            return badRequest(400, "invalid_name", "名称不能为空");
+        }
+        if (!(open instanceof Boolean publicAccess)) {
+            return badRequest(400, "invalid_body", "public 只能是 true 或 false");
+        }
+        try {
+            return PluginHttpResponse.rawJson(200, Map.of("texture", uploadNode(origin(capabilities, request),
+                    skin.get().updateMyUpload(owner, String.valueOf(current.get("hash")), text.trim(), publicAccess))));
+        } catch (IllegalArgumentException error) {
+            return badRequest(400, "invalid_name", String.valueOf(error.getMessage()));
+        }
+    }
+
+    static PluginHttpResponse deleteUpload(PluginContext context, PluginHttpRequest request) {
+        Optional<PluginSkinService> skin = skinService(context);
+        if (skin.isEmpty()) {
+            return unavailable();
+        }
+        Long userId = principalUserId(request);
+        if (userId == null) {
+            return unauthorized();
+        }
+        String owner = String.valueOf(userId);
+        Map<String, Object> current = ownUpload(skin.get(), owner, PathSegments.segment(request.path(), 3));
+        if (current == null) {
+            return notOwnUpload();
+        }
+        Map<String, Object> result;
+        try {
+            result = skin.get().deleteMyUpload(owner, String.valueOf(current.get("hash")));
+        } catch (IllegalArgumentException error) {
+            return notOwnUpload();
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("deleted", Boolean.TRUE.equals(result.get("deleted")));
+        body.put("unpublished", Boolean.TRUE.equals(result.get("unpublished")));
+        return PluginHttpResponse.rawJson(200, body);
+    }
+
+    /** 能力清单的 skins 节点；皮肤站版本较旧时为空，启动器按旧接口使用。 */
+    static Map<String, Object> capabilityNode(PluginContext context) {
+        Optional<PluginSkinService> skin = skinService(context);
+        if (skin.isEmpty()) {
+            return Map.of();
+        }
+        boolean publicUpload = skin.get().publicUploadEnabled();
+        Map<String, Object> node = new LinkedHashMap<>();
+        node.put("features", List.of("visibility", "uploads", "library_search"));
+        node.put("public_upload", publicUpload);
+        return node;
+    }
+
+    private static Map<String, Object> ownUpload(PluginSkinService skin, String owner, String hash) {
+        return skin.myUploads(owner).stream().filter(row -> hash != null && hash.equals(row.get("hash")))
+                .findFirst().orElse(null);
+    }
+
+    /** 不存在与不是自己的同一回答，不透露别人是否上传过该文件。 */
+    private static PluginHttpResponse notOwnUpload() {
+        return badRequest(404, "not_found", "你的上传里没有这个材质");
+    }
+
+    private static Map<String, Object> uploadNode(String origin, Map<String, Object> row) {
+        Map<String, Object> node = new LinkedHashMap<>();
+        putTexture(node, origin, row);
+        node.put("public", Boolean.TRUE.equals(row.get("publicAccess")));
+        node.put("uses", row.get("uses"));
+        // 宿主把 Long 写成 JSON 字符串，启动器按数字读取：用 BigInteger 保持数字
+        node.put("uploaded_at", row.get("uploadedAt") instanceof Number time
+                ? java.math.BigInteger.valueOf(time.longValue()) : null);
+        return node;
+    }
+
+    private static void putTexture(Map<String, Object> node, String origin, Map<?, ?> row) {
+        node.put("hash", row.get("hash"));
+        node.put("name", row.get("name"));
+        node.put("type", "cape".equalsIgnoreCase(textOrNull(row.get("type"))) ? "cape" : "skin");
+        node.put("variant", variantOf(textOrNull(row.get("model"))));
+        node.put("url", origin + TEXTURE_BASE_PATH + row.get("hash"));
+    }
+
+    /** 防止超大页码在分页计算时溢出。 */
+    private static final int MAX_PAGE = 1_000_000;
+
+    private static String first(PluginHttpRequest request, String key) {
+        List<String> values = request.query().get(key);
+        return values == null || values.isEmpty() || values.get(0) == null ? "" : values.get(0).trim();
     }
 
     // ------------------------------------------------------------------
@@ -326,7 +470,7 @@ final class YmclSkinWardrobeHandlers {
         String origin = origin(capabilities, request);
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("skin", skinNode(origin, item,
-                skin.get().findTextureByHash(item.textureHash()).orElse(null)));
+                skin.get().findTextureFor(String.valueOf(userId), item.textureHash()).orElse(null)));
         return PluginHttpResponse.rawJson(200, payload);
     }
 
@@ -397,7 +541,8 @@ final class YmclSkinWardrobeHandlers {
         }
         List<PluginSkinClosetItem> items = skin.get().findClosetByOwner(owner);
         PluginSkinClosetItem item = items.stream().filter(it -> itemId.equals(it.id())).findFirst().orElse(null);
-        PluginSkinTexture texture = item == null ? null : skin.get().findTextureByHash(item.textureHash()).orElse(null);
+        PluginSkinTexture texture = item == null ? null
+                : skin.get().findTextureFor(owner, item.textureHash()).orElse(null);
         boolean isCape = texture != null && "cape".equalsIgnoreCase(textOrNull(texture.type()));
         if (item == null || isCape != cape) {
             return badRequest(404, "not_found", cape ? "衣柜里没有这件披风" : "衣柜里没有这件皮肤");
@@ -525,13 +670,29 @@ final class YmclSkinWardrobeHandlers {
                 .orElse(null);
     }
 
-    /** 衣柜条目 id（userId:hash）→ 纹理 hash；null 透传（表示卸下）。 */
-    private static String resolveItemHash(List<PluginSkinClosetItem> items, String itemId) {
+    /** 请求的 id 就是正在显示的那件（都为 null = 本来就没穿）。 */
+    private static boolean isWorn(List<PluginSkinClosetItem> items, String itemId, PluginSkinTexture worn) {
+        if (itemId == null || worn == null) {
+            return itemId == null && worn == null;
+        }
+        return itemId.equals(itemIdForHash(items, worn.hash())) || itemId.equals("hash:" + worn.hash());
+    }
+
+    private static void wear(PluginSkinService skin, PluginSkinProfile profile, String type, String hash) {
+        if (hash != null) {
+            skin.setProfileTexture(profile.uuid(), type, hash);
+        } else {
+            skin.clearProfileTexture(profile.uuid(), type);
+        }
+    }
+
+    /** 衣柜条目 id（userId:hash）→ 同类材质的 hash；null 透传（表示卸下）。 */
+    private static String resolveItemHash(List<PluginSkinClosetItem> items, String itemId, boolean cape) {
         if (itemId == null) {
             return null;
         }
         return items.stream()
-                .filter(item -> itemId.equals(item.id()))
+                .filter(item -> itemId.equals(item.id()) && "cape".equalsIgnoreCase(item.textureType()) == cape)
                 .map(PluginSkinClosetItem::textureHash)
                 .findFirst()
                 .orElse(null);
@@ -566,10 +727,10 @@ final class YmclSkinWardrobeHandlers {
 
     /** 衣柜按 skin/cape 分流：逐条查纹理 type（"skin" | "cape"）。 */
     private static List<Map<String, Object>> closetNodes(String origin, PluginSkinService skin,
-            List<PluginSkinClosetItem> items, boolean capes) {
+            String owner, List<PluginSkinClosetItem> items, boolean capes) {
         List<Map<String, Object>> nodes = new ArrayList<>();
         for (PluginSkinClosetItem item : items) {
-            PluginSkinTexture texture = skin.findTextureByHash(item.textureHash()).orElse(null);
+            PluginSkinTexture texture = skin.findTextureFor(owner, item.textureHash()).orElse(null);
             boolean isCape = texture != null && "cape".equalsIgnoreCase(textOrNull(texture.type()));
             if (isCape != capes) {
                 continue;
@@ -590,6 +751,7 @@ final class YmclSkinWardrobeHandlers {
         node.put("variant", texture == null ? "UNKNOWN" : variantOf(texture.model()));
         node.put("url", origin + TEXTURE_BASE_PATH + hash);
         node.put("hash", hash);
+        node.put("public", texture != null && Boolean.TRUE.equals(texture.publicAccess()));
         return node;
     }
 

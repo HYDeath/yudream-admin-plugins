@@ -176,7 +176,7 @@ public class YuDreamSkinMigrationService {
                     uploaderId = "system";
                     warnings.add("材质上传者未匹配系统用户，按 system 导入 tid=" + tid + " uploader=" + uploaderUid);
                 }
-                repository.saveTexture(new SkinTexture(
+                SkinTexture imported = new SkinTexture(
                         hash,
                         stringValue(rs, "name", hash),
                         type.yggdrasilType(),
@@ -188,7 +188,14 @@ public class YuDreamSkinMigrationService {
                         objectKey,
                         tid,
                         millis(rs, "upload_at")
-                ));
+                );
+                // 同一文件已有别人的记录：各存各的，不覆盖
+                String importer = uploaderId;
+                if (repository.findTextureByHash(hash).filter(old -> !importer.equals(old.uploaderId())).isPresent()) {
+                    repository.saveExtraUpload(imported);
+                } else {
+                    repository.saveTexture(imported);
+                }
                 textureHashByTid.put(tid, hash);
                 count++;
             }

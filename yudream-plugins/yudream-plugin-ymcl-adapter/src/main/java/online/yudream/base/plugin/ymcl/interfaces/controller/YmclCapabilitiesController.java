@@ -34,6 +34,8 @@ public class YmclCapabilitiesController {
     private final Supplier<String> configuredOrigin;
     /** 皮肤站插件是否可用（懒求值），决定是否宣告 skins 能力（YAP §6.11）。 */
     private final Supplier<Boolean> skinFaceAvailable;
+    /** skins 节点（可选功能声明）；空 = 不声明。 */
+    private volatile Supplier<Map<String, Object>> skinsSection = Map::of;
     /** P2P 直连是否可用（mcpanel 已装且面板已开 P2P；懒求值），决定是否宣告 p2p 能力。 */
     private final Supplier<Boolean> p2pAvailable;
     /** 下载分发是否已配置（懒求值），决定是否宣告 download 能力。 */
@@ -54,6 +56,10 @@ public class YmclCapabilitiesController {
     @PluginHttpEndpoint(method = "GET", path = "/v1/capabilities", wrapResult = false)
     public PluginHttpResponse capabilities(PluginHttpRequest request) {
         return PluginHttpResponse.rawJson(200, buildCapabilities(resolveEffectiveOrigin(request)));
+    }
+
+    public void skinsSection(Supplier<Map<String, Object>> section) {
+        this.skinsSection = section;
     }
 
     /** 自报 origin：宿主配置的 APP_WEB_URL 优先（它就是站点地址），否则按代理头重构。 */
@@ -118,6 +124,17 @@ public class YmclCapabilitiesController {
         }
 
         Map<String, Object> payload = new LinkedHashMap<>();
+        if (capabilities.contains("skins")) {
+            Map<String, Object> skins;
+            try {
+                skins = skinsSection.get();
+            } catch (RuntimeException | LinkageError ignored) {
+                skins = Map.of();
+            }
+            if (!skins.isEmpty()) {
+                payload.put("skins", skins);
+            }
+        }
         if (payloadP2p) {
             payload.put("p2p", Map.of("session_url", origin + "/api/plugins/ymcl-adapter/v1/p2p/session"));
         }

@@ -211,7 +211,7 @@ import online.yudream.base.plugin.ymcl.interfaces.controller.YmclStatsController
 public class YmclAdapterPlugin implements YuDreamPlugin {
 
     public static final String CODE = "ymcl-adapter";
-	public static final String VERSION = "0.27.2";
+	public static final String VERSION = "0.28.0";
 
     public static final String VIEW_PERMISSION = "plugin:ymcl-adapter:view";
     public static final String PUBLISH_PERMISSION = "plugin:ymcl-adapter:publish";
@@ -318,7 +318,9 @@ public class YmclAdapterPlugin implements YuDreamPlugin {
         // YGLogin 免密进服：启动器拉起的游戏进程存活期间登记会话，关闭即失效
         context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclGameSessionController(
                 context, new online.yudream.base.plugin.ymcl.application.service.YmclGameSessionService(documents)));
-        context.registerHttpController(new YmclSkinWardrobeController(context, capabilitiesController));
+        var wardrobe = new YmclSkinWardrobeController(context, capabilitiesController);
+        capabilitiesController.skinsSection(wardrobe::capabilityNode);
+        context.registerHttpController(wardrobe);
         // 域模式微软正版登录：用 Minecraft access_token 查正版 UUID 对应的站点角色（只读、按 IP 限流、强制 IPv4）
         context.registerHttpController(new online.yudream.base.plugin.ymcl.interfaces.controller.YmclOfficialResolveController(
                 new online.yudream.base.plugin.ymcl.interfaces.controller.YmclMojangProfileClient(),

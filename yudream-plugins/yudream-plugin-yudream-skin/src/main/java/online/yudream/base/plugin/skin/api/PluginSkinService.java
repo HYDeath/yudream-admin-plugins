@@ -94,4 +94,52 @@ public interface PluginSkinService {
     default Optional<String> premiumUuid(String profileUuid) {
         return Optional.empty();
     }
+
+    // ---- 1.8.0：公开上传 / 我的上传 / 皮肤库搜索 ----
+
+    /** 站点是否允许玩家公开上传。 */
+    default boolean publicUploadEnabled() {
+        return false;
+    }
+
+    /** 同 {@link #uploadClosetSkin(String, String, String, String)}，并指定是否公开；站点不允许公开时存为私有。 */
+    default PluginSkinClosetItem uploadClosetSkin(String ownerId, String name, String model, String base64, boolean publicAccess) {
+        throw new UnsupportedOperationException("uploadClosetSkin(public)");
+    }
+
+    /** 同 {@link #uploadClosetCape(String, String, String)}，并指定是否公开；站点不允许公开时存为私有。 */
+    default PluginSkinClosetItem uploadClosetCape(String ownerId, String name, String base64, boolean publicAccess) {
+        throw new UnsupportedOperationException("uploadClosetCape(public)");
+    }
+
+    /**
+     * 某位玩家眼中的材质：自己上传的用自己的名称、类型、手臂和公开设置；收藏来的沿用收藏时的类型和手臂，
+     * publicAccess 表示它现在是否仍在公共皮肤库。
+     */
+    default Optional<PluginSkinTexture> findTextureFor(String ownerId, String hash) {
+        return findTextureByHash(hash);
+    }
+
+    /**
+     * 公共皮肤库（只含公开上传）：q 匹配名称 / 上传者角色名，type = skin | cape | all，sort = new | hot，size ≤ 48。
+     * 返回 {records:[{hash,name,type,model,uploadedAt,uploader,uses,mine}],total,page,size}。
+     */
+    default Map<String, Object> gallery(String viewerId, String q, String type, String sort, int page, int size) {
+        throw new UnsupportedOperationException("gallery");
+    }
+
+    /** 自己上传的材质，最新在前：[{hash,name,type,model,publicAccess,uploadedAt,size,uses}]。 */
+    default List<Map<String, Object>> myUploads(String ownerId) {
+        throw new UnsupportedOperationException("myUploads");
+    }
+
+    /** 修改自己上传的材质，返回 myUploads 的一行；不是自己的上传抛 {@link IllegalArgumentException}。 */
+    default Map<String, Object> updateMyUpload(String ownerId, String hash, String name, boolean publicAccess) {
+        throw new UnsupportedOperationException("updateMyUpload");
+    }
+
+    /** 删除自己上传的材质，返回 {deleted, unpublished}；不是自己的上传抛 {@link IllegalArgumentException}。 */
+    default Map<String, Object> deleteMyUpload(String ownerId, String hash) {
+        throw new UnsupportedOperationException("deleteMyUpload");
+    }
 }

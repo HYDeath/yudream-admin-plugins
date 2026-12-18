@@ -29,4 +29,15 @@ public record SkinTexture(
                 uploadedAt
         );
     }
+
+    /** 同一文件在衣柜里的类型 / 手臂样式视图。 */
+    public SkinTexture withAppearance(String type, String model) {
+        return new SkinTexture(hash, name, type, model, contentType, size, uploaderId, publicAccess, objectKey,
+                migratedTid, uploadedAt);
+    }
+
+    public SkinTexture withObjectKey(String objectKey) {
+        return new SkinTexture(hash, name, type, model, contentType, size, uploaderId, publicAccess, objectKey,
+                migratedTid, uploadedAt);
+    }
 }

@@ -76,7 +76,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
         if (signer == null || player == null || player.skinHash() == null) {
             return;
         }
-        repository.findTextureByHash(player.skinHash())
+        textureFor(player.ownerId(), player.skinHash())
                 .filter(texture -> "skin".equalsIgnoreCase(texture.type()))
                 .ifPresent(texture -> signer.enqueue(texture.hash(), texture.model(), priority));
     }
@@ -127,7 +127,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
             return view;
         }
         SkinTexture skin = player.skinHash() == null ? null
-                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+                : textureFor(player.ownerId(), player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
         if (skin == null) {
             view.put("source", "none");
             return view;
@@ -195,7 +195,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
         view.put("skinSource", premium == null ? null
                 : (libraryChosen ? SkinPreference.SOURCE_LIBRARY : SkinPreference.SOURCE_OFFICIAL));
         SkinTexture library = !libraryChosen || player.skinHash() == null ? null
-                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+                : textureFor(player.ownerId(), player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
         String source = null;
         if (library != null) {
             Map<String, Object> lib = new java.util.LinkedHashMap<>();
@@ -260,7 +260,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
             throw new IllegalStateException("游戏端签名材质未启用");
         }
         SkinTexture library = player.skinHash() == null ? null
-                : repository.findTextureByHash(player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
+                : textureFor(player.ownerId(), player.skinHash()).filter(t -> "skin".equalsIgnoreCase(t.type())).orElse(null);
         if (library == null) {
             throw new IllegalArgumentException("该角色没有使用皮肤库皮肤");
         }
@@ -593,10 +593,10 @@ public class YuDreamSkinAppService implements PluginSkinService {
         String skinHash = blankToNull(cmd.skinHash());
         String capeHash = blankToNull(cmd.capeHash());
         if (skinHash != null) {
-            requireSkinTexture(skinHash);
+            requireSkinTexture(player.ownerId(), skinHash);
         }
         if (capeHash != null) {
-            requireCapeTexture(capeHash);
+            requireCapeTexture(player.ownerId(), capeHash);
         }
         markLibraryIfSkinChanged(player, skinHash);
         return repository.savePlayer(player.withTextures(skinHash, capeHash));
@@ -680,10 +680,15 @@ public class YuDreamSkinAppService implements PluginSkinService {
         repository.deletePreference(player.uuid());
     }
 
+    /** 管理端列表：每个文件一条；任何一位上传者公开了它就显示为公开。 */
     public List<SkinTexture> listTextures(int page, int size) {
-        return repository.listTextures(page, size);
+        return repository.listTextures(page, size).stream()
+                .map(texture -> isPublic(texture) || !anyPublic(texture) ? texture
+                        : texture.withMetadata(texture.name(), true))
+                .toList();
     }
 
+    /** 该文件对此用户可见的记录：自己的上传优先，其次是公开的上传；每个文件至多一条。 */
     public List<SkinTexture> listVisibleTextures(String userId, boolean manage, int page, int size) {
         if (manage) {
             return listTextures(page, size);
@@ -691,17 +696,17 @@ public class YuDreamSkinAppService implements PluginSkinService {
         String owner = requireText(userId, "用户不能为空");
         int safePage = Math.max(page, 1);
         int safeSize = Math.max(size, 1);
-        int start = (safePage - 1) * safeSize;
+        long start = (safePage - 1L) * safeSize;
+        Map<String, List<SkinTexture>> extras = repository.listExtraUploads().stream()
+                .collect(java.util.stream.Collectors.groupingBy(SkinTexture::hash));
         List<SkinTexture> result = new java.util.ArrayList<>();
-        int visibleIndex = 0;
+        long visibleIndex = 0;
         int sourcePage = 1;
         while (true) {
             List<SkinTexture> batch = repository.listTextures(sourcePage, SCAN_PAGE_SIZE);
-            for (SkinTexture texture : batch) {
-                if (!visibleTo(texture, owner)) {
-                    continue;
-                }
-                if (visibleIndex++ < start) {
+            for (SkinTexture primary : batch) {
+                SkinTexture texture = pick(primary, extras.getOrDefault(primary.hash(), List.of()), owner).orElse(null);
+                if (texture == null || visibleIndex++ < start) {
                     continue;
                 }
                 result.add(texture);
@@ -716,20 +721,99 @@ public class YuDreamSkinAppService implements PluginSkinService {
         }
     }
 
+    // ---- 同一文件的多份上传记录 ----
+
+    /** 上传、改公开、删除、收进衣柜互斥：避免同一文件的并发操作互相覆盖，或刚被收藏的文件被删掉。 */
+    private final Object textureLock = new Object();
+
+    private static boolean isPublic(SkinTexture texture) {
+        return Boolean.TRUE.equals(texture.publicAccess());
+    }
+
+    private boolean anyPublic(SkinTexture primary) {
+        return isPublic(primary) || repository.findExtraUploads(primary.hash()).stream().anyMatch(YuDreamSkinAppService::isPublic);
+    }
+
+    /** 用户自己的上传记录。 */
+    private Optional<SkinTexture> ownUpload(String userId, String hash) {
+        if (!hasText(userId) || !hasText(hash)) {
+            return Optional.empty();
+        }
+        Optional<SkinTexture> primary = repository.findTextureByHash(hash);
+        return primary.isEmpty() || userId.equals(primary.get().uploaderId()) ? primary
+                : repository.findExtraUpload(userId, hash);
+    }
+
+    /** 自己的记录 → 最早的公开记录（主记录优先）。 */
+    private static Optional<SkinTexture> pick(SkinTexture primary, List<SkinTexture> extras, String userId) {
+        if (userId != null && userId.equals(primary.uploaderId())) {
+            return Optional.of(primary);
+        }
+        Optional<SkinTexture> own = extras.stream().filter(texture -> texture.uploaderId().equals(userId)).findFirst();
+        if (own.isPresent()) {
+            return own;
+        }
+        return isPublic(primary) ? Optional.of(primary)
+                : extras.stream().filter(YuDreamSkinAppService::isPublic).min(BY_UPLOAD_TIME);
+    }
+
+    private static final java.util.Comparator<SkinTexture> BY_UPLOAD_TIME = java.util.Comparator.comparing(
+            (SkinTexture texture) -> texture.uploadedAt() == null ? 0L : texture.uploadedAt());
+
+    /**
+     * 某位玩家眼中的材质：自己上传的用自己的名称、类型和手臂；从皮肤库收藏的沿用收藏时的类型和手臂；
+     * 都没有时用主记录。别人上传、修改同一文件不会改变这里的结果。
+     */
+    private Optional<SkinTexture> textureFor(String userId, String hash) {
+        if (!hasText(hash)) {
+            return Optional.empty();
+        }
+        Optional<SkinTexture> primary = repository.findTextureByHash(hash);
+        if (primary.isEmpty() || !hasText(userId) || userId.equals(primary.get().uploaderId())) {
+            return primary;
+        }
+        Optional<SkinTexture> own = repository.findExtraUpload(userId, hash);
+        if (own.isPresent()) {
+            return own;
+        }
+        return primary.map(texture -> repository.findClosetByUserAndTexture(userId, hash)
+                .filter(item -> hasText(item.type()))
+                .map(item -> texture.withAppearance(item.type(), item.model()))
+                .orElse(texture));
+    }
+
+    /** 主记录的类型 / 手臂要变时，先给没有记下外观的旧收藏补上当前值。 */
+    private void pinCollected(SkinTexture before, String userId, String type, String model) {
+        if (Objects.equals(before.type(), type) && Objects.equals(before.model(), model)) {
+            return;
+        }
+        repository.findClosetByTexture(before.hash()).stream()
+                .filter(item -> !hasText(item.type()) && !item.userId().equals(userId))
+                .forEach(item -> repository.saveClosetItem(item.withAppearance(before.type(), before.model())));
+    }
+
     public SkinTexture uploadTexture(TextureUploadCmd cmd, Long currentUserId) {
         String uploaderId = currentUserId == null ? "system" : String.valueOf(currentUserId);
-        return saveUploadedTexture(cmd, uploaderId);
+        SkinTexture texture = saveUploadedTexture(cmd, uploaderId);
+        galleryIndex = null;
+        return texture;
     }
 
     public SkinTexture uploadOwnTexture(TextureUploadCmd cmd, String ownerId, Long currentUserId) {
         String userId = requireText(ownerId, "用户不能为空");
         SkinTexture texture = saveUploadedTexture(cmd, userId);
-        repository.saveClosetItem(userId, texture.hash(), texture.name());
+        repository.saveClosetItem(userId, texture.hash(), texture.name(), texture.type(), texture.model());
         galleryIndex = null;
         return texture;
     }
 
     public void deleteTexture(String hash) {
+        synchronized (textureLock) {
+            removeTexture(hash);
+        }
+    }
+
+    private void removeTexture(String hash) {
         SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
         repository.findClosetByTexture(texture.hash()).forEach(item -> repository.deleteClosetItem(item.id()));
         allPlayers().stream()
@@ -738,89 +822,181 @@ public class YuDreamSkinAppService implements PluginSkinService {
                         texture.hash().equals(player.skinHash()) ? null : player.skinHash(),
                         texture.hash().equals(player.capeHash()) ? null : player.capeHash()
                 )));
+        repository.findExtraUploads(texture.hash()).forEach(item -> repository.deleteExtraUpload(item.uploaderId(), item.hash()));
         repository.deleteTexture(texture);
+        galleryIndex = null;
     }
 
     public SkinTexture updateOwnTexture(String hash, String ownerId, TextureUpdateCmd cmd) {
-        SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
+        requireTexture(requireText(hash, "材质不能为空"));
         String userId = requireText(ownerId, "用户不能为空");
-        if (!userId.equals(texture.uploaderId())) {
-            throw new IllegalArgumentException("只能修改自己上传的材质");
-        }
         String name = requireText(cmd.name(), "材质名称不能为空");
         if (name.length() > 40) {
             throw new IllegalArgumentException("材质名称最多 40 个字符");
         }
         boolean publicAccess = settings().publicUploadEnabled() && Boolean.TRUE.equals(cmd.publicAccess());
-        galleryIndex = null;
-        return repository.saveTexture(texture.withMetadata(name, publicAccess));
-    }
-
-    public SkinTexture updateTexture(String hash, TextureUpdateCmd cmd) {
-        SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
-        String name = requireText(cmd.name(), "材质名称不能为空");
-        return repository.saveTexture(texture.withMetadata(name, Boolean.TRUE.equals(cmd.publicAccess())));
+        synchronized (textureLock) {
+            SkinTexture own = ownUpload(userId, hash.trim())
+                    .orElseThrow(() -> new IllegalArgumentException("只能修改自己上传的材质"));
+            SkinTexture saved = saveUpload(own.withMetadata(name, publicAccess));
+            galleryIndex = null;
+            return saved;
+        }
     }
 
     /**
-     * 删除自己上传的材质。其他玩家已在使用（角色正在穿 / 已收进衣柜）时不删除文件，
-     * 改为下架（取消公开）并从本人衣柜与本人角色移除，避免他人角色突然变回默认皮肤。
+     * 管理端修改：名称只改主记录。设为私有时对所有上传者生效；设为公开时，只有原本没有人公开才会公开主记录，
+     * 避免管理员只改名字却把某位玩家的私有上传公开了。
+     */
+    public SkinTexture updateTexture(String hash, TextureUpdateCmd cmd) {
+        String name = requireText(cmd.name(), "材质名称不能为空");
+        boolean publicAccess = Boolean.TRUE.equals(cmd.publicAccess());
+        synchronized (textureLock) {
+            SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
+            List<SkinTexture> extras = repository.findExtraUploads(texture.hash());
+            boolean othersPublic = extras.stream().anyMatch(YuDreamSkinAppService::isPublic);
+            if (!publicAccess) {
+                extras.stream().filter(YuDreamSkinAppService::isPublic)
+                        .forEach(item -> repository.saveExtraUpload(item.withMetadata(item.name(), false)));
+            }
+            SkinTexture saved = repository.saveTexture(texture.withMetadata(name,
+                    publicAccess && (isPublic(texture) || !othersPublic)));
+            galleryIndex = null;
+            return publicAccess ? saved.withMetadata(name, true) : saved;
+        }
+    }
+
+    private SkinTexture saveUpload(SkinTexture upload) {
+        boolean primary = repository.findTextureByHash(upload.hash())
+                .filter(texture -> upload.uploaderId().equals(texture.uploaderId())).isPresent();
+        return primary ? repository.saveTexture(upload) : repository.saveExtraUpload(upload);
+    }
+
+    /**
+     * 删除自己上传的材质，只动自己的记录、衣柜和角色。
+     * 还有别人上传过同一文件时，文件与对方的记录都保留；只是有人在穿 / 收藏时，文件保留并改为下架（取消公开），
+     * 避免他人角色突然变回默认皮肤。
      */
     public Map<String, Object> deleteOwnTexture(String hash, String ownerId) {
-        SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
+        requireTexture(requireText(hash, "材质不能为空"));
         String userId = requireText(ownerId, "用户不能为空");
-        if (!userId.equals(texture.uploaderId())) {
-            throw new IllegalArgumentException("只能删除自己上传的材质");
-        }
-        galleryIndex = null;
-        long othersUsing = allPlayers().stream()
-                .filter(player -> !userId.equals(player.ownerId()))
-                .filter(player -> texture.hash().equals(player.skinHash()) || texture.hash().equals(player.capeHash()))
-                .count();
-        long othersCollected = repository.findClosetByTexture(texture.hash()).stream()
-                .filter(item -> !userId.equals(item.userId()))
-                .count();
-        Map<String, Object> result = new java.util.LinkedHashMap<>();
-        if (othersUsing == 0 && othersCollected == 0) {
-            deleteTexture(texture.hash());
-            result.put("deleted", true);
-            result.put("unpublished", false);
+        synchronized (textureLock) {
+            SkinTexture own = ownUpload(userId, hash.trim())
+                    .orElseThrow(() -> new IllegalArgumentException("只能删除自己上传的材质"));
+            galleryIndex = null;
+            SkinTexture primary = requireTexture(own.hash());
+            Map<String, Object> result = new java.util.LinkedHashMap<>();
+            if (!userId.equals(primary.uploaderId())) {
+                detachOwn(userId, own.hash());
+                repository.deleteExtraUpload(userId, own.hash());
+                result.put("deleted", true);
+                result.put("unpublished", false);
+                return result;
+            }
+            repository.deleteExtraUpload(userId, own.hash());
+            SkinTexture heir = repository.findExtraUploads(own.hash()).stream().min(BY_UPLOAD_TIME).orElse(null);
+            if (heir != null) {
+                // 主记录移交给下一位上传者，他的名称、类型、手臂和公开设置保持不变
+                pinCollected(primary, heir.uploaderId(), heir.type(), heir.model());
+                detachOwn(userId, own.hash());
+                repository.saveTexture(heir.withObjectKey(primary.objectKey()));
+                repository.deleteExtraUpload(heir.uploaderId(), heir.hash());
+                result.put("deleted", true);
+                result.put("unpublished", false);
+                return result;
+            }
+            long othersUsing = allPlayers().stream()
+                    .filter(player -> !userId.equals(player.ownerId()))
+                    .filter(player -> own.hash().equals(player.skinHash()) || own.hash().equals(player.capeHash()))
+                    .count();
+            long othersCollected = repository.findClosetByTexture(own.hash()).stream()
+                    .filter(item -> !userId.equals(item.userId()))
+                    .count();
+            if (othersUsing == 0 && othersCollected == 0) {
+                if (repository.usedByOfficialTextures(own.hash()) || defaultSkinHashes.containsValue(own.hash())) {
+                    // 正版皮肤同步或服务器默认皮肤也在用这个文件：只去掉上传者，文件留下
+                    detachOwn(userId, own.hash());
+                    repository.saveTexture(new SkinTexture(primary.hash(), OfficialTextureImporter.OFFICIAL_SKIN_PREFIX + "同步",
+                            primary.type(), primary.model(), primary.contentType(), primary.size(), null, false,
+                            primary.objectKey(), null, primary.uploadedAt()));
+                } else {
+                    deleteTexture(own.hash());
+                }
+                result.put("deleted", true);
+                result.put("unpublished", false);
+                return result;
+            }
+            repository.saveTexture(primary.withMetadata(primary.name(), false));
+            detachOwn(userId, own.hash());
+            result.put("deleted", false);
+            result.put("unpublished", true);
+            result.put("inUse", othersUsing + othersCollected);
             return result;
         }
-        repository.saveTexture(texture.withMetadata(texture.name(), false));
-        repository.findClosetByUserAndTexture(userId, texture.hash()).ifPresent(item -> repository.deleteClosetItem(item.id()));
+    }
+
+    /** 从本人衣柜与本人角色上移除。 */
+    private void detachOwn(String userId, String hash) {
+        repository.findClosetByUserAndTexture(userId, hash).ifPresent(item -> repository.deleteClosetItem(item.id()));
         repository.findPlayersByOwner(userId).stream()
-                .filter(player -> texture.hash().equals(player.skinHash()) || texture.hash().equals(player.capeHash()))
+                .filter(player -> hash.equals(player.skinHash()) || hash.equals(player.capeHash()))
                 .forEach(player -> repository.savePlayer(player.withTextures(
-                        texture.hash().equals(player.skinHash()) ? null : player.skinHash(),
-                        texture.hash().equals(player.capeHash()) ? null : player.capeHash())));
-        result.put("deleted", false);
-        result.put("unpublished", true);
-        result.put("inUse", othersUsing + othersCollected);
-        return result;
+                        hash.equals(player.skinHash()) ? null : player.skinHash(),
+                        hash.equals(player.capeHash()) ? null : player.capeHash())));
     }
 
     private SkinTexture saveUploadedTexture(TextureUploadCmd cmd, String uploaderId) {
         SkinTextureType type = SkinTextureType.from(hasText(cmd.type()) ? cmd.type() : cmd.model());
         // 所有上传入口统一校验：≤200KB、PNG 文件头、可解码、皮肤 / 披风尺寸
         byte[] bytes = TextureImages.validate(cmd.base64(), "cape".equalsIgnoreCase(type.yggdrasilType()));
+        String userId = requireText(uploaderId, "用户不能为空");
         String hash = HashSupport.sha256(bytes);
         String contentType = "image/png";
-        String objectKey = repository.saveTextureFile(hash, bytes, contentType);
         boolean publicAccess = settings().publicUploadEnabled() && (cmd.publicAccess() == null || cmd.publicAccess());
-        return repository.saveTexture(new SkinTexture(
-                hash,
-                hasText(cmd.name()) ? cmd.name().trim() : hash,
-                type.yggdrasilType(),
-                type.model(),
-                contentType,
-                (long) bytes.length,
-                requireText(uploaderId, "用户不能为空"),
-                publicAccess,
-                objectKey,
-                null,
-                System.currentTimeMillis()
-        ));
+        synchronized (textureLock) {
+            SkinTexture primary = repository.findTextureByHash(hash).orElse(null);
+            // 内容寻址：文件已在就不重写，也不动别人的记录
+            boolean stored = primary != null && fileReadable(primary);
+            String objectKey = stored ? primary.objectKey() : repository.saveTextureFile(hash, bytes, contentType);
+            SkinTexture upload = new SkinTexture(
+                    hash,
+                    hasText(cmd.name()) ? cmd.name().trim() : hash,
+                    type.yggdrasilType(),
+                    type.model(),
+                    contentType,
+                    (long) bytes.length,
+                    userId,
+                    publicAccess,
+                    objectKey,
+                    null,
+                    System.currentTimeMillis()
+            );
+            if (primary == null) {
+                return repository.saveTexture(upload);
+            }
+            if (userId.equals(primary.uploaderId())) {
+                pinCollected(primary, userId, upload.type(), upload.model());
+                return repository.saveTexture(upload);
+            }
+            if (!stored) {
+                repository.saveTexture(primary.withObjectKey(objectKey));
+            }
+            return repository.saveExtraUpload(upload);
+        }
+    }
+
+    private boolean fileReadable(SkinTexture texture) {
+        try {
+            var file = repository.readTextureFile(texture).orElse(null);
+            if (file == null || file.inputStream() == null) {
+                return false;
+            }
+            try (var input = file.inputStream()) {
+                return input.read() >= 0;
+            }
+        } catch (Exception missing) {
+            return false;
+        }
     }
 
     public List<SkinClosetItem> listCloset(String userId, int page, int size) {
@@ -835,18 +1011,28 @@ public class YuDreamSkinAppService implements PluginSkinService {
     public SkinClosetItem saveClosetItem(ClosetItemSaveCmd cmd, Long currentUserId) {
         String userId = hasText(cmd.userId()) ? cmd.userId().trim() : currentUserId == null ? "system" : String.valueOf(currentUserId);
         String textureHash = requireText(cmd.textureHash(), "材质不能为空");
-        SkinTexture texture = requireTexture(textureHash);
-        return repository.saveClosetItem(userId, texture.hash(), hasText(cmd.itemName()) ? cmd.itemName().trim() : texture.name());
+        synchronized (textureLock) {
+            SkinTexture texture = visibleUpload(userId, textureHash).orElseGet(() -> requireTexture(textureHash));
+            return repository.saveClosetItem(userId, texture.hash(), hasText(cmd.itemName()) ? cmd.itemName().trim() : texture.name(),
+                    texture.type(), texture.model());
+        }
     }
 
     public SkinClosetItem saveOwnClosetItem(ClosetItemSaveCmd cmd, String ownerId, Long currentUserId) {
         String userId = requireText(ownerId, "用户不能为空");
         String textureHash = requireText(cmd.textureHash(), "材质不能为空");
-        SkinTexture texture = requireTexture(textureHash);
-        if (!Boolean.TRUE.equals(texture.publicAccess()) && !userId.equals(texture.uploaderId())) {
-            throw new IllegalArgumentException("只能收藏公开材质或自己上传的私有材质");
+        requireTexture(textureHash);
+        synchronized (textureLock) {
+            SkinTexture texture = visibleUpload(userId, textureHash)
+                    .orElseThrow(() -> new IllegalArgumentException("只能收藏公开材质或自己上传的私有材质"));
+            return saveClosetItem(new ClosetItemSaveCmd(userId, texture.hash(), cmd.itemName()), currentUserId);
         }
-        return saveClosetItem(new ClosetItemSaveCmd(userId, texture.hash(), cmd.itemName()), currentUserId);
+    }
+
+    /** 自己的上传或公开的上传；都不是时为空。 */
+    private Optional<SkinTexture> visibleUpload(String userId, String hash) {
+        return repository.findTextureByHash(hash)
+                .flatMap(primary -> pick(primary, repository.findExtraUploads(hash), userId));
     }
 
     public SkinClosetItem renameClosetItem(String id, RenameClosetItemCmd cmd) {
@@ -964,19 +1150,49 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     @Override
     public PluginSkinClosetItem uploadClosetSkin(String ownerId, String name, String model, String base64) {
-        String userId = requireText(ownerId, "用户不能为空");
-        // type 置空让 SkinTextureType.from 按 model（slim/classic）解析
-        SkinTexture texture = uploadOwnTexture(
-                new TextureUploadCmd(name, null, model, "image/png", base64, false), userId, null);
-        return new PluginSkinClosetItem(userId + ":" + texture.hash(), texture.hash(), texture.name(), System.currentTimeMillis(), texture.type());
+        return uploadClosetSkin(ownerId, name, model, base64, false);
     }
 
     @Override
     public PluginSkinClosetItem uploadClosetCape(String ownerId, String name, String base64) {
+        return uploadClosetCape(ownerId, name, base64, false);
+    }
+
+    @Override
+    public PluginSkinClosetItem uploadClosetSkin(String ownerId, String name, String model, String base64, boolean publicAccess) {
+        // type 置空让 SkinTextureType.from 按 model（slim/classic）解析
+        return uploadToCloset(ownerId, new TextureUploadCmd(name, null, model, "image/png", base64, publicAccess));
+    }
+
+    @Override
+    public PluginSkinClosetItem uploadClosetCape(String ownerId, String name, String base64, boolean publicAccess) {
+        return uploadToCloset(ownerId, new TextureUploadCmd(name, "cape", "default", "image/png", base64, publicAccess));
+    }
+
+    private PluginSkinClosetItem uploadToCloset(String ownerId, TextureUploadCmd cmd) {
         String userId = requireText(ownerId, "用户不能为空");
-        SkinTexture texture = uploadOwnTexture(
-                new TextureUploadCmd(name, "cape", "default", "image/png", base64, false), userId, null);
+        SkinTexture texture = uploadOwnTexture(cmd, userId, null);
         return new PluginSkinClosetItem(userId + ":" + texture.hash(), texture.hash(), texture.name(), System.currentTimeMillis(), texture.type());
+    }
+
+    @Override
+    public Optional<PluginSkinTexture> findTextureFor(String ownerId, String hash) {
+        return textureFor(ownerId, hash)
+                .map(texture -> isPublic(texture) || texture.uploaderId() != null && texture.uploaderId().equals(ownerId)
+                        ? texture : texture.withMetadata(texture.name(), anyPublic(texture)))
+                .map(this::toTexture);
+    }
+
+    @Override
+    public Map<String, Object> updateMyUpload(String ownerId, String hash, String name, boolean publicAccess) {
+        updateOwnTexture(hash, ownerId, new TextureUpdateCmd(name, publicAccess));
+        return myUploads(ownerId).stream().filter(row -> hash.trim().equals(row.get("hash"))).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("只能修改自己上传的材质"));
+    }
+
+    @Override
+    public Map<String, Object> deleteMyUpload(String ownerId, String hash) {
+        return deleteOwnTexture(hash, ownerId);
     }
 
     @Override
@@ -1055,7 +1271,8 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     /** 衣柜条目视图：textureType 按材质库实时派生（旧条目无类型字段也能正确区分披风/皮肤）。 */
     private PluginSkinClosetItem toClosetItemView(SkinClosetItem item) {
-        String textureType = repository.findTextureByHash(item.textureHash())
+        // 收藏时已记下类型；只有旧条目才需要查材质库
+        String textureType = hasText(item.type()) ? item.type() : textureFor(item.userId(), item.textureHash())
                 .map(SkinTexture::type)
                 .filter(type -> type != null && !type.isBlank())
                 .orElse("skin");
@@ -1078,7 +1295,8 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 .orElseThrow(() -> new SkinPlayerNotFoundException(uuid));
         boolean cape = "cape".equalsIgnoreCase(textureType);
         // authlib / Yggdrasil 绑定：材质类型必须与槽位一致（披风不能当皮肤，反之亦然）
-        SkinTexture texture = cape ? requireCapeTexture(textureHash) : requireSkinTexture(textureHash);
+        SkinTexture texture = cape ? requireCapeTexture(player.ownerId(), textureHash)
+                : requireSkinTexture(player.ownerId(), textureHash);
         if (cape) {
             repository.savePlayer(player.withTextures(player.skinHash(), texture.hash()));
             return;
@@ -1117,8 +1335,8 @@ public class YuDreamSkinAppService implements PluginSkinService {
 
     /** 生效外观。resolve=false 时只读缓存，不访问 Mojang。 */
     private Appearance appearance(SkinPlayer player, boolean resolve) {
-        PluginSkinTexture librarySkin = texture(player.skinHash(), null);
-        PluginSkinTexture libraryCape = texture(player.capeHash(), null);
+        PluginSkinTexture librarySkin = textureFor(player.ownerId(), player.skinHash()).map(this::toTexture).orElse(null);
+        PluginSkinTexture libraryCape = textureFor(player.ownerId(), player.capeHash()).map(this::toTexture).orElse(null);
         SkinPreference preference = repository.findPreference(player.uuid()).orElse(null);
         String premium = premiumUuidOf(player, preference);
         if (premium == null) {
@@ -1342,6 +1560,12 @@ public class YuDreamSkinAppService implements PluginSkinService {
             }
             page++;
         }
+        // 回滚到旧版再升级后，同一人可能既是主记录又有附加记录：以主记录为准
+        Map<String, String> owners = new java.util.HashMap<>();
+        textures.forEach(texture -> owners.put(texture.hash(), texture.uploaderId() == null ? "" : texture.uploaderId()));
+        repository.listExtraUploads().stream()
+                .filter(texture -> owners.containsKey(texture.hash()) && !texture.uploaderId().equals(owners.get(texture.hash())))
+                .forEach(textures::add);
         Map<String, Integer> uses = new java.util.HashMap<>();
         for (SkinPlayer player : allPlayers()) {
             if (player.skinHash() != null) {
@@ -1383,6 +1607,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
      * 公共皮肤库：其他玩家公开上传的材质（不含正版导入）。q 按名称 / 上传者角色名模糊匹配；
      * type = skin | cape | all；sort = new（最新）| hot（使用人数）。page 从 1 起，size ≤ 48。
      */
+    @Override
     public Map<String, Object> gallery(String viewerId, String q, String type, String sort, int page, int size) {
         GalleryIndex index = galleryIndex();
         String keyword = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
@@ -1399,7 +1624,11 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 ? java.util.Comparator.comparing((SkinTexture texture) -> index.uses().getOrDefault(texture.hash(), 0)).reversed()
                 .thenComparing(newest)
                 : newest;
-        List<SkinTexture> all = stream.sorted(order).toList();
+        // 同一文件有多人公开时只列一条：自己的优先，否则最早公开上传的那位
+        Map<String, SkinTexture> byHash = new java.util.LinkedHashMap<>();
+        stream.sorted(BY_UPLOAD_TIME).forEach(texture -> byHash.merge(texture.hash(), texture,
+                (kept, next) -> viewerId != null && viewerId.equals(next.uploaderId()) ? next : kept));
+        List<SkinTexture> all = byHash.values().stream().sorted(order).toList();
         int safeSize = Math.min(Math.max(size, 1), 48);
         int safePage = Math.max(page, 1);
         int from = Math.min((safePage - 1) * safeSize, all.size());
@@ -1431,14 +1660,19 @@ public class YuDreamSkinAppService implements PluginSkinService {
     public Map<String, Object> applyTexture(String playerName, String ownerId, String hash) {
         String userId = requireText(ownerId, "用户不能为空");
         SkinPlayer player = ownedPlayer(playerName, userId);
-        SkinTexture texture = requireTexture(requireText(hash, "材质不能为空"));
-        boolean own = userId.equals(texture.uploaderId());
-        if (!own && !galleryVisible(texture)) {
-            throw new IllegalArgumentException("该材质未公开");
+        requireTexture(requireText(hash, "材质不能为空"));
+        synchronized (textureLock) {
+            SkinTexture texture = visibleUpload(userId, hash.trim())
+                    .filter(item -> userId.equals(item.uploaderId()) || galleryVisible(item))
+                    .orElseThrow(() -> new IllegalArgumentException("该材质未公开"));
+            if (repository.findClosetByUserAndTexture(userId, texture.hash()).isEmpty()) {
+                repository.saveClosetItem(userId, texture.hash(), texture.name(), texture.type(), texture.model());
+            }
+            return wear(player, textureFor(userId, texture.hash()).orElse(texture));
         }
-        if (repository.findClosetByUserAndTexture(userId, texture.hash()).isEmpty()) {
-            repository.saveClosetItem(userId, texture.hash(), texture.name());
-        }
+    }
+
+    private Map<String, Object> wear(SkinPlayer player, SkinTexture texture) {
         SkinPlayer saved;
         if ("cape".equalsIgnoreCase(texture.type())) {
             saved = repository.savePlayer(player.withTextures(player.skinHash(), texture.hash()));
@@ -1451,6 +1685,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     /** 我上传的材质（不含正版导入），附带使用人数，最新在前。 */
+    @Override
     public List<Map<String, Object>> myUploads(String ownerId) {
         String userId = requireText(ownerId, "用户不能为空");
         GalleryIndex index = galleryIndex();
@@ -1473,6 +1708,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 }).toList();
     }
 
+    @Override
     public boolean publicUploadEnabled() {
         return settings().publicUploadEnabled();
     }
@@ -1488,16 +1724,16 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 .orElseThrow(() -> new IllegalArgumentException("材质不存在：" + hash));
     }
 
-    private SkinTexture requireSkinTexture(String hash) {
-        SkinTexture texture = requireTexture(hash);
+    private SkinTexture requireSkinTexture(String userId, String hash) {
+        SkinTexture texture = textureFor(userId, hash).orElseGet(() -> requireTexture(hash));
         if (!"skin".equalsIgnoreCase(texture.type())) {
             throw new IllegalArgumentException("请选择皮肤材质");
         }
         return texture;
     }
 
-    private SkinTexture requireCapeTexture(String hash) {
-        SkinTexture texture = requireTexture(hash);
+    private SkinTexture requireCapeTexture(String userId, String hash) {
+        SkinTexture texture = textureFor(userId, hash).orElseGet(() -> requireTexture(hash));
         if (!"cape".equalsIgnoreCase(texture.type())) {
             throw new IllegalArgumentException("请选择披风材质");
         }
@@ -1505,7 +1741,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     private SkinTexture requireOwnTexture(String userId, String hash, String expectedType) {
-        SkinTexture texture = "cape".equals(expectedType) ? requireCapeTexture(hash) : requireSkinTexture(hash);
+        SkinTexture texture = "cape".equals(expectedType) ? requireCapeTexture(userId, hash) : requireSkinTexture(userId, hash);
         repository.findClosetByUserAndTexture(userId, hash)
                 .orElseThrow(() -> new IllegalArgumentException("材质不在你的衣柜中"));
         return texture;
@@ -1522,10 +1758,6 @@ public class YuDreamSkinAppService implements PluginSkinService {
             }
             page++;
         }
-    }
-
-    private boolean visibleTo(SkinTexture texture, String userId) {
-        return Boolean.TRUE.equals(texture.publicAccess()) || userId.equals(texture.uploaderId());
     }
 
     private String requireText(String value, String message) {
