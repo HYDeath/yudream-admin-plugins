@@ -241,10 +241,9 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
 
     /** 已停用游戏登录的重新开通（主号 / 小号，退群或解绑停用）：须此刻在 QQ 群内；查不到则拒绝（fail closed）。 */
     private void requireBackInGroup(String owner) {
-        var checker = context.service("qqrobot", online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class);
         online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status status;
         try {
-            status = checker.map(api -> api.status(owner))
+            status = membership().map(api -> api.status(owner))
                     .orElse(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.UNKNOWN);
         } catch (RuntimeException | LinkageError error) {
             System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
@@ -268,10 +267,17 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         }
     }
 
+    /**
+     * qqrobot 已声明依赖本插件，反向再声明会成环；而未声明依赖时 service("qqrobot", …) 会被宿主直接拒绝。
+     * 因此按接口类型查找，只有启用中的 qqrobot 会提供它。
+     */
+    private java.util.Optional<online.yudream.base.plugin.registrationprovision.api.QqGroupMembership> membership() {
+        return context.services(online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class).stream().findFirst();
+    }
+
     private online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Link link(String owner) {
         try {
-            var link = context.service("qqrobot", online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.class)
-                    .map(api -> api.link(owner)).orElse(null);
+            var link = membership().map(api -> api.link(owner)).orElse(null);
             return link == null ? online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Link.UNKNOWN : link;
         } catch (RuntimeException | LinkageError error) {
             System.getLogger("registration-provision").log(System.Logger.Level.WARNING,

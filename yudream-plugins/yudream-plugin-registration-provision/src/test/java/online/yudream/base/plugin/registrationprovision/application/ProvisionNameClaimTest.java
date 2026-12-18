@@ -59,9 +59,11 @@ class ProvisionNameClaimTest {
                 case "service" -> switch ((String) a[0]) {
                     case "registration-review" -> Optional.of(review);
                     case "yudream-skin" -> Optional.of(skin);
-                    case "qqrobot" -> Optional.ofNullable(membership);
+                    // 与宿主一致：未声明依赖的插件直接拒绝（本插件不能声明 qqrobot，会成环）
+                    case "qqrobot" -> throw new IllegalStateException("插件未声明依赖: qqrobot");
                     default -> Optional.empty();
                 };
+                case "services" -> membership == null ? List.of() : List.of(membership);
                 case "dependencyAvailable" -> true;
                 case "framework" -> framework;
                 default -> throw new UnsupportedOperationException(m.getName());
