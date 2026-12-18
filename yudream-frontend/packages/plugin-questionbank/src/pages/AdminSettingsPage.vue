@@ -23,6 +23,7 @@ const qqExcludeCategoryIds = ref<string[]>([])
 const qqExcludeTypes = ref<string[]>([])
 const qqAnswerSeconds = ref('60')
 const qqAiGrading = ref(true)
+const qqAiMentionOnly = ref(true)
 
 const excludeCategoryOptions = computed(() => model.adminCategories
   .map(category => ({ label: category.name, value: category.id })))
@@ -68,6 +69,7 @@ const dirty = computed(() => model.settings !== null
       !== JSON.stringify([...(model.settings.qqExcludeTypes ?? [])].sort())
     || Number(qqAnswerSeconds.value) !== model.settings.qqAnswerSeconds
     || qqAiGrading.value !== model.settings.qqAiGrading
+    || qqAiMentionOnly.value !== (model.settings.qqAiMentionOnly ?? true)
     || qqCommandWindowEnabled.value !== model.settings.qqCommandWindowEnabled
     || JSON.stringify(normalizeWindows(qqCommandWindowRows.value)) !== JSON.stringify(model.settings.qqCommandWindows ?? [])
     || JSON.stringify(normalizeGroups(qqGroups.value)) !== JSON.stringify(normalizeGroups(model.settings.qqGroups ?? []))))
@@ -115,6 +117,7 @@ onMounted(async () => {
     qqExcludeTypes.value = [...(model.settings.qqExcludeTypes ?? [])]
     qqAnswerSeconds.value = String(model.settings.qqAnswerSeconds || 60)
     qqAiGrading.value = model.settings.qqAiGrading
+    qqAiMentionOnly.value = model.settings.qqAiMentionOnly ?? true
     qqCommandWindowEnabled.value = model.settings.qqCommandWindowEnabled ?? false
     qqCommandWindowRows.value = (model.settings.qqCommandWindows ?? [])
       .map(window => [window.start, window.end] as (string | undefined)[])
@@ -165,6 +168,7 @@ function save() {
     qqExcludeTypes: [...qqExcludeTypes.value],
     qqAnswerSeconds: seconds,
     qqAiGrading: qqAiGrading.value,
+    qqAiMentionOnly: qqAiMentionOnly.value,
     qqCommandWindowEnabled: qqCommandWindowEnabled.value,
     qqCommandWindows: normalizeWindows(qqCommandWindowRows.value),
   })
@@ -247,6 +251,13 @@ const sectionList: { icon?: string, label: string, value: string }[] = [
             <div class="flex items-center gap-3">
               <YdSwitch v-model="qqAiGrading" :disabled="model.settingsSaving" />
               <YdTag :variant="qqAiGrading ? 'default' : 'outline'">{{ qqAiGrading ? '已开启' : '已关闭' }}</YdTag>
+            </div>
+          </div>
+          <div class="qb-form-row">
+            <span class="qb-form-label">仅 @ 时响应</span>
+            <div class="flex items-center gap-3">
+              <YdSwitch v-model="qqAiMentionOnly" :disabled="model.settingsSaving || !qqAiGrading" />
+              <span class="text-xs text-muted-foreground">简答题只有 @ 机器人的作答才送 AI 判分；选择、判断、填空题仍可直接回复</span>
             </div>
           </div>
           <div class="qb-form-row items-start">

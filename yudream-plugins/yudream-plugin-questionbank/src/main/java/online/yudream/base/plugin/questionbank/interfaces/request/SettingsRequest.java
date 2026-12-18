@@ -9,5 +9,6 @@ public record SettingsRequest(Boolean practiceEnabled, String aiProviderCode, St
                               List<String> qqExcludeCategoryIds,
                               List<String> qqExcludeTypes,
                               Integer qqAnswerSeconds, Boolean qqAiGrading,
-                              Boolean qqCommandWindowEnabled, List<Map<String, Object>> qqCommandWindows) {
+                              Boolean qqCommandWindowEnabled, List<Map<String, Object>> qqCommandWindows,
+                              Boolean qqAiMentionOnly) {
 }

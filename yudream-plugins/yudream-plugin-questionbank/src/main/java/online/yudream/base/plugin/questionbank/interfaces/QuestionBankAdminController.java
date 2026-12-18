@@ -344,6 +344,7 @@ public final class QuestionBankAdminController {
                     new SettingsService.QqExclusions(body.qqExcludeCategoryIds(), body.qqExcludeTypes()),
                     body.qqAnswerSeconds(), body.qqAiGrading(),
                     body.qqCommandWindowEnabled(), body.qqCommandWindows());
+            settingsService.updateQqAiMentionOnly(body.qqAiMentionOnly());
             return PluginHttpResponse.ok(settingsService.settingsView());
         });
     }

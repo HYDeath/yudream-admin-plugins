@@ -90,8 +90,14 @@ public final class QqQuizService implements AutoCloseable {
         QuizState state = new QuizState(question, event, System.currentTimeMillis() + seconds * 1000L);
         activeQuizzes.put(channelKey, state);
         reply(command, context, "【抢答 · " + question.type().label() + "】（限时 " + seconds + " 秒）\n"
-                + questionText(question) + "\n\n直接回复答案即可抢答！", RANK_BUTTONS);
+                + questionText(question) + (needsMention(question) ? "\n\n请 @我 并附上答案来抢答！" : "\n\n直接回复答案即可抢答！"), RANK_BUTTONS);
         scheduler.schedule(() -> timeout(channelKey, state, context), seconds, TimeUnit.SECONDS);
+    }
+
+    /** 简答题由 AI 判分时，按「仅 @ 时响应」要求作答者 @ 机器人。 */
+    private boolean needsMention(Question question) {
+        return question.type() == online.yudream.base.plugin.questionbank.domain.QuestionType.SHORT
+                && settings.qqAiGrading() && settings.qqAiMentionOnly() && aiService() != null;
     }
 
     /** 空池提示：非显式分组时点明可能是全局排除的分类/题型导致。 */
@@ -149,6 +155,10 @@ public final class QqQuizService implements AutoCloseable {
         String answer = event.content().trim();
         Question question = state.question();
         if (question.type() == online.yudream.base.plugin.questionbank.domain.QuestionType.SHORT) {
+            // 抢答期间群里的普通闲聊不送 AI，也不当成作答回复。
+            if (needsMention(question) && !BotMention.mentioned(event)) {
+                return;
+            }
             gradeShort(state, event, answer, context);
             return;
         }
