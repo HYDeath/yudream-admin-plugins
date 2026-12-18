@@ -36,7 +36,7 @@ import online.yudream.plugin.qqbotautomation.interfaces.controller.CommunityCont
 import online.yudream.plugin.qqbotautomation.interfaces.http.CommunityHttpFacade;
 import java.util.Set;
 
-@PluginSpec(code = QqbotAutomationPlugin.CODE, name = "QQ 群自动化", version = "1.13.3", description = "群消息搜索、举报处理、活跃度播报、分级禁言与媒体任务")
+@PluginSpec(code = QqbotAutomationPlugin.CODE, name = "QQ 群自动化", version = "1.14.0", description = "群消息搜索、举报处理、活跃度播报、分级禁言与媒体任务")
 @PluginPermissions({@PluginPermission(code = QqbotAutomationPlugin.MANAGE_PERMISSION, name = "管理 QQ 群自动化", module = "平台插件", description = "维护群策略、媒体任务与自动审核"),
         @PluginPermission(code = QqbotAutomationPlugin.MUTE_PERMISSION, name = "使用群禁言指令", module = "平台插件", description = "在启用禁言指令的群内按等级随机禁言指定成员"),
         @PluginPermission(code = QqbotAutomationPlugin.ACTIVITY_VIEW_PERMISSION, name = "查看群活跃度", module = "平台插件", description = "查看群活跃度设置、成员记录和播报记录"),

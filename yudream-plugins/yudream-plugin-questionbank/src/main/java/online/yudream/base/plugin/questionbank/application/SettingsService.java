@@ -24,6 +24,7 @@ public final class SettingsService {
     private static final String KEY_QQ_EXCLUDE_TYPES = "qqExcludeTypes";
     private static final String KEY_QQ_ANSWER_SECONDS = "qqAnswerSeconds";
     private static final String KEY_QQ_AI_GRADING = "qqAiGrading";
+    private static final String KEY_QQ_AI_MENTION_ONLY = "qqAiMentionOnly";
     private static final String KEY_QQ_COMMAND_WINDOW_ENABLED = "qqCommandWindowEnabled";
     private static final String KEY_QQ_COMMAND_WINDOWS = "qqCommandWindows";
     private static final int DEFAULT_QQ_ANSWER_SECONDS = 60;
@@ -109,6 +110,26 @@ public final class SettingsService {
                 .orElse(true);
     }
 
+    /** 「仅 @ 时响应」：群内简答题只有 @ 机器人的作答才调用 AI，默认开启（旧设置没有该字段时同样开启）。 */
+    public boolean qqAiMentionOnly() {
+        return documents.findById(COLLECTION, DOC_ID)
+                .map(doc -> DocValues.bool(doc, KEY_QQ_AI_MENTION_ONLY, true))
+                .orElse(true);
+    }
+
+    /** 单独更新「仅 @ 时响应」；null 保持不变。 */
+    public void updateQqAiMentionOnly(Boolean enabled) {
+        if (enabled == null) {
+            return;
+        }
+        Map<String, Object> doc = new HashMap<>(documents.findById(COLLECTION, DOC_ID).orElse(Map.of()));
+        doc.remove("id");
+        doc.remove("_id");
+        doc.remove("pluginCode");
+        doc.put(KEY_QQ_AI_MENTION_ONLY, enabled);
+        documents.save(COLLECTION, DOC_ID, doc);
+    }
+
     /** 是否限制群指令（抽题/抢答榜）的调用时间，默认关闭。 */
     public boolean qqCommandWindowEnabled() {
         return documents.findById(COLLECTION, DOC_ID)
@@ -148,6 +169,7 @@ public final class SettingsService {
         view.put(KEY_QQ_EXCLUDE_TYPES, qqExcludeTypes());
         view.put(KEY_QQ_ANSWER_SECONDS, qqAnswerSeconds());
         view.put(KEY_QQ_AI_GRADING, qqAiGrading());
+        view.put(KEY_QQ_AI_MENTION_ONLY, qqAiMentionOnly());
         view.put(KEY_QQ_COMMAND_WINDOW_ENABLED, qqCommandWindowEnabled());
         view.put(KEY_QQ_COMMAND_WINDOWS, qqCommandWindows().stream().map(CommandWindow::toMap).toList());
         return view;

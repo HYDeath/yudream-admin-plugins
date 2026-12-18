@@ -43,7 +43,7 @@ final class AiChatbotChatContext {
         data.put("senderName", name(event, sender));
         data.put("mentions", AiChatbotMentionOutbound.mentions(event));
         data.put("mentionedUsers", mentionedUsers(event));
-        data.put("mentionsBot", AiChatbotMentionOutbound.directedAtBot(event));
+        data.put("mentionsBot", BotMention.mentioned(event));
         String replyId = text(event.referrer().get("replyMessageId"));
         if (!replyId.isBlank()) {
             data.put("replyTo", replyId);
@@ -172,6 +172,16 @@ final class AiChatbotChatContext {
                 var data = JSON.readTree(message.content());
                 return "assistant".equals(message.role()) ? memberId.equals(data.path("recipientId").asText())
                         : memberId.equals(data.path("senderId").asText());
+            } catch (Exception ignored) { return false; }
+        }).toList();
+    }
+    /** 指定玩家与机器人的往来：只含其 @ 机器人的发言，以及机器人给其的回复。 */
+    static List<PluginAiChatMessage> botTurns(List<PluginAiChatMessage> timeline, java.util.Set<String> memberIds) {
+        return timeline.stream().filter(message -> {
+            try {
+                var data = JSON.readTree(message.content());
+                return "assistant".equals(message.role()) ? memberIds.contains(data.path("recipientId").asText())
+                        : data.path("mentionsBot").asBoolean() && memberIds.contains(data.path("senderId").asText());
             } catch (Exception ignored) { return false; }
         }).toList();
     }

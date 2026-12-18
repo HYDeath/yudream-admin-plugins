@@ -215,6 +215,7 @@ class AiChatbotGroupContextServiceTest {
             answers.add(answer); requests.add((PluginAiChatRequest) arguments[0]); return answer;
         });
         final AiChatbotGroupContextService service = restart();
+        { policies.save(ChatbotTestSupport.policy(Map.of())); }
         AiChatbotGroupContextService restart() { return new AiChatbotGroupContextService(documents, ai, policies, clock::get); }
         void append(int from, int to) { for (int i = from; i <= to; i++) service.append("connection", "group", "user", envelope(i)); }
         Map<String, Object> state() { return documents.findAll(AiChatbotGroupContextService.STATES, 1, 100).getFirst(); }

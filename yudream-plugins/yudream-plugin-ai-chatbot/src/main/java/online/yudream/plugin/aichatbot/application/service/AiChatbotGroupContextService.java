@@ -154,6 +154,7 @@ public final class AiChatbotGroupContextService implements AutoCloseable {
     }
 
     private void schedule(String connection, String channel, String scope) {
+        if (policies.get(connection, channel).conversation().mentionOnly()) return;
         synchronized (lock(scope)) {
             var state = state(scope);
             if (!active || state.last() - Math.max(state.watermark(), state.firstPage() * PAGE_SIZE) < RECENT_MESSAGES + SUMMARY_BATCH
@@ -175,7 +176,7 @@ public final class AiChatbotGroupContextService implements AutoCloseable {
 
     private void summarize(String connection, String channel, String scope) throws Exception {
         var policy = policies.get(connection, channel);
-        if (!active || !policy.enabled() || !policy.chatEnabled()) return;
+        if (!active || !policy.enabled() || !policy.chatEnabled() || policy.conversation().mentionOnly()) return;
         State base;
         long through;
         var messages = new ArrayList<Map<String, Object>>();

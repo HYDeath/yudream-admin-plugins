@@ -171,6 +171,8 @@ export interface PluginSettings {
   qqExcludeTypes: string[]
   qqAnswerSeconds: number
   qqAiGrading: boolean
+  /** 仅 @ 时响应：群内简答题只有 @ 机器人的作答才送 AI 判分。 */
+  qqAiMentionOnly: boolean
   /** 是否限制群指令（抽题/抢答榜）的调用时间。 */
   qqCommandWindowEnabled: boolean
   /** 开放时间段；空列表表示不限制。 */

@@ -48,7 +48,7 @@ public final class AiChatbotProfileAutomationService implements AutoCloseable {
     }
     private boolean due(AiChatbotMemoryProfile profile, long now) {
         var policy = policies.get(profile.connectionId(), profile.channelId());
-        if (!profile.enabled() || !policy.enabled() || policy.profileAutoAnalysisIntervalMinutes() <= 0 || profile.lastActivityAt() <= profile.lastAnalyzedAt()) return false;
+        if (!profile.enabled() || !policy.enabled() || policy.conversation().mentionOnly() || policy.profileAutoAnalysisIntervalMinutes() <= 0 || profile.lastActivityAt() <= profile.lastAnalyzedAt()) return false;
         if (profile.lastAnalyzedAt() > 0 && now - profile.lastAnalyzedAt() < policy.profileAutoAnalysisIntervalMinutes() * 60_000L) return false;
         var state = documents.findById(STATES, profile.id()).orElse(Map.of());
         if (number(state.get("nextAttemptAt")) > now) return false;
@@ -85,7 +85,7 @@ public final class AiChatbotProfileAutomationService implements AutoCloseable {
         if ("RUNNING".equals(result.get("status")) && !inFlight.contains(id)) {
             result.put("status", "WAITING");
         }
-        boolean enabled = profile.enabled() && policy.enabled() && policy.profileAutoAnalysisIntervalMinutes() > 0;
+        boolean enabled = profile.enabled() && policy.enabled() && !policy.conversation().mentionOnly() && policy.profileAutoAnalysisIntervalMinutes() > 0;
         result.put("enabled", enabled);
         result.put("intervalMinutes", policy.profileAutoAnalysisIntervalMinutes());
         result.put("requiredMessages", policy.profileAnalysisMessageCount());
