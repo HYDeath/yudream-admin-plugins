@@ -55,12 +55,20 @@ public class QqBotService {
     private QqLinkService links;
     private GroupLeaveService leaves;
     private GroupMembershipCheck membership;
+    private java.util.function.BiFunction<String, String, List<online.yudream.plugin.qqrobot.bridge.BridgeHub.KickDispatch>> kicker;
+    /** YGLogin 按「已退出服务器 QQ 群」识别并断开整个连接，而不是送回大厅；改动时两边一起改。 */
+    static final String LEFT_GROUP_KICK = "你已退出服务器 QQ 群，主号和小号都不能进服。重新加入 QQ 群后即可进服。";
 
     /** 群身份关联、退群等待；membership 可为空（未安装 registration-provision）。 */
     public void attachGroupLink(QqLinkService links, GroupLeaveService leaves, GroupMembershipCheck membership) {
         this.links = links;
         this.leaves = leaves;
         this.membership = membership;
+    }
+
+    /** 退群踢出用：在所有上报该角色在线的服务器上踢出。 */
+    public void attachKicker(java.util.function.BiFunction<String, String, List<online.yudream.plugin.qqrobot.bridge.BridgeHub.KickDispatch>> value) {
+        kicker = value;
     }
 
     public void attachWebsiteBinding(WebsiteGameBinding value) {
@@ -661,14 +669,32 @@ public class QqBotService {
 				groupId, event.connectionId());
     }
 
-    /** 退群：只登记并开始等待，10 分钟后由 {@link GroupLeaveService} 回调 {@link #settle}。 */
+    /** 退群：立即失去进服资格并踢下线；停用登录 / 通知管理员仍等 10 分钟，由 {@link GroupLeaveService} 回调 {@link #settle}。 */
     private void handleMemberLeave(PluginEvent event) {
         var identity = groupIdentity(event);
         if (identity == null || leaves == null || operatorInsteadOfMember(event)) return;
         long at = timeOf(event);
         if (links != null) links.left(identity, at);
+        kickLeaver(identity);
         if (BindSettings.LEAVE_OFF.equals(settings.bindSettings().groupLeaveMode())) return;
         leaves.begin(identity, "群 " + groupLabel(identity.groupOpenid()) + " 的成员 " + mask(event.userId()) + " 退群", at);
+    }
+
+    /** 开启「入群才能进服」时，把已不在任何已启用群内的官网账号名下全部在线角色踢下线。失败只记日志，等待期间会再试。 */
+    private void kickLeaver(PluginMessagingIdentity identity) {
+        if (kicker == null || links == null || websiteBinding == null || !settings.bindSettings().groupEntryRequired()) return;
+        try {
+            var owner = links.owner(identity);
+            if (owner.isEmpty() || links.presence(owner.get()) != QqLinkService.Presence.OUT) return;
+            for (String name : websiteBinding.activeRoles(owner.get())) {
+                for (var dispatch : kicker.apply(name, LEFT_GROUP_KICK)) {
+                    System.getLogger("qqrobot").log(System.Logger.Level.INFO, "退群踢出 " + dispatch.target()
+                            + (dispatch.sent() ? " 已下发" : " 失败：" + dispatch.error()));
+                }
+            }
+        } catch (RuntimeException | LinkageError error) {
+            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "退群踢出未完成，稍后重试: " + error);
+        }
     }
 
     public GroupLeaveService groupLeaves(online.yudream.base.plugin.spi.system.storage.PluginDocumentStore documents, java.time.Clock clock) {
@@ -676,6 +702,11 @@ public class QqBotService {
             @Override
             public GroupLeaveService.Outcome settle(PluginMessagingIdentity identity, String who, String mode) {
                 return QqBotService.this.settle(identity, who, mode);
+            }
+
+            @Override
+            public void stillWaiting(PluginMessagingIdentity identity) {
+                kickLeaver(identity);
             }
 
             @Override
@@ -753,8 +784,10 @@ public class QqBotService {
         if (lock) return lockSiteAccount(who, owner.get(), identity);
         var players = websiteBinding.activeRoles(owner.get());
         if (!players.isEmpty()) {
-            notices.publish("info", "QQ 退群（只通知）", who + "，其官网账号下 " + players.size() + " 个角色仍可登录（"
-                    + String.join("、", players) + "）。当前为只通知模式，没有停用。");
+            boolean gated = links != null && settings.bindSettings().groupEntryRequired() && links.presence(owner.get()) == QqLinkService.Presence.OUT;
+            notices.publish("info", "QQ 退群（只通知）", who + "，其官网账号下 " + players.size() + " 个角色"
+                    + (gated ? "不在群内期间不能进服" : "仍可登录") + "（" + String.join("、", players) + "）。当前为只通知模式，没有停用"
+                    + (gated ? "，重新入群后自动恢复。" : "。"));
         }
         return new GroupLeaveService.Outcome("notified", players);
     }

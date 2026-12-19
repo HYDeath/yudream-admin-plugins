@@ -41,7 +41,7 @@ public final class GroupEntryGate {
         var account = accountRefusal(standing);
         if (account.isPresent()) return account;
         return switch (links.presence(owner)) {
-            case IN, LEAVING -> Optional.empty();
+            case IN -> Optional.empty();
             case PENDING -> Optional.of("你的入群申请已通过，正式进入 QQ 群后即可进服。\n如果已经在群里，请在群里发一句话再试。");
             case OUT -> Optional.of("你现在不在服务器 QQ 群里，主号和小号都不能进服。\n请重新申请加入 QQ 群，进群后即可进服。");
             case NEVER -> knownSince > 0 && knownSince < current.groupEntrySince() && exempt(current) ? Optional.empty()

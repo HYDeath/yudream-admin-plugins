@@ -605,22 +605,20 @@ public final class QqLinkService {
         return Boolean.TRUE.equals(member.get("left")) || Boolean.TRUE.equals(member.get("pendingJoin"));
     }
 
-    /** IN 在群内；LEAVING 退群未满 10 分钟；PENDING 申请已通过、尚未确认入群；OUT 关联过但不在已启用的群；NEVER 从未关联。 */
-    public enum Presence { IN, LEAVING, PENDING, OUT, NEVER }
+    /** IN 在群内；PENDING 申请已通过、尚未确认入群；OUT 关联过但不在已启用的群；NEVER 从未关联。 */
+    public enum Presence { IN, PENDING, OUT, NEVER }
 
     public Presence presence(Long owner) {
         var all = linkedIdentities(owner, true);
         if (all.isEmpty()) return Presence.NEVER;
-        boolean leaving = false;
         boolean pending = false;
         for (var identity : all) {
             if (!groups.enabled(identity.groupOpenid())) continue;
             var member = member(identity);
             if (!absent(member)) return Presence.IN;
-            leaving |= number(member.get("leftAt")) > clock.millis() - GroupLeaveService.WAIT;
             pending |= Boolean.TRUE.equals(member.get("pendingJoin"));
         }
-        return leaving ? Presence.LEAVING : pending ? Presence.PENDING : Presence.OUT;
+        return pending ? Presence.PENDING : Presence.OUT;
     }
 
     /** 该账号是否有在群内的已关联群身份。官方群身份只来自真实群事件；QQ 号身份须经验证码确认。 */

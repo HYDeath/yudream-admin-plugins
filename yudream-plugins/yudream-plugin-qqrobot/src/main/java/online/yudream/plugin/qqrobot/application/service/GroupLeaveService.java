@@ -16,7 +16,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 退群后的等待：记录落库，10 分钟内重新入群或在群里发言就取消，到期后按设置「只通知」或「停用游戏登录」。
+ * 退群后的等待（进服资格与在线踢出在退群当时就生效，见 {@link QqBotService}）：记录落库，10 分钟内重新入群或在群里发言就取消，到期后按设置「只通知」或「停用游戏登录」。
  *
  * <p>后端停机期间收不到「重新入群」，所以停机时已到期的记录在启动后再等一个完整的 10 分钟，不会一启动就停用。</p>
  */
@@ -31,6 +31,8 @@ public final class GroupLeaveService {
     /** 到期处理：返回结果状态；账号或角色暂时查不到时抛异常，由本类重试。 */
     public interface Settler {
         Outcome settle(PluginMessagingIdentity identity, String who, String mode);
+        /** 等待期间每轮检查一次：退群当时没踢到的（桥接断线、刚进服）补踢。 */
+        default void stillWaiting(PluginMessagingIdentity identity) { }
         /** 重试仍失败，没有停用任何人。 */
         void gaveUp(String who);
     }
@@ -127,6 +129,7 @@ public final class GroupLeaveService {
         long now = clock.millis();
         for (var row : waiting()) {
             if (QqLinkService.number(row.get("dueAt")) <= now) settle(row, now);
+            else settler.stillWaiting(identity(row));
         }
         if (now - purgedAt > 24 * 3600_000L) {
             purgedAt = now;
@@ -145,8 +148,7 @@ public final class GroupLeaveService {
             update(row, Map.of("state", "cancelled", "reason", "disabled", "settledAt", now));
             return;
         }
-        var identity = new PluginMessagingIdentity(String.valueOf(row.get("protocol")), String.valueOf(row.get("identityType")),
-                String.valueOf(row.get("identity")), blank(row.get("appId")), group, blank(row.get("connectionId")));
+        var identity = identity(row);
         String who = String.valueOf(row.get("who"));
         try {
             Outcome outcome = settler.settle(identity, who, mode);
@@ -194,6 +196,11 @@ public final class GroupLeaveService {
         Map<String, Object> next = new LinkedHashMap<>(row);
         next.putAll(change);
         documents.save(COLLECTION, String.valueOf(row.get("id")), next);
+    }
+
+    private static PluginMessagingIdentity identity(Map<String, Object> row) {
+        return new PluginMessagingIdentity(String.valueOf(row.get("protocol")), String.valueOf(row.get("identityType")),
+                String.valueOf(row.get("identity")), blank(row.get("appId")), String.valueOf(row.get("groupOpenid")), blank(row.get("connectionId")));
     }
 
     private static String text(String value) {

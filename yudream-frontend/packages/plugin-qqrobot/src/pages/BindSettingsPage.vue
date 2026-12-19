@@ -296,7 +296,7 @@ onMounted(() => { void loadLink();  void load(); void loadServers(); void loadLe
                 </span>
               </div>
             </YdSettingsSection></template>
-<template #entry><YdSettingsSection title="入群才能进服" description="开启后，主号和小号都要求官网账号审核通过、且本人 QQ 在已启用的群内；退群 10 分钟内不受影响。所有接入进服检查的服务器都生效。">
+<template #entry><YdSettingsSection title="入群才能进服" description="开启后，主号和小号都要求官网账号审核通过、且本人 QQ 在已启用的群内；退群立即不能进服，正在服务器里的主号和小号会被踢出。所有接入进服检查的服务器都生效。">
               <div class="qqrobot-switch-list">
                 <label class="qqrobot-switch-row">
                   <span><strong>在 QQ 群内才能进服</strong><small>默认关闭。开启前请先在群组管理里配置并启用 QQ 群。</small></span>
@@ -318,7 +318,7 @@ onMounted(() => { void loadLink();  void load(); void loadServers(); void loadLe
                 开启时间：{{ new Date(Number(draft.groupEntrySince)).toLocaleString() }}
               </p>
             </YdSettingsSection></template>
-<template #leave><YdSettingsSection title="退群处理" description="只处理已在群组管理中配置并启用的群。成员退群后先等 10 分钟，期间重新入群或在群里发言就取消；仍在另一个已启用的群时不处理。">
+<template #leave><YdSettingsSection title="退群处理" description="只处理已在群组管理中配置并启用的群。开启「入群才能进服」时，退群当场就不能进服；这里设置的停用或通知先等 10 分钟，期间重新入群或在群里发言就取消；仍在另一个已启用的群时不处理。">
               <YdSelect v-model="draft.groupLeaveMode" :options="leaveOptions" aria-label="退群处理方式" />
               <p class="qqrobot-muted">
                 {{ draft.groupLeaveMode === 'lock'

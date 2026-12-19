@@ -242,19 +242,55 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     }
 
     @Test
-    void onlyInGroupOrWithinTenMinutesOfLeavingMayPlay() {
+    void leavingTheGroupStopsPlayAtOnce() {
         var gate = gate("allow", "");
         assertTrue(gate.refuse(42L, "APPROVED", 1).isEmpty());
         bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
-        clock.advance(GroupLeaveService.WAIT - 1_000);
-        assertTrue(gate.refuse(42L, "APPROVED", 1).isEmpty(), "退群 10 分钟内不变");
-        clock.advance(2_000);
         assertTrue(refused(gate.refuse(42L, "APPROVED", 1), "不在服务器 QQ 群"), "关联过又退群的不算从未关联");
         apply("member-a");
         assertTrue(refused(gate.refuse(42L, "APPROVED", 1), "正式进入 QQ 群后"));
         clock.advance(2_000);
         event("group_member_increase", "member-a", "");
         assertTrue(gate.refuse(42L, "APPROVED", 1).isEmpty());
+    }
+
+    @Test
+    void leavingKicksOnlineRolesAtOnceAndAgainWhileWaiting() {
+        gate("allow", "");
+        List<String> kicks = new java.util.ArrayList<>();
+        bot.attachKicker((name, message) -> {
+            assertTrue(message.contains("已退出服务器 QQ 群"));
+            kicks.add(name);
+            return List.of(new online.yudream.plugin.qqrobot.bridge.BridgeHub.KickDispatch(name + "@s", ""));
+        });
+        bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
+        assertEquals(List.of("Main", "Alt"), kicks, "主号和小号当场踢出");
+        leaves.tick();
+        assertEquals(4, kicks.size(), "等待期间补踢刚进服的");
+        clock.advance(2_000);
+        event("group_member_increase", "member-a", "");
+        leaves.tick();
+        assertEquals(4, kicks.size(), "回群后不再踢");
+        rolesDown = true;
+        bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
+        assertEquals(4, kicks.size(), "角色查不到时不抛出，等下一轮");
+    }
+
+    @Test
+    void leavingDoesNotKickWhenGateOffOrStillInAnotherGroup() {
+        List<String> kicks = new java.util.ArrayList<>();
+        bot.attachKicker((name, message) -> { kicks.add(name); return List.of(); });
+        bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
+        assertEquals(List.of(), kicks, "没开入群才能进服");
+        clock.advance(2_000);
+        event("group_member_increase", "member-a", "");
+        settings.saveGroup(online.yudream.plugin.qqrobot.domain.GroupSettings.defaults("group-2"));
+        gate("block", "");
+        links.issue(42L, false);
+        links.onGroupMessage(who("member-a2", "group-2"), "A", CODE, clock.now, true);
+        clock.advance(2_000);
+        bot.onEvent(leave("member-a", "group-1", "conn-1", "official"));
+        assertEquals(List.of(), kicks, "还在另一个群");
     }
 
     @Test
