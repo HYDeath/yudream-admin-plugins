@@ -22,6 +22,9 @@ public interface BiliGateway extends AutoCloseable {
     List<Comment> recentComments(String bvid, long fromSeconds);
     Qr generateQr();
     Login pollQr(String key, String cookie);
+    /** 用本人会话读取昵称与头像；只影响展示，失败时返回空值。 */
+    default Face face(Session session) { return new Face("", ""); }
+    record Face(String name, String face) { }
     List<Video> checkTriples(Session session, List<String> bvids, int coinsRequired);
     @Override default void close() { }
 }

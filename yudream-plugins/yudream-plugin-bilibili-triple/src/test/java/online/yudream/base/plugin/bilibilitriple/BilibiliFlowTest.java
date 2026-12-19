@@ -34,14 +34,15 @@ class BilibiliFlowTest {
         public Clock withZone(ZoneId z){return this;}
         public Instant instant(){return Instant.ofEpochMilli(at);}
     }
-    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; boolean done=true, imageDown=false; int calls=0;
+    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; BiliGateway gateway; boolean done=true, imageDown=false; int calls=0;
     @AfterEach void close() { media.close(); }
     @BeforeEach void setup() {
         docs=new Documents();secrets=new Secrets();time=new Time();var json=new ObjectMapper();
         settings=new SettingsService(docs,new JsonSupport(json));
         settings.update(Map.of("bvids",List.of("BV1TEST00001")));
         bindings=new BindingRepository(docs,secrets,json);
-        BiliGateway gateway=new BiliGateway(){
+        gateway=new BiliGateway(){
+            public Face face(Session session){return new Face("补齐昵称","https://i0.hdslb.com/bfs/face/b.jpg");}
             public List<Comment> recentComments(String bvid, long from) {
                 return List.of(new Comment("124", "999999", comment, time.millis()/1000 + 5), new Comment("123", "100001", comment, time.millis()/1000, "评论昵称", "//i0.hdslb.com/bfs/face/a.jpg"));
             }
@@ -92,6 +93,20 @@ class BilibiliFlowTest {
         assertEquals(true,service.check("42").get("completed"));
         assertEquals("BV1TEST00001",service.evidence("42").orElseThrow().bvid());
         time.at+=301000;assertTrue(service.evidence("42").isEmpty());
+    }
+    @Test void checkFillsMissingProfileAndAccountStaysAfterSessionExpires() {
+        scan();
+        uids.release("100001","42",time.millis());docs.values.keySet().removeIf(k->k.startsWith("uid_registry:"));
+        uids=new UidRegistry(docs);uids.restore("100001","42","","review",1);
+        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,new ObjectMapper()),time,uids,media);
+        time.at+=11000;service.check("42");
+        assertEquals("补齐昵称",uids.find("100001").orElseThrow().name());
+        assertTrue(uids.find("100001").orElseThrow().face().endsWith("/b.jpg"));
+        time.at+=31*60000;
+        var status=service.status("42");
+        assertFalse(status.containsKey("candidate"));
+        var account=(Map<?,?>)((List<?>)status.get("accounts")).getFirst();
+        assertEquals("100001",account.get("mid"));assertEquals("补齐昵称",account.get("name"));assertFalse(String.valueOf(account.get("avatar")).isBlank());
     }
     @Test void policyChangesInvalidatePreviousResult() {
         scan();time.at+=11000;service.check("42");

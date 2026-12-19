@@ -170,7 +170,10 @@ public final class TripleService implements BilibiliTripleApi {
         requireEnabled(); rate(userId);
         BiliGateway.Session session = candidate(userId).orElseGet(() -> bindings.find(userId).map(bindings::session).orElseThrow(() -> new IllegalArgumentException("请先扫码登录 B站")));
         bindings.requireOwnershipAvailable(userId, session.mid());
-        uids.claim(session.mid(), userId, session.name(), "", "scan", clock.millis());
+        // 早期记录可能只有 UID：趁本人会话还在，把昵称和头像补齐
+        boolean incomplete = uids.find(session.mid()).map(entry -> entry.name().isBlank() || entry.face().isBlank()).orElse(true);
+        var known = incomplete ? gateway.face(session) : new BiliGateway.Face("", "");
+        uids.claim(session.mid(), userId, known.name().isBlank() ? session.name() : known.name(), known.face(), "scan", clock.millis());
         docs.delete("proofs", userId);
         List<BiliGateway.Video> results;
         try { results = gateway.checkTriples(session, settings.bvids(), settings.coinsRequired()); }
@@ -230,7 +233,7 @@ public final class TripleService implements BilibiliTripleApi {
     private Map<String,Object> profileOf(String mid, String name) {
         var entry = uids.find(mid);
         return Map.of("mid", mid, "name", entry.map(UidRegistry.Entry::name).filter(value -> !value.isBlank()).orElse(name),
-                "avatar", entry.map(value -> media.avatar(value.face())).orElse(""));
+                "avatar", entry.map(value -> media.avatarSoon(value.face())).orElse(""));
     }
     private Optional<BiliGateway.Session> candidate(String userId) {
         var pending = vault.find(userId);

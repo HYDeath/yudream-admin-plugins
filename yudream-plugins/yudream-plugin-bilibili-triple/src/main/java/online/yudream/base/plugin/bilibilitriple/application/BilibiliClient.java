@@ -115,6 +115,12 @@ public final class BilibiliClient implements BiliGateway {
         if (!mid.matches("[1-9][0-9]{0,19}")) throw failure("B站返回的用户身份无效");
         return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, jct, buvid), nav.path("face").asText(""));
     }
+    @Override public Face face(Session session) {
+        try {
+            JsonNode nav = get(API + "/x/web-interface/nav", Map.of(), sessionCookie(session), false).data();
+            return session.mid().equals(nav.path("mid").asText("")) ? new Face(nav.path("uname").asText(""), nav.path("face").asText("")) : new Face("", "");
+        } catch (RuntimeException e) { return new Face("", ""); }
+    }
     @Override public List<Video> checkTriples(Session session, List<String> bvids, int coinsRequired) {
         List<Video> results = new ArrayList<>();
         for (String bvid : bvids) {

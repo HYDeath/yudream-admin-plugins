@@ -31,6 +31,13 @@ public final class MediaCache implements AutoCloseable {
 
     /** 已缓存的头像；还没有时在后台取，本次返回空。 */
     public String avatar(String face) { return image(face, AVATAR); }
+    /** 本人查看时用：第一次取头像最多等 2 秒，免得刚核验完头像是空的。 */
+    public String avatarSoon(String face) {
+        String data = avatar(face);
+        if (!data.isEmpty() || allowed(face, AVATAR).isEmpty()) return data;
+        await(id(allowed(face, AVATAR)), System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+        return avatar(face);
+    }
 
     private String image(String source, String size) {
         String url = allowed(source, size);
