@@ -43,8 +43,14 @@ class GameLoginLockDbIT {
     final Map<String, PluginSkinProfile> skins = new LinkedHashMap<>(Map.of(
             "itmain", new PluginSkinProfile(MAIN, "ItMain", OWNER, null, null, 0L),
             "italt", new PluginSkinProfile(ALT, "ItAlt", OWNER, null, null, 0L)));
+    Optional<String> bound = Optional.empty();
+    String skinPremium;
     final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
+                case "officialBindOwner" -> bound;
+                case "isOfficialProfile" -> false;
+                case "premiumUuid" -> Optional.ofNullable(skinPremium);
+                case "linkPremiumUuid" -> { skinPremium = (String) a[1]; yield null; }
                 case "findProfileByName" -> Optional.ofNullable(skins.get(((String) a[0]).toLowerCase(Locale.ROOT)));
                 case "findProfileByUuid" -> skins.values().stream().filter(profile -> profile.uuid().equals(a[0])).findFirst();
                 default -> throw new UnsupportedOperationException(m.getName());
@@ -93,6 +99,42 @@ class GameLoginLockDbIT {
 
     static List<String> brief(List<online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.RoleLogin> roles) {
         return roles.stream().map(role -> role.name() + ":" + role.primary() + ":" + role.locked() + ":" + role.lockReason()).toList();
+    }
+
+    @Test
+    void mistakenPremiumGoesBackToOfflineKeepingNameUuidAndPassword() throws Exception {
+        try (Connection db = admin()) {
+            clean(db);
+            exec(db, "INSERT INTO website_primary_profiles VALUES ('" + OWNER + "','" + MAIN + "','ItMain')");
+            exec(db, "INSERT INTO user_profiles(uniqueId,premiumId,lastNickname,hashedPassword) VALUES ('" + MAIN + "','" + PREM + "','ItMain','" + OLD + "')");
+            String premium = "SELECT premiumId FROM user_profiles WHERE uniqueId='" + MAIN + "'";
+            try {
+                var repository = new ProvisionRepository(store);
+                repository.save(OWNER, new LinkedHashMap<>(Map.of("id", OWNER, "userId", OWNER, "status", "PROVISIONED",
+                        "profileUuid", MAIN, "profileName", "ItMain", "gameLoginReady", true, "premiumUuid", PREM)));
+                var service = new ProvisionService(context, repository, new ProvisionSettings(store), name -> false, name -> Optional.empty());
+                skinPremium = PREM;
+                assertThrows(IllegalArgumentException.class, () -> service.revertPremium(OWNER, "ItMain", "itmain"));
+                assertThrows(IllegalStateException.class, () -> service.revertPremium("899000000000000012", "ItMain", "ItMain"), "别人的角色");
+                bound = Optional.of(OWNER);
+                assertTrue(assertThrows(IllegalStateException.class, () -> service.revertPremium(OWNER, "ItMain", "ItMain")).getMessage().contains("微软"));
+                bound = Optional.empty();
+                exec(db, "UPDATE user_profiles SET lastSeen=NOW() WHERE uniqueId='" + MAIN + "'");
+                assertTrue(assertThrows(IllegalStateException.class, () -> service.revertPremium(OWNER, "ItMain", "ItMain")).getMessage().contains("进过服"));
+                exec(db, "UPDATE user_profiles SET lastSeen=NULL WHERE uniqueId='" + MAIN + "'");
+                assertEquals(PREM, q(db, premium), "被拒时不改动");
+
+                service.revertPremium(OWNER, "ItMain", "ItMain");
+                assertNull(q(db, premium));
+                assertEquals("ItMain", q(db, "SELECT lastNickname FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
+                assertEquals(OLD, q(db, "SELECT hashedPassword FROM user_profiles WHERE uniqueId='" + MAIN + "'"));
+                assertNull(repository.find(OWNER).orElseThrow().get("premiumUuid"));
+                assertEquals(PREM, repository.find(OWNER).orElseThrow().get("premiumRevertedFrom"));
+                assertEquals(MAIN, repository.find(OWNER).orElseThrow().get("profileUuid"));
+                assertNull(skinPremium);
+                assertThrows(IllegalStateException.class, () -> service.revertPremium(OWNER, "ItMain", "ItMain"), "已是离线");
+            } finally { clean(db); }
+        }
     }
 
     @Test

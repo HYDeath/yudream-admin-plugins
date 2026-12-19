@@ -445,6 +445,53 @@ public final class YgLoginProfiles {
         }
     }
 
+    /**
+     * 注册时误点正版的角色转回离线：只清除 premiumId，角色名、进服 UUID（uniqueId）和进服密码都不变。
+     * 只限从未进过服的档案——误点的人过不了正版验证，进过服的说明确实是正版本人。
+     * beforeCommit 在同一事务内收到原正版 UUID，抛异常则整体回滚。返回进服 UUID。
+     */
+    public String revertPremium(String owner, String name, java.util.function.Consumer<String> beforeCommit) {
+        try (Connection db = connect()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                String gameId, premium;
+                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId,p.hashedPassword,p.lastSeen " + OWNED + " WHERE m.player_name=? FOR UPDATE")) {
+                    q.setString(1, owner);
+                    q.setString(2, owner);
+                    q.setString(3, name);
+                    try (var rows = q.executeQuery()) {
+                        if (!rows.next()) throw new IllegalStateException("没有找到这个游戏角色，或游戏登录已停用");
+                        gameId = plain(rows.getString(1));
+                        premium = plain(rows.getString(2));
+                        String password = rows.getString(3);
+                        boolean entered = rows.getTimestamp(4) != null;
+                        if (rows.next()) throw new IllegalStateException("角色归属有冲突，请联系管理员");
+                        if (premium.isEmpty()) throw new IllegalStateException("这个角色已经是离线角色");
+                        if (premium.equals(gameId)) throw new IllegalStateException("这个角色来自微软正版绑定，不能转回离线");
+                        if (entered) throw new IllegalStateException("这个角色已经进过服，不能转回离线；确有需要请联系管理员");
+                        // 没有密码又没有正版标记的档案会被游戏内注册抢占
+                        if (password == null || password.isBlank()) throw new IllegalStateException("请先在「密码安全」设置进服密码，再转回离线");
+                    }
+                }
+                try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=NULL WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+                    update.setString(1, gameId);
+                    if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+                }
+                beforeCommit.accept(premium);
+                db.commit();
+                return gameId;
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "YGLogin premium revert SQLState={0}, vendorCode={1}", error.getSQLState(), error.getErrorCode());
+            throw new IllegalStateException("转回离线失败，请稍后重试", error);
+        }
+    }
+
     private static Release release(Connection db, String owner, String official) throws SQLException {
         Optional<String> linked = linkedGameId(db, official, true);
         if (linked.isEmpty()) return Release.NONE;

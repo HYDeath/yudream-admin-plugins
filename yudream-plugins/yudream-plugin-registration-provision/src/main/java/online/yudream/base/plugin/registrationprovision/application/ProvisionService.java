@@ -480,6 +480,39 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         return profiles().roles(required(owner));
     }
 
+    /** 注册时误点「我是正版玩家」的本人角色转回离线；confirmName 须与角色名完全一致（二次确认）。 */
+    public synchronized Map<String, Object> revertPremium(String owner, String name, String confirmName) {
+        String id = required(owner);
+        if (name == null || name.isBlank() || !name.equals(confirmName)) throw new IllegalArgumentException("请输入完整的游戏 ID 确认（区分大小写）");
+        authorizedReview(id, true);
+        if (context.framework().users().findById(Long.valueOf(id)).filter(user -> "ACTIVE".equals(user.status())).isEmpty())
+            throw new IllegalStateException("当前官网账号不可用");
+        var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow(() -> new IllegalStateException("皮肤服务暂不可用，请稍后重试"));
+        String[] premium = new String[1];
+        String uuid = profiles().revertPremium(id, name, official -> {
+            if (skin.officialBindOwner(official).isPresent()) throw new IllegalStateException("这个正版账号已通过微软验证绑定，不能转回离线");
+            premium[0] = official;
+        });
+        repository.find(id).filter(row -> row.get("premiumUuid") != null)
+                .filter(row -> uuid.equals(String.valueOf(row.get("profileUuid")).replace("-", "").toLowerCase(java.util.Locale.ROOT)))
+                .ifPresent(row -> {
+                    var record = new LinkedHashMap<>(row);
+                    record.remove("premiumUuid");
+                    record.put("premiumRevertedFrom", premium[0]);
+                    record.put("premiumRevertedAt", System.currentTimeMillis());
+                    record.put("updatedAt", System.currentTimeMillis());
+                    repository.save(id, record);
+                });
+        // 皮肤站只影响外观，失败不回滚进服状态
+        try { if (skin.premiumUuid(uuid).filter(premium[0]::equals).isPresent()) skin.linkPremiumUuid(uuid, null); }
+        catch (RuntimeException | LinkageError error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING, "premium skin unlink failed uuid={0}: {1}", uuid, error.toString());
+        }
+        System.getLogger("registration-provision").log(System.Logger.Level.INFO,
+                "Premium reverted to offline owner={0} name={1} uuid={2} premium={3}", id, name, uuid, premium[0]);
+        return Map.of("name", name, "uuid", uuid, "premium", false);
+    }
+
     public void changeGamePassword(String owner, String name, String currentPassword, String newPassword) {
         owner = required(owner);
         authorizedReview(owner, true);

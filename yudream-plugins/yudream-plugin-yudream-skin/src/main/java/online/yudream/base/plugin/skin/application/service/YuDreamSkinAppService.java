@@ -1224,6 +1224,13 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     @Override
+    public Optional<String> officialBindOwner(String officialUuid) {
+        OfficialBindService service = officialBindService;
+        String uuid = PremiumSkinResolver.normalize(officialUuid);
+        return service == null || uuid == null ? Optional.empty() : service.activeBindOwner(uuid);
+    }
+
+    @Override
     public java.util.Map<String, Object> refreshOfficialProfile(String officialUuid) {
         OfficialBindService service = officialBindService;
         if (service == null) {

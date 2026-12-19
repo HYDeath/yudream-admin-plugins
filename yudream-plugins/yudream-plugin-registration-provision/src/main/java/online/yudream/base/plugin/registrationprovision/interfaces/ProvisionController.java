@@ -134,6 +134,19 @@ public final class ProvisionController {
         }
     }
 
+    @PluginHttpEndpoint(method = "POST", path = "/me/premium/revert", permission = RegistrationProvisionPlugin.USE_PERMISSION)
+    public PluginHttpResponse revertPremium(PluginHttpRequest request) {
+        try {
+            var body = mapper.readTree(request.body());
+            if (body == null || !body.isObject()) throw new IllegalArgumentException("提交内容格式错误");
+            return PluginHttpResponse.ok(service.revertPremium(userId(request), body.path("playerName").asText(""), body.path("confirmName").asText("")));
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", safeMessage(error)));
+        } catch (java.io.IOException error) {
+            return PluginHttpResponse.rawJson(400, Map.of("code", 400, "message", "提交内容格式错误"));
+        }
+    }
+
     @PluginHttpEndpoint(method = "POST", path = "/me/game-credentials", permission = RegistrationProvisionPlugin.USE_PERMISSION)
     public PluginHttpResponse changeGamePassword(PluginHttpRequest request) {
         try {

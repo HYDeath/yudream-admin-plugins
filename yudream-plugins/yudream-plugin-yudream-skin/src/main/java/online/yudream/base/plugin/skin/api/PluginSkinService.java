@@ -95,6 +95,11 @@ public interface PluginSkinService {
         return Optional.empty();
     }
 
+    /** 1.8.1：该正版 UUID 当前通过微软验证绑定在哪个官网账号；没有生效中的绑定则为空。 */
+    default Optional<String> officialBindOwner(String officialUuid) {
+        return Optional.empty();
+    }
+
     // ---- 1.8.0：公开上传 / 我的上传 / 皮肤库搜索 ----
 
     /** 站点是否允许玩家公开上传。 */
