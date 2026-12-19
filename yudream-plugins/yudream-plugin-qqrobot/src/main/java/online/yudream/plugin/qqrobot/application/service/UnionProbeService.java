@@ -74,8 +74,7 @@ public final class UnionProbeService {
         String kind = text(data.get("native_type"));
         if (kind.isBlank()) kind = text(event.nativeType()).isBlank() ? event.type() : event.nativeType();
         if (!kind.matches("[A-Za-z_]{1,60}")) kind = event.type();
-        String union = text(raw.get("union_openid"));
-        if (union.isBlank() && raw.get("author") instanceof Map<?, ?> author) union = text(author.get("union_openid"));
+        String union = unionOf(event);
         String result;
         if (union.isBlank()) {
             result = "absent";
@@ -83,7 +82,7 @@ public final class UnionProbeService {
             Map<String, Object> refs = event.referrer() == null ? Map.of() : event.referrer();
             var owner = links.owner(new PluginMessagingIdentity(text(refs.get("protocol")), text(refs.get("identityType")),
                     event.userId(), text(refs.get("appId")), event.channelId(), event.connectionId()));
-            result = owner.isEmpty() ? "notLinked" : login.matches(owner.get(), union).map(same -> same ? "match" : "noMatch").orElse("noLoginUnionId");
+            result = owner.isEmpty() ? links.unionOwner(union).isPresent() ? "knownLogin" : "notLinked" : login.matches(owner.get(), union).map(same -> same ? "match" : "noMatch").orElse("noLoginUnionId");
         }
         var row = new LinkedHashMap<>(documents.findById(COLLECTION, kind).orElse(Map.of()));
         row.put("kind", kind);
@@ -94,6 +93,30 @@ public final class UnionProbeService {
         row.put("fields", new ArrayList<>(fields).subList(0, Math.min(200, fields.size())));
         row.put("lastAt", System.currentTimeMillis());
         documents.save(COLLECTION, kind, row);
+    }
+
+    /** 事件里的用户统一标识：入群申请在最外层，群消息在 author 里；没有时为空串。 */
+    static String unionOf(PluginEvent event) {
+        Map<?, ?> data = event.nativeData() instanceof Map<?, ?> map ? map : Map.of();
+        Map<?, ?> raw = data.get("native") instanceof Map<?, ?> map ? map : data;
+        String union = text(raw.get("union_openid"));
+        return union.isBlank() && raw.get("author") instanceof Map<?, ?> author ? text(author.get("union_openid")) : union;
+    }
+
+    /** 由 QQ 登录插件按 unionid 查官网账号；插件缺失或版本过旧时为空，查询出错时抛异常（入群核对会重试）。 */
+    public static Optional<Long> loginOwner(PluginContext context, String union) {
+        try {
+            if (!context.dependencyAvailable("external-auth-qq")) return Optional.empty();
+            Class<?> type = Class.forName(LOGIN_API, false, UnionProbeService.class.getClassLoader());
+            Object provider = context.service("external-auth-qq", type).orElse(null);
+            if (provider == null) return Optional.empty();
+            return type.getMethod("findUserIdByUnionId", String.class).invoke(provider, union) instanceof Optional<?> value
+                    ? value.map(Long.class::cast) : Optional.empty();
+        } catch (java.lang.reflect.InvocationTargetException error) {
+            throw new IllegalStateException("按 unionid 查询官网账号失败", error.getCause());
+        } catch (ReflectiveOperationException | LinkageError error) {
+            return Optional.empty();
+        }
     }
 
     /** 字段名，注明有值还是为空；列表只看元素里的字段名。 */

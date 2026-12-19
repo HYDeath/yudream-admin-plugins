@@ -38,8 +38,8 @@ public final class WebsiteAdmissionService implements java.util.function.Functio
             String protocol = String.valueOf(referrer.getOrDefault("protocol", "milky"));
             var identity = new PluginMessagingIdentity(protocol, "official".equals(protocol) ? "member_openid" : "qq",
                     event.userId(), String.valueOf(referrer.getOrDefault("appId", "")), event.channelId(), event.connectionId());
-            Object result = type.getMethod("decide", PluginMessagingIdentity.class, String.class, List.class, long.class)
-                    .invoke(provider, identity, nickname(event), answers(event), appliedAt(event));
+            Object result = type.getMethod("decide", PluginMessagingIdentity.class, String.class, List.class, long.class, String.class)
+                    .invoke(provider, identity, nickname(event), answers(event), appliedAt(event), union(event));
             if (!(result instanceof Map<?, ?> map)) return unavailable("返回内容无效", null);
             return new Verdict(Outcome.valueOf(String.valueOf(map.get("outcome"))), String.valueOf(map.get("reason")));
         } catch (InvocationTargetException error) {
@@ -72,6 +72,11 @@ public final class WebsiteAdmissionService implements java.util.function.Functio
         int answer = Math.max(text.lastIndexOf("答案："), text.lastIndexOf("答案:"));
         result.add(answer >= 0 ? text.substring(answer + 3) : text);
         return result;
+    }
+
+    private static String union(PluginEvent event) {
+        Object value = nativeValue(event, "union_openid");
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     private static String nickname(PluginEvent event) {

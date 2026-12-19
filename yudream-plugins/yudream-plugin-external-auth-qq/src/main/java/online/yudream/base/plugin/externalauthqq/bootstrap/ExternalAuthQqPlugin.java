@@ -29,7 +29,7 @@ import online.yudream.base.plugin.spi.system.auth.PluginExternalLoginProvider;
 })
 public final class ExternalAuthQqPlugin implements YuDreamPlugin {
     public static final String CODE = "external-auth-qq";
-    public static final String VERSION = "0.2.1";
+    public static final String VERSION = "0.2.3";
     public static final String MANAGE_PERMISSION = "plugin:external-auth-qq:manage";
 
     @Override
@@ -54,6 +54,11 @@ public final class ExternalAuthQqPlugin implements YuDreamPlugin {
             @Override
             public java.util.Optional<Boolean> unionIdMatches(Long userId, String unionId) {
                 return settings.unionProbe() ? unions.matches(userId, unionId) : java.util.Optional.empty();
+            }
+
+            @Override
+            public java.util.Optional<Long> findUserIdByUnionId(String unionId) {
+                return settings.unionProbe() ? unions.owner(unionId) : java.util.Optional.empty();
             }
         });
         context.registerHttpController(new SettingsController(settings, mapper, unions));

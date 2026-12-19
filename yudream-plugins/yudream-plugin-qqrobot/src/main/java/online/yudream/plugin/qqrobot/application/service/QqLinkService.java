@@ -84,6 +84,7 @@ public final class QqLinkService {
     private final LegacyMembers legacy;
     private Predicate<String> reserved = code -> false;
     private java.util.function.Consumer<String> undone = nickname -> { };
+    private Function<String, Optional<Long>> unionOwner = union -> Optional.empty();
 
     /**
      * @param refusal 官网账号不能关联 / 入群的原因，可以时为空；暂时查不到时抛异常，绝不放行
@@ -119,6 +120,15 @@ public final class QqLinkService {
     /** 正在使用的游戏绑定码也可能是 6 位：发码时避开，群里收到时让游戏绑定处理。 */
     public void attachReserved(Predicate<String> reserved) {
         this.reserved = reserved;
+    }
+
+    /** 按 unionid 查用同一个 QQ 登录过的官网账号。 */
+    public void attachUnionOwner(Function<String, Optional<Long>> unionOwner) {
+        this.unionOwner = unionOwner;
+    }
+
+    public Optional<Long> unionOwner(String union) {
+        return union == null || union.isBlank() ? Optional.empty() : unionOwner.apply(union);
     }
 
     /** 玩家在官网否认一条新关联时通知管理员（对方可能已经凭它进群）。 */
@@ -291,13 +301,31 @@ public final class QqLinkService {
             return Optional.of(OTHER_QQ);
         }
         try {
-            link(owner, identity, nickname, Map.of("left", false, "pendingJoin", false, "verifiedAt", at));
+            link(owner, identity, nickname, "code", Map.of("left", false, "pendingJoin", false, "verifiedAt", at));
         } catch (IllegalArgumentException | IllegalStateException error) {
             return Optional.of("关联失败，该 QQ 可能已关联其他官网账号，请联系管理员。");
         }
         accepted(owner, identity);
         String name = clean(nickname).replaceAll("[<>@\\[\\]]", "");
         return Optional.of("已关联官网账号" + (name.isBlank() ? "" : "，QQ 昵称「" + name + "」") + "。如果不是你本人操作，可在 24 小时内到官网解除。");
+    }
+
+    /**
+     * 已在群内、还没关联的成员说话时，凭事件里的 union_openid 认出本人并直接关联，不回消息。
+     * 玩家否认过的关联不再自动建立；审核没过、同群已有另一个 QQ 或查询出错时什么都不做。
+     */
+    public synchronized void recognize(PluginMessagingIdentity identity, String nickname, String union, long sentAt) {
+        if (identity == null || union == null || union.isBlank() || !"official".equals(identity.protocol())
+                || !groups.acceptsCode(identity.groupOpenid()) || number(member(identity).get("undoneAt")) > 0) return;
+        try {
+            if (owner(identity).isPresent()) return;
+            var owner = unionOwner(union);
+            if (owner.isEmpty() || refusal.apply(owner.get()).isPresent() || sameGroup(owner.get(), identity)) return;
+            link(owner.get(), identity, nickname, "union", Map.of("left", false, "pendingJoin", false, "verifiedAt", Math.min(sentAt, clock.millis())));
+            accepted(owner.get(), identity);
+        } catch (RuntimeException error) {
+            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "按 unionid 关联未完成: {0}", error.getClass().getSimpleName());
+        }
     }
 
     /** 群消息里提交的验证码：@ 机器人或带「绑定」，且除验证码外没有别的内容。 */
@@ -339,7 +367,7 @@ public final class QqLinkService {
      * 写入一条新关联。官方群身份先只记在本插件，可解除时间过后由 {@link #tick} 写进宿主；
      * QQ 号身份照旧直接写宿主，不提供自行解除。
      */
-    private void link(Long owner, PluginMessagingIdentity identity, String nickname, Map<String, Object> presence) {
+    private void link(Long owner, PluginMessagingIdentity identity, String nickname, String by, Map<String, Object> presence) {
         long now = clock.millis();
         boolean official = "official".equals(identity.protocol());
         var before = documents.findById(MEMBERS, key(identity));
@@ -349,7 +377,7 @@ public final class QqLinkService {
         member.putIfAbsent("nickname", "");
         member.putAll(presence);
         member.put("linkedAt", now);
-        member.put("linkedBy", "code");
+        member.put("linkedBy", by);
         member.put("hostPending", official);
         member.put("undoUntil", official ? now + UNDO_TTL : 0L);
         save(identity, member);
@@ -405,7 +433,12 @@ public final class QqLinkService {
      * 核对一次入群申请。已关联且审核通过的成员不用验证码直接放行；其余人须填对官网验证码，且该官网账号审核通过。
      * 放行的同时写入关联，但标为「待入群」，收到入群事件或首次发言后才算在群内。官网账号查不到时抛异常，由调用方重试。
      */
-    public synchronized JoinDecision admit(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt) {
+    public JoinDecision admit(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt) {
+        return admit(identity, nickname, answers, appliedAt, "");
+    }
+
+    /** @param union 申请事件里的 union_openid；能对上官网 QQ 登录的 unionid 时不看验证码，直接按该账号核对 */
+    public synchronized JoinDecision admit(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt, String union) {
         if (!WebsiteGameBinding.usable(identity) || !groups.enabled(identity.groupOpenid())) return new JoinDecision(JoinOutcome.IGNORED, "");
         purge();
         var current = owner(identity);
@@ -415,6 +448,8 @@ public final class QqLinkService {
             pendingJoin(current.get(), identity, nickname, appliedAt);
             return new JoinDecision(JoinOutcome.APPROVE, "");
         }
+        var known = unionOwner(union);
+        if (known.isPresent()) return approve(known.get(), identity, nickname, appliedAt, "union");
         String blocked = blocked(identity);
         if (blocked != null) return reject(blocked);
         var candidates = candidates(answers == null ? "" : String.join("\n", answers));
@@ -423,12 +458,15 @@ public final class QqLinkService {
         var likely = candidates.stream().filter(value -> !guessable(value)).toList();
         if (likely.size() > 1) return reject(JOIN_ONE_CODE);
         Long owner = match(identity, likely.isEmpty() ? candidates.getFirst() : likely.getFirst());
-        if (owner == null) return reject(JOIN_WRONG_CODE);
+        return owner == null ? reject(JOIN_WRONG_CODE) : approve(owner, identity, nickname, appliedAt, "code");
+    }
+
+    private JoinDecision approve(Long owner, PluginMessagingIdentity identity, String nickname, long appliedAt, String by) {
         var reason = refusal.apply(owner);
         if (reason.isPresent()) return reject(reason.get());
         if (sameGroup(owner, identity)) return reject(JOIN_OTHER_QQ);
         try {
-            link(owner, identity, nickname, Map.of("pendingJoin", true, "pendingAt", appliedAt, "verifiedAt", 0L));
+            link(owner, identity, nickname, by, Map.of("pendingJoin", true, "pendingAt", appliedAt, "verifiedAt", 0L));
         } catch (IllegalArgumentException | IllegalStateException error) {
             if (owner(identity).filter(value -> !value.equals(owner)).isPresent()) return reject(JOIN_TAKEN);
             throw error;

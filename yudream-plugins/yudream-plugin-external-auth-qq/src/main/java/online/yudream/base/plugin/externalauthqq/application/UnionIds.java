@@ -47,6 +47,14 @@ public final class UnionIds {
         }
     }
 
+    /** 用这个 unionid 登录过的官网账号；没有登录过，或（异常情况）对应多个账号时为空。 */
+    public Optional<Long> owner(String unionId) {
+        if (unionId == null || unionId.isBlank()) return Optional.empty();
+        var found = docs.findByField(COLLECTION, "union", hash(unionId.trim()), 1, 20).stream()
+                .map(row -> userByOpenId.apply(String.valueOf(row.get("openid")))).flatMap(Optional::stream).distinct().toList();
+        return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
+    }
+
     /** 各状态的次数：ok 取到 / absent 没有返回 / error-错误码（如没有权限）/ request-failed。 */
     public Map<String, Long> summary() {
         var result = new HashMap<String, Long>();

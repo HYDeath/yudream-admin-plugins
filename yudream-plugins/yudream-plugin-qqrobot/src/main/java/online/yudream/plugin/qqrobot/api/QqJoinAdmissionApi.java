@@ -14,5 +14,10 @@ public interface QqJoinAdmissionApi {
      *
      * @param answers 申请人填写的验证消息或问题答案，不含题目
      */
-    Map<String, String> decide(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt);
+    default Map<String, String> decide(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt) {
+        return decide(identity, nickname, answers, appliedAt, "");
+    }
+
+    /** @param unionOpenid 申请事件里的 union_openid（用户统一标识），没有时为空串；与 QQ 登录的 unionid 相同即认出本人，不用验证码 */
+    Map<String, String> decide(PluginMessagingIdentity identity, String nickname, List<String> answers, long appliedAt, String unionOpenid);
 }

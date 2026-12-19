@@ -11,4 +11,9 @@ public interface QqOAuthIdentityApi {
     default Optional<Boolean> unionIdMatches(Long userId, String unionId) {
         return Optional.empty();
     }
+
+    /** 用这个 unionid（同一 QQ 在互联各应用与关联机器人中的统一标识）登录过官网的账号；查询出错时抛异常。 */
+    default Optional<Long> findUserIdByUnionId(String unionId) {
+        return Optional.empty();
+    }
 }

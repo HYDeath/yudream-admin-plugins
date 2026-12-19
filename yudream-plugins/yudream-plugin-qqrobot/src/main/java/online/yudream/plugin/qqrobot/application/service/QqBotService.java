@@ -168,6 +168,10 @@ public class QqBotService {
         }
         PluginMessagingIdentity member = "message_receive".equals(type) ? groupIdentity(event) : null;
         seenInGroup(member, event, "spoke");
+        // 带数字的可能是在发验证码，留给下面处理
+        if (member != null && links != null && QqLinkService.candidates(event.content()).isEmpty()) {
+            links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), timeOf(event));
+        }
         if (messaging == null) {
             return;
         }

@@ -160,6 +160,7 @@ public class QqRobotPlugin implements YuDreamPlugin {
         codes.attachReserved(links::activeCode);
         links.onUndone(nickname -> notices.publish("warning", "QQ 关联被玩家否认",
                 "玩家在官网否认了 QQ 昵称「" + nickname + "」的关联，已解除。对方可能已经凭验证码进群，请到群里核对。"));
+        links.attachUnionOwner(union -> online.yudream.plugin.qqrobot.application.service.UnionProbeService.loginOwner(context, union));
         linkRef.set(links);
         online.yudream.plugin.qqrobot.application.service.GroupMembershipCheck membership = null;
         if (context.dependencyAvailable("registration-provision")) {
@@ -180,8 +181,8 @@ public class QqRobotPlugin implements YuDreamPlugin {
             }
         }
         // 入群申请核对：由 qqbot-automation 在群策略开启「以官网审核结果为准」时调用
-        context.exposeService(online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi.class, (identity, nickname, answers, appliedAt) -> {
-            var decision = links.admit(identity, nickname, answers, appliedAt);
+        context.exposeService(online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi.class, (identity, nickname, answers, appliedAt, union) -> {
+            var decision = links.admit(identity, nickname, answers, appliedAt, union);
             return java.util.Map.of("outcome", decision.outcome().name(), "reason", decision.reason());
         });
         bridge.attachWebsiteBinding(websiteBinding);
