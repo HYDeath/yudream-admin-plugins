@@ -67,4 +67,41 @@ class UnionAdmissionTest extends GroupLeaveFixture {
         links.recognize(who("member-b"), "阿乙", "U77", clock.now);
         assertFalse(links.linked(77L));
     }
+
+    GroupRosterImport roster(online.yudream.base.plugin.spi.system.messaging.PluginMessagingRawService raw) {
+        store.save(GroupRosterImport.COLLECTION, "request", Map.of("pending", true, "appId", "app"));
+        return new GroupRosterImport(store, () -> List.of("group-1"), () -> List.of(
+                new online.yudream.base.plugin.spi.system.messaging.PluginMessagingConnection("conn-1", "bot", "qq", "bot-1", "official")), raw, links, 0);
+    }
+
+    Map<?, ?> result() {
+        return (Map<?, ?>) ((List<?>) docs.get(GroupRosterImport.COLLECTION + "/request").get("results")).getFirst();
+    }
+
+    @Test
+    void rosterIsCheckedOnceAcrossPagesAndLinksSilently() {
+        List<String> calls = new ArrayList<>();
+        var roster = roster((connection, method, payload) -> {
+            calls.add(method);
+            return java.util.concurrent.CompletableFuture.completedFuture(method.contains("cursor=")
+                    ? Map.of("members", List.of(Map.of("member_openid", "member-b", "union_openid", "U77")), "next_cursor", "")
+                    : Map.of("members", List.of(Map.of("member_openid", "stranger"), Map.of("member_openid", "bot-2", "bot", true)), "next_cursor", "p2"));
+        });
+        roster.runIfRequested();
+        roster.runIfRequested();
+        assertEquals(2, calls.size(), "只跑一次，共两页");
+        assertEquals(2, result().get("members"));
+        assertEquals(1, result().get("linked"));
+        assertEquals(true, result().get("complete"));
+        assertTrue(links.linked(77L));
+        assertTrue(sent.isEmpty());
+    }
+
+    @Test
+    void refusedRosterIsReportedAndNotRetried() {
+        var roster = roster((connection, method, payload) -> java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("11253 no permission")));
+        roster.runIfRequested();
+        assertTrue(String.valueOf(result().get("error")).contains("11253"));
+        assertEquals(false, docs.get(GroupRosterImport.COLLECTION + "/request").get("pending"));
+    }
 }

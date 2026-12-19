@@ -217,6 +217,11 @@ public class QqRobotPlugin implements YuDreamPlugin {
         context.onDispose(context.interactions().onNative(new PluginInteractionFilter(
                 java.util.Set.of("group_request", "group_member_decrease", "group_member_increase"), null, null, null), probe::onEvent));
         context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.UnionProbeController(probe));
+        var roster = new online.yudream.plugin.qqrobot.application.service.GroupRosterImport(context.documents(),
+                () -> settings.groups(1, 100).stream().filter(group -> group.enabled()).map(group -> group.groupId()).toList(),
+                () -> context.framework().messaging().connections(), context.framework().messagingRaw(), links);
+        roster.start();
+        context.onDispose(roster::stop);
         qqBot.attachMessaging(context.framework().messaging());
 		qqBot.attachSiteBindings(siteUsers, context.framework().qqBindings());
         // 其它插件的已注册命令由宿主 dispatcher 分发；已发布 SPI 不提供命令重发端口。

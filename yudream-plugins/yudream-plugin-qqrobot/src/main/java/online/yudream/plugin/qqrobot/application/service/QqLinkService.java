@@ -311,20 +311,22 @@ public final class QqLinkService {
     }
 
     /**
-     * 已在群内、还没关联的成员说话时，凭事件里的 union_openid 认出本人并直接关联，不回消息。
+     * 已在群内、还没关联的成员（发言时或一次性核对名单时），凭事件里的 union_openid 认出本人并直接关联，不回消息。
      * 玩家否认过的关联不再自动建立；审核没过、同群已有另一个 QQ 或查询出错时什么都不做。
      */
-    public synchronized void recognize(PluginMessagingIdentity identity, String nickname, String union, long sentAt) {
+    public synchronized boolean recognize(PluginMessagingIdentity identity, String nickname, String union, long sentAt) {
         if (identity == null || union == null || union.isBlank() || !"official".equals(identity.protocol())
-                || !groups.acceptsCode(identity.groupOpenid()) || number(member(identity).get("undoneAt")) > 0) return;
+                || !groups.acceptsCode(identity.groupOpenid()) || number(member(identity).get("undoneAt")) > 0) return false;
         try {
-            if (owner(identity).isPresent()) return;
+            if (owner(identity).isPresent()) return false;
             var owner = unionOwner(union);
-            if (owner.isEmpty() || refusal.apply(owner.get()).isPresent() || sameGroup(owner.get(), identity)) return;
+            if (owner.isEmpty() || refusal.apply(owner.get()).isPresent() || sameGroup(owner.get(), identity)) return false;
             link(owner.get(), identity, nickname, "union", Map.of("left", false, "pendingJoin", false, "verifiedAt", Math.min(sentAt, clock.millis())));
             accepted(owner.get(), identity);
+            return true;
         } catch (RuntimeException error) {
             System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "按 unionid 关联未完成: {0}", error.getClass().getSimpleName());
+            return false;
         }
     }
 
