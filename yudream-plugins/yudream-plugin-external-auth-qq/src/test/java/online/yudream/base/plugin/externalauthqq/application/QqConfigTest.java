@@ -31,5 +31,10 @@ class QqConfigTest {
             assertTrue(url.contains("redirect_uri=https%3A%2F%2Ftest.example%2Fexternal-login%2Fcallback"));
             assertTrue(url.contains("state=synthetic-state"));assertFalse(url.contains("synthetic-config-key"));
         }
+        settings.update(Map.of("redirectUri","https://old.example/api/qq-callback"));
+        assertEquals("https://old.example/api/qq-callback",settings.redirectUri());
+        for(String bad:List.of("https://old.example/api/qq-callback?x=1","https://old.example/api/other","https://old.example/api/qq-callback/x"))
+            assertThrows(IllegalArgumentException.class,()->settings.update(Map.of("redirectUri",bad)));
+        assertEquals("https://old.example/api/qq-callback",settings.redirectUri());
     }
 }

@@ -21,6 +21,8 @@ public final class SettingsService {
         secret = context.secrets().get(KEY).map(bytes -> new String(bytes, StandardCharsets.UTF_8)).orElse("");
     }
     public boolean enabled() { return Boolean.TRUE.equals(cached.get("enabled")) && configured(); }
+    /** 站点前端回调页；/api/qq-callback 是旧官网已在 QQ 平台登记的地址，由旧域名网关带参数 302 到前端回调页。 */
+    private static final Set<String> CALLBACK_PATHS = Set.of("/external-login/callback", "/api/qq-callback");
     public boolean configured() { return !appId().isBlank() && !redirectUri().isBlank() && !secret.isBlank(); }
     /** 测试用：登录后另外查一次 unionid，只用于和群成员事件比对。 */
     public boolean unionProbe() { return Boolean.TRUE.equals(cached.get("unionProbe")); }
@@ -55,7 +57,7 @@ public final class SettingsService {
         if (!redirect.isBlank()) {
             URI uri;
             try { uri = URI.create(redirect); } catch (IllegalArgumentException e) { throw new IllegalArgumentException("回调地址无效"); }
-            if (!Set.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null || uri.getRawQuery() != null || !"/external-login/callback".equals(uri.getPath())) throw new IllegalArgumentException("请使用站点的 /external-login/callback 页面地址，并在 QQ 平台登记相同地址");
+            if (!Set.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null || uri.getRawQuery() != null || !CALLBACK_PATHS.contains(uri.getPath())) throw new IllegalArgumentException("请使用站点的 /external-login/callback 页面地址，并在 QQ 平台登记相同地址");
         }
         if (String.valueOf(next.getOrDefault("displayName", "")).length() > 40 || nextKey.length() > 512) throw new IllegalArgumentException("配置长度超限");
         if (!nextKey.equals(secret)) context.secrets().put(KEY, nextKey.getBytes(StandardCharsets.UTF_8));
