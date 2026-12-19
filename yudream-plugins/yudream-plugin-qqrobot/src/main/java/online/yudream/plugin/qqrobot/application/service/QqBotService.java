@@ -686,15 +686,27 @@ public class QqBotService {
         try {
             var owner = links.owner(identity);
             if (owner.isEmpty() || links.presence(owner.get()) != QqLinkService.Presence.OUT) return;
-            for (String name : websiteBinding.activeRoles(owner.get())) {
-                for (var dispatch : kicker.apply(name, LEFT_GROUP_KICK)) {
-                    System.getLogger("qqrobot").log(System.Logger.Level.INFO, "退群踢出 " + dispatch.target()
-                            + (dispatch.sent() ? " 已下发" : " 失败：" + dispatch.error()));
-                }
-            }
+            kickRoles(owner.get(), LEFT_GROUP_KICK);
         } catch (RuntimeException | LinkageError error) {
             System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "退群踢出未完成，稍后重试: " + error);
         }
+    }
+
+    private void kickRoles(Long owner, String reason) {
+        for (String name : websiteBinding.activeRoles(owner)) {
+            for (var dispatch : kicker.apply(name, reason)) {
+                System.getLogger("qqrobot").log(System.Logger.Level.INFO, "退群踢出 " + dispatch.target()
+                        + (dispatch.sent() ? " 已下发" : " 失败：" + dispatch.error()));
+            }
+        }
+    }
+
+    /** 老玩家在旧机器人那边解绑（退群）后踢下线；没开「入群才能进服」时只清掉标记。 */
+    public void kickLegacyGone() {
+        if (kicker == null || links == null || websiteBinding == null) return;
+        links.drainLegacy(owner -> {
+            if (settings.bindSettings().groupEntryRequired()) kickRoles(owner, GroupEntryGate.LEGACY_GONE);
+        });
     }
 
     public GroupLeaveService groupLeaves(online.yudream.base.plugin.spi.system.storage.PluginDocumentStore documents, java.time.Clock clock) {

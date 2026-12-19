@@ -14,6 +14,8 @@ public final class GroupEntryGate {
     static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
     static final String HOW = "到官网获取 6 位验证码，填进 QQ 群的入群申请，通过后即可进服。";
 
+    static final String LEGACY_GONE = "你的 QQ 绑定已失效（可能退过群），主号和小号暂时不能进服。\n账号、游戏 ID 和存档都还在：用原来的 QQ 登录官网，在「绑定」里复制 6 位验证码，\n填进 QQ 群的入群申请，通过后立即恢复。";
+
     private final SettingsService settings;
     private final QqLinkService links;
     private final Clock clock;
@@ -44,7 +46,8 @@ public final class GroupEntryGate {
             case IN -> Optional.empty();
             case PENDING -> Optional.of("你的入群申请已通过，正式进入 QQ 群后即可进服。\n如果已经在群里，请在群里发一句话再试。");
             case OUT -> Optional.of("你现在不在服务器 QQ 群里，主号和小号都不能进服。\n请重新申请加入 QQ 群，进群后即可进服。");
-            case NEVER -> knownSince > 0 && knownSince < current.groupEntrySince() && exempt(current) ? Optional.empty()
+            case NEVER -> links.legacyState(owner) == LegacyMembers.State.GONE ? Optional.of(LEGACY_GONE)
+                    : knownSince > 0 && knownSince < current.groupEntrySince() && exempt(current) ? Optional.empty()
                     : Optional.of("进服需要先加入 QQ 群。请" + HOW);
         };
     }

@@ -81,6 +81,7 @@ public final class QqLinkService {
     private final Map<Long, Code> codes = new HashMap<>();
     private final Map<Long, String> conflicts = new HashMap<>();
     private final Map<String, Deque<Long>> misses = new HashMap<>();
+    private final LegacyMembers legacy;
     private Predicate<String> reserved = code -> false;
     private java.util.function.Consumer<String> undone = nickname -> { };
 
@@ -100,6 +101,7 @@ public final class QqLinkService {
         this.refusal = refusal;
         this.clock = clock;
         this.digits = digits;
+        this.legacy = new LegacyMembers(documents);
         for (int page = 1; ; page++) {
             var rows = documents.findAll(CODES, page, 500);
             for (var row : rows) {
@@ -197,6 +199,7 @@ public final class QqLinkService {
                     "undoUntil", undo ? time(member.get("undoUntil")) : ""));
         }
         result.put("linked", linked(owner));
+        result.put("legacy", switch (legacyState(owner)) { case IN -> "in"; case GONE -> "gone"; case NONE -> ""; });
         result.put("presence", presence(owner).name().toLowerCase(java.util.Locale.ROOT));
         result.put("links", links);
         var open = groups.codeGroups();
@@ -610,7 +613,7 @@ public final class QqLinkService {
 
     public Presence presence(Long owner) {
         var all = linkedIdentities(owner, true);
-        if (all.isEmpty()) return Presence.NEVER;
+        if (all.isEmpty()) return legacy.state(owner) == LegacyMembers.State.IN ? Presence.IN : Presence.NEVER;
         boolean pending = false;
         for (var identity : all) {
             if (!groups.enabled(identity.groupOpenid())) continue;
@@ -621,9 +624,19 @@ public final class QqLinkService {
         return pending ? Presence.PENDING : Presence.OUT;
     }
 
-    /** 该账号是否有在群内的已关联群身份。官方群身份只来自真实群事件；QQ 号身份须经验证码确认。 */
+    /** 该账号是否有在群内的已关联群身份。官方群身份只来自真实群事件；QQ 号身份须经验证码确认；老玩家认旧机器人的绑定。 */
     public boolean linked(Long owner) {
-        return !present(owner).isEmpty();
+        return !present(owner).isEmpty() || legacyState(owner) == LegacyMembers.State.IN;
+    }
+
+    /** 老玩家的旧机器人绑定；关联过官方群身份的账号一律返回 NONE，以官方记录为准。 */
+    public LegacyMembers.State legacyState(Long owner) {
+        return linkedIdentities(owner, true).isEmpty() ? legacy.state(owner) : LegacyMembers.State.NONE;
+    }
+
+    /** 处理同步脚本标记的「刚解绑」老玩家；期间已用验证码关联或重新绑定的不踢。 */
+    void drainLegacy(java.util.function.Consumer<Long> kick) {
+        legacy.drain(owner -> { if (legacyState(owner) == LegacyMembers.State.GONE) kick.accept(owner); });
     }
 
     /** 除 except 外，该账号是否还在另一个已启用的群。 */

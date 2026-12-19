@@ -202,7 +202,10 @@ public class QqRobotPlugin implements YuDreamPlugin {
         var leaves = qqBot.groupLeaves(context.documents(), java.time.Clock.systemUTC());
         qqBot.attachGroupLink(links, leaves, membership);
         qqBot.attachKicker(bridge::kickOnline);
-        leaves.alsoRun(links::tick);
+        leaves.alsoRun(() -> {
+            links.tick();
+            qqBot.kickLegacyGone();
+        });
         leaves.start();
         context.onDispose(leaves::stop);
         context.registerHttpController(new online.yudream.plugin.qqrobot.interfaces.controller.QqLinkController(links, leaves));
