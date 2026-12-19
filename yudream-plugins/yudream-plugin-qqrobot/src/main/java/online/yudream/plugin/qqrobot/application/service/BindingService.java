@@ -23,6 +23,8 @@ public class BindingService {
     private final SettingsService settings;
 
     private static final String UNLINKS = "qqrobot-alt-unlinks";
+    /** 小号解绑冷却天数，沿用旧官网后台的设置。 */
+    private static final int ALT_UNLINK_COOLDOWN_DAYS = 60;
     private final PluginUserService users;
     private final Clock clock;
 
@@ -346,7 +348,7 @@ public class BindingService {
         String id = owner + ":" + record.playerUuid();
         if (documents.findById(UNLINKS, id).isEmpty()) {
             documents.save(UNLINKS, id, Map.of("id", id, "owner", owner.toString(), "uuid", record.playerUuid(),
-                    "player", record.playerName(), "unboundAt", now.toString(), "expiresAt", now.plus(Duration.ofDays(180)).toString()));
+                    "player", record.playerName(), "unboundAt", now.toString(), "expiresAt", now.plus(Duration.ofDays(ALT_UNLINK_COOLDOWN_DAYS)).toString()));
         }
         delete(record);
     }

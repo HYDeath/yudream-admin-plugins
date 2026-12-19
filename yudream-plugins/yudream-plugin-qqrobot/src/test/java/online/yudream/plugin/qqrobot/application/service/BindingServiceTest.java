@@ -294,9 +294,9 @@ class BindingServiceTest {
         assertTrue(day.apply(2).unlinkHistory(42L).isEmpty());
         day.apply(2).unbindOwned("90100","milky","321","group","Alt");
         day.apply(2).bindWithResult("local-member","","Alt2","A","group","123","official",third);
-        assertThrows(QqRobotException.class, () -> day.apply(181).unbindOwned("local-member","official","123","group","Alt2"));
-        assertTrue(day.apply(182).unbindOwned("local-member","official","123","group","Alt2").isPresent());
-        assertEquals(1, day.apply(182).siteRecords(42L).size());
+        assertThrows(QqRobotException.class, () -> day.apply(61).unbindOwned("local-member","official","123","group","Alt2"));
+        assertTrue(day.apply(62).unbindOwned("local-member","official","123","group","Alt2").isPresent());
+        assertEquals(1, day.apply(62).siteRecords(42L).size());
     }
 
     @Test
