@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class CommentQueryTest {
     @Test void decodesPublicVideoLocally() {
         assertEquals("170001", CommentQuery.aid("BV17x411w7KC"));
+        assertEquals("117271364113938", CommentQuery.aid("BV1pYeL6vEcT"));
         assertThrows(IllegalArgumentException.class, () -> CommentQuery.aid("BV1000000000"));
     }
 

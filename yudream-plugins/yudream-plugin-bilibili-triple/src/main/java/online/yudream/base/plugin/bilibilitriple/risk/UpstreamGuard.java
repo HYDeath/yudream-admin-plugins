@@ -35,6 +35,9 @@ public final class UpstreamGuard {
     public void risk() {
         Map<String, Object> old = docs.findById("upstream_guard", "global").orElse(Map.of());
         int strikes = ((Number) old.getOrDefault("strikes", 0)).intValue();
+        // 上次冷却结束后平稳超过最大冷却时长，重新从初始冷却算起
+        long ended = ((Number) old.getOrDefault("blockedUntil", 0L)).longValue();
+        if (clock.millis() - ended > settings.number("riskMaxSeconds") * 1000L) strikes = 0;
         long seconds = Math.min(settings.number("riskMaxSeconds"), (long) settings.number("riskBaseSeconds") * (1L << Math.min(strikes, 12)));
         docs.save("upstream_guard", "global", Map.of("strikes", Math.min(13, strikes + 1), "blockedUntil", clock.millis() + seconds * 1000L));
         throw new BiliFailure("upstream_risk", 429, "B站已限制请求，系统进入冷却，请等待后再检测", seconds);

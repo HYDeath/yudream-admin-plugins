@@ -18,6 +18,16 @@ public final class TripleAdminController {
     public PluginHttpResponse settings(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("values", settings.effective(), "upstream", upstream.state())); }
     @PluginHttpEndpoint(method="PUT", path="/admin/settings", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
     public PluginHttpResponse save(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("values", settings.update(HttpSupport.body(request)))); }
+    @PluginHttpEndpoint(method="GET", path="/admin/videos", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse videos(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("videos", service.adminVideos())); }
+    @PluginHttpEndpoint(method="PUT", path="/admin/videos", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse saveVideo(PluginHttpRequest request) {
+        return HttpSupport.guard(() -> {
+            var body = HttpSupport.body(request);
+            return Map.of("videos", service.saveVideo(String.valueOf(body.getOrDefault("bvid", "")), String.valueOf(body.getOrDefault("title", "")),
+                    String.valueOf(body.getOrDefault("owner", "")), String.valueOf(body.getOrDefault("cover", ""))));
+        });
+    }
     @PluginHttpEndpoint(method="GET", path="/admin/bindings", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
     public PluginHttpResponse bindings(PluginHttpRequest request) { return HttpSupport.guard(() -> service.adminBindings(HttpSupport.integer(request, "page", 1, 100000), HttpSupport.integer(request, "size", 20, 100), HttpSupport.query(request, "keyword"))); }
     @PluginHttpEndpoint(method="POST", path="/admin/bindings/{userId}/unbind", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)

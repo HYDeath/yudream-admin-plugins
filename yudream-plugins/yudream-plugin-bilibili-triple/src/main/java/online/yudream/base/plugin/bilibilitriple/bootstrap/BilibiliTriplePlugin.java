@@ -21,7 +21,7 @@ import online.yudream.base.plugin.spi.core.*;
     @PluginRoute(path="/platform/plugins/bilibili-triple/bindings",name="platform-plugin-bilibili-triple-bindings",title="绑定管理",component="bilibili-triple/Bindings",permission=BilibiliTriplePlugin.MANAGE_PERMISSION,sort=91)
 })
 public final class BilibiliTriplePlugin implements YuDreamPlugin {
-    public static final String CODE="bilibili-triple", VERSION="0.3.0";
+    public static final String CODE="bilibili-triple", VERSION="0.3.1";
     public static final String USE_PERMISSION="plugin:bilibili-triple:use", MANAGE_PERMISSION="plugin:bilibili-triple:manage";
     @Override public void onEnable(PluginContext context) {
         ObjectMapper mapper = new ObjectMapper(); Clock clock = Clock.systemUTC();

@@ -225,4 +225,26 @@ class BilibiliFlowTest {
         },time).videos(List.of("BV1TEST00001")).getFirst();
         assertEquals("",plain.get("title")); assertEquals("",plain.get("cover")); assertEquals("BV1TEST00001",plain.get("bvid"));
     }
+    @Test void adminVideoInfoWinsAndSkipsUpstream() {
+        assertThrows(IllegalArgumentException.class, () -> service.saveVideo("BV1other0001", "x", "", ""));
+        assertThrows(IllegalArgumentException.class, () -> service.saveVideo("BV1TEST00001", "x", "", "https://example.com/a.jpg"));
+        assertThrows(IllegalArgumentException.class, () -> service.saveVideo("BV1TEST00001", "x", "", "data:image/svg+xml;base64,AAAA"));
+        assertThrows(IllegalArgumentException.class, () -> service.saveVideo("BV1TEST00001", "x", "", "data:image/png;base64,AAAA"));
+        String png = "data:image/png;base64," + Base64.getEncoder().encodeToString(new byte[]{(byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0});
+        service.saveVideo("BV1TEST00001", " 后台标题 ", "后台 UP", png);
+        var video = service.videos().getFirst();
+        assertEquals("后台标题", video.get("title")); assertEquals("后台 UP", video.get("owner")); assertEquals(png, video.get("cover"));
+        assertEquals(0, calls, "后台填好后不再请求 B 站");
+        service.saveVideo("BV1TEST00001", "只改标题", "", "");
+        video = service.videos().getFirst();
+        assertEquals("只改标题", video.get("title")); assertEquals("某位 UP", video.get("owner")); assertEquals("data:image/jpeg;base64,AQID", video.get("cover"));
+        service.saveVideo("BV1TEST00001", "", "", "");
+        assertEquals("视频标题", service.videos().getFirst().get("title"));
+    }
+    @Test void quietPeriodRestartsTheCooldownLadder() {
+        var guard = new online.yudream.base.plugin.bilibilitriple.risk.UpstreamGuard(docs, settings, time);
+        assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk);
+        time.at += (1800 + 21600 + 1) * 1000L;
+        assertEquals(1800, assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk).retry());
+    }
 }

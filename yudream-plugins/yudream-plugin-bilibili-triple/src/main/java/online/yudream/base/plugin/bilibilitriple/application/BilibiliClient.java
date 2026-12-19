@@ -120,9 +120,8 @@ public final class BilibiliClient implements BiliGateway {
         for (String bvid : bvids) {
             if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
             String cookie = sessionCookie(session);
-            JsonNode info = get(API + "/x/web-interface/view", Map.of("bvid", bvid), cookie).data();
-            String aid = required(info, "aid");
-            if (!aid.matches("[1-9][0-9]*")) throw failure("无法读取视频编号");
+            // 视频编号在本地换算：视频信息接口常被风控，不能让它影响三连核验
+            String aid = CommentQuery.aid(bvid);
             JsonNode like = get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data();
             JsonNode coin = get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data();
             JsonNode fav = get(API + "/x/v2/fav/video/favoured", Map.of("aid", aid), cookie).data();
@@ -137,7 +136,7 @@ public final class BilibiliClient implements BiliGateway {
     }
     @Override public Info info(String bvid) {
         if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
-        JsonNode data = get(API + "/x/web-interface/view", Map.of("bvid", bvid), "").data();
+        JsonNode data = get(API + "/x/web-interface/view", Map.of("bvid", bvid), "", false).data();
         return new Info(required(data, "title"), data.path("owner").path("name").asText(""), data.path("pic").asText(""));
     }
     @Override public Image image(String url) {
@@ -153,7 +152,9 @@ public final class BilibiliClient implements BiliGateway {
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw failure("请求已取消"); }
         catch (java.io.IOException e) { throw failure("图片不可用"); }
     }
-    private Reply get(String endpoint, Map<String, String> params, String cookies) {
+    private Reply get(String endpoint, Map<String, String> params, String cookies) { return get(endpoint, params, cookies, true); }
+    /** essential=false：只影响展示的请求，被拦时直接放弃，不让扫码与评论核验一起进入冷却。 */
+    private Reply get(String endpoint, Map<String, String> params, String cookies, boolean essential) {
         return guard.execute(() -> {
             String query = params.entrySet().stream().map(e -> encode(e.getKey()) + "=" + encode(e.getValue())).reduce((a,b) -> a + "&" + b).orElse("");
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(endpoint + (query.isEmpty() ? "" : "?" + query)))
@@ -164,7 +165,7 @@ public final class BilibiliClient implements BiliGateway {
             try {
                 HttpResponse<java.io.InputStream> response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
                 try (var stream = response.body()) {
-                    if (response.statusCode() == 412 || response.statusCode() == 429) guard.risk();
+                    if (essential && (response.statusCode() == 412 || response.statusCode() == 429)) guard.risk();
                     if (response.statusCode() / 100 != 2) throw failure("B站服务暂不可用");
                     byte[] bytes = stream.readNBytes(1_048_577);
                     if (bytes.length > 1_048_576) throw failure("B站响应超过允许大小");
@@ -175,7 +176,7 @@ public final class BilibiliClient implements BiliGateway {
                     if (code == -101 && endpoint.equals(API + "/x/web-interface/nav") && cookies.isEmpty()
                             && root.path("data").has("wbi_img")) return new Reply(root.path("data"), "");
                     if (code == -101 || code == -111) throw BiliFailure.expired();
-                    if (code == -412 || code == -799 || code == -352) guard.risk();
+                    if (essential && (code == -412 || code == -799 || code == -352)) guard.risk();
                     if (code == -403 && endpoint.endsWith("/reply/wbi/main")) mixinExpiresAt = 0;
                     if (code != 0) throw failure("B站未能完成查询（代码 " + code + "）");
                     String issued = response.headers().allValues("set-cookie").stream().map(v -> v.split(";",2)[0]).reduce((a,b) -> a + "; " + b).orElse("");

@@ -42,6 +42,12 @@ public final class TripleService implements BilibiliTripleApi {
         return uids.find(mid).map(entry -> new Profile(mid, entry.name(), media.avatar(entry.face()), entry.conflict()));
     }
     public List<Map<String,Object>> videos() { return media.videos(settings.bvids()); }
+    public List<Map<String,Object>> adminVideos() { return media.adminVideos(settings.bvids()); }
+    public List<Map<String,Object>> saveVideo(String bvid, String title, String owner, String cover) {
+        if (!settings.bvids().contains(bvid)) throw new IllegalArgumentException("请先在指定视频里添加并保存这个 BVID");
+        media.saveVideo(bvid, title, owner, cover);
+        return adminVideos();
+    }
 
     @Override public boolean enabled() { return settings.enabled() && !settings.bvids().isEmpty(); }
     public Map<String,Object> meta() {

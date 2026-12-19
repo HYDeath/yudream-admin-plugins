@@ -13,6 +13,7 @@ export interface TripleMeta {
   riskBaseSeconds: number
   riskMaxSeconds: number
 }
+export interface VideoInfo { bvid: string, title: string, owner: string, cover: string, shown: { title: string, owner: string, cover: string } }
 export interface Account { mid: string, name: string, bound?: boolean }
 export interface TripleStatus { bound: boolean, mid?: string, name?: string, boundAt?: string, candidate?: Account, verified: boolean }
 export interface TripleVideo { bvid: string, liked: boolean, coins: number, favoured: boolean, completed: boolean }

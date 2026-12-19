@@ -5,10 +5,12 @@ import { onMounted, ref } from 'vue'
 import { createAdminApi } from '../api/admin-api'
 import { errorMessage } from '../api/bili-api'
 import type { SettingSchema, TripleMeta } from '../types'
+import VideoInfoPanel from './VideoInfoPanel.vue'
 const props = defineProps<{ sdk: YuDreamPluginSdk }>()
 const api = createAdminApi(props.sdk), toast = useYdToast()
 const values = ref<TripleMeta | null>(null), schema = ref<SettingSchema | null>(null)
 const activeSection = ref('verification'), saving = ref(false), error = ref(''), blockedUntil = ref('')
+const videoPanel = ref<{ load: () => Promise<void> }[]>([])
 async function load() {
   try { const [definition, current] = await Promise.all([api.schema(), api.settings()]); schema.value = definition; values.value = current.values; blockedUntil.value = current.upstream.blockedUntil || '' }
   catch (e) { error.value = errorMessage(e) }
@@ -16,7 +18,7 @@ async function load() {
 async function save() {
   if (!values.value || saving.value) return
   saving.value = true
-  try { await api.save(values.value); toast.success('三连设置已保存'); error.value = '' }
+  try { await api.save(values.value); toast.success('三连设置已保存'); error.value = ''; await videoPanel.value[0]?.load() }
   catch (e) { error.value = errorMessage(e) }
   finally { saving.value = false }
 }
@@ -38,6 +40,7 @@ onMounted(load)
               <YdNumberField v-else :model-value="Number(values[field.key])" :min="field.min" :max="field.max" :disabled="saving" @update:model-value="setNumber(field.key, $event)" />
             </YdFormItem>
           </YdForm>
+          <VideoInfoPanel v-if="section.fields.some(field => field.type === 'tags')" ref="videoPanel" :sdk="props.sdk" />
         </YdSettingsSection>
       </template>
     </YdSettingsLayout>
