@@ -182,7 +182,8 @@ public class QqRobotPlugin implements YuDreamPlugin {
         }
         // 入群申请核对：由 qqbot-automation 在群策略开启「以官网审核结果为准」时调用
         context.exposeService(online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi.class, (identity, nickname, answers, appliedAt, union) -> {
-            var decision = links.admit(identity, nickname, answers, appliedAt, union);
+            var decision = links.admit(identity, nickname, answers, appliedAt, union)
+                    .forGroup(settings.joinApproveOnly(identity.groupOpenid()));
             return java.util.Map.of("outcome", decision.outcome().name(), "reason", decision.reason());
         });
         bridge.attachWebsiteBinding(websiteBinding);

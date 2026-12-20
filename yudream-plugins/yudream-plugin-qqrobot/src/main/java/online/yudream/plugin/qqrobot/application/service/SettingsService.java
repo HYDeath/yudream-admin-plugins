@@ -15,6 +15,7 @@ public class SettingsService {
     private static final String GROUP_PREFIX = "group:";
     private static final String BOT_ID = "qqbot";
     private static final String COMMAND_ID = "commands";
+    private static final String JOIN_MODE_ID = "join-mode";
     private static final String INTEGRATION_ID = "integrations";
 
     private final PluginDocumentStore documents;
@@ -73,6 +74,13 @@ public class SettingsService {
             throw QqRobotException.badRequest("群号不能为空");
         }
         return configuredGroup(groupId).orElseGet(() -> GroupSettings.defaults(groupId));
+    }
+
+    /** 过渡期的群：官网认得的人自动通过，其余申请不拒绝，留给群里原有的审核方式处理。 */
+    public boolean joinApproveOnly(String groupId) {
+        return groupId != null && !groupId.isBlank() && documents.findById(COLLECTION, JOIN_MODE_ID)
+                .map(row -> row.get("approveOnlyGroups") instanceof java.util.Collection<?> groups && groups.contains(groupId))
+                .orElse(false);
     }
 
     /** 自动解绑等清理操作只接受管理员明确配置的群，不能继承未配置群的默认启用值。 */

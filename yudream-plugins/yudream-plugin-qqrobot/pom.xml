@@ -8,7 +8,7 @@
     <relativePath>../../pom.xml</relativePath>
   </parent>
   <artifactId>yudream-plugin-qqrobot</artifactId>
-  <version>0.9.41</version>
+  <version>0.9.42</version>
   <dependencies>
     <dependency>
       <groupId>online.yudream.plugins</groupId>

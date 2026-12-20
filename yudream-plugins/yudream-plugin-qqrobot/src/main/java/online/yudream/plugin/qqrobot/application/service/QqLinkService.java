@@ -421,7 +421,12 @@ public final class QqLinkService {
 
     /** APPROVE 放行；REJECT 拒绝并给出原因；IGNORED 该群未在本插件启用，不处理。 */
     public enum JoinOutcome { APPROVE, REJECT, IGNORED }
-    public record JoinDecision(JoinOutcome outcome, String reason) { }
+    public record JoinDecision(JoinOutcome outcome, String reason) {
+        /** 只通过、不拒绝：没认出来的申请原样留给群管理员。 */
+        public JoinDecision forGroup(boolean approveOnly) {
+            return approveOnly && outcome == JoinOutcome.REJECT ? new JoinDecision(JoinOutcome.IGNORED, "") : this;
+        }
+    }
 
     static final String JOIN_NO_CODE = "请先在官网通过审核，再把官网的6位验证码填进入群申请";
     static final String JOIN_ONE_CODE = "入群申请里只填官网的6位验证码，不要写其他数字";

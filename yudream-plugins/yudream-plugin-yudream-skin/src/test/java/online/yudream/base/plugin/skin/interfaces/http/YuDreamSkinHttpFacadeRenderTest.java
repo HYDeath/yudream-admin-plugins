@@ -110,6 +110,26 @@ class YuDreamSkinHttpFacadeRenderTest {
     }
 
     @Test
+    void slimSkinDrawsThreeWideArmsWithoutStrayColumn() {
+        int stray = 0xFF_000001;
+        BufferedImage skin = modernSkin(false);
+        fill(skin, 47, 20, 1, 12, stray); // 纤细布局里这一列属于手臂侧面
+        fill(skin, 39, 52, 1, 12, stray);
+        BufferedImage slim = YuDreamSkinHttpFacade.renderFrontView(skin, 320);
+        assertEquals(0, pixelAt(slim, 0, 14, 10), "右臂外侧留空");
+        assertEquals(ARM_R, pixelAt(slim, 1, 14, 10));
+        assertEquals(ARM_R, pixelAt(slim, 3, 14, 10), "贴着身体");
+        assertEquals(ARM_L, pixelAt(slim, 14, 14, 10));
+        assertEquals(0, pixelAt(slim, 15, 14, 10), "左臂外侧留空");
+
+        fill(skin, 54, 20, 2, 12, ARM_R); // 用到了最后两列 → 粗手臂
+        fill(skin, 46, 52, 2, 12, ARM_L);
+        BufferedImage wide = YuDreamSkinHttpFacade.renderFrontView(skin, 320);
+        assertEquals(ARM_R, pixelAt(wide, 0, 14, 10));
+        assertEquals(stray, pixelAt(wide, 3, 14, 10));
+    }
+
+    @Test
     void regionsBeyondSourceAreSkippedSafely() {
         // 16x16 的小图：所有四肢/外层区域越界，应安全跳过不抛错，仅头部可渲染（头部区域 8,8 在界内）
         BufferedImage tiny = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);

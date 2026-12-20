@@ -412,13 +412,15 @@ public class YuDreamSkinHttpFacade {
     /** 正面立绘拼装（包私有以便单测）：64x64 新版布局 / 64x32 旧版（左肢镜像右肢、仅帽层）。 */
     static BufferedImage renderFrontView(BufferedImage skin, int height) {
         boolean legacy = skin.getHeight() <= 32;
+        // 纤细手臂每条只有 3 格宽，按 4 格取会带进相邻面或空白像素，手臂边上出现一道杂色
+        int arm = SkinArms.slim(skin) ? 3 : 4;
         int unit = Math.max(2, height / 32);
         BufferedImage out = new BufferedImage(16 * unit, 32 * unit, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = out.createGraphics();
         graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
         // 正面部件（源区域 → 画布格位）；旧版 64x32 无独立左肢/下半外层，左肢镜像右肢区域
-        drawPart(graphics, skin, unit, 44, 20, 4, 12, 0, 8);
-        drawPart(graphics, skin, unit, legacy ? 44 : 36, legacy ? 20 : 52, 4, 12, 12, 8);
+        drawPart(graphics, skin, unit, 44, 20, arm, 12, 4 - arm, 8);
+        drawPart(graphics, skin, unit, legacy ? 44 : 36, legacy ? 20 : 52, arm, 12, 12, 8);
         drawPart(graphics, skin, unit, 20, 20, 8, 12, 4, 8);
         drawPart(graphics, skin, unit, 4, 20, 4, 12, 4, 20);
         drawPart(graphics, skin, unit, legacy ? 4 : 20, legacy ? 20 : 52, 4, 12, 8, 20);
@@ -426,11 +428,11 @@ public class YuDreamSkinHttpFacade {
         // 外层（帽层等）：旧版仅帽层
         drawPart(graphics, skin, unit, 40, 8, 8, 8, 4, 0);
         if (!legacy) {
-            drawPart(graphics, skin, unit, 44, 36, 4, 12, 0, 8);
+            drawPart(graphics, skin, unit, 44, 36, arm, 12, 4 - arm, 8);
             drawPart(graphics, skin, unit, 20, 36, 8, 12, 4, 8);
             drawPart(graphics, skin, unit, 4, 36, 4, 12, 4, 20);
             drawPart(graphics, skin, unit, 4, 52, 4, 12, 8, 20);
-            drawPart(graphics, skin, unit, 52, 52, 4, 12, 12, 8);
+            drawPart(graphics, skin, unit, 52, 52, arm, 12, 12, 8);
         }
         graphics.dispose();
         return out;

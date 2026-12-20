@@ -51,6 +51,14 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     }
 
     @Test
+    void approveOnlyGroupLeavesUnknownApplicantsToTheAdmins() {
+        links.issue(77L, false);
+        assertEquals(JoinOutcome.REJECT, apply("member-b", "没有验证码").forGroup(false).outcome());
+        assertEquals(JoinOutcome.IGNORED, apply("member-b", "没有验证码").forGroup(true).outcome(), "过渡期不拒绝");
+        assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).forGroup(true).outcome(), "认得的人照常通过");
+    }
+
+    @Test
     void firstMessageAlsoConfirmsTheJoin() {
         links.issue(77L, false);
         apply("member-b", CODE);

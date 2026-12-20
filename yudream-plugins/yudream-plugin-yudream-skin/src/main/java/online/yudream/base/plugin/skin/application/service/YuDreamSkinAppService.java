@@ -162,6 +162,8 @@ public class YuDreamSkinAppService implements PluginSkinService {
      * 服务器兜底皮肤（与 YGLogin 自带 skin-pool.json 相同，按游戏 UUID 的 Java hashCode 取模选取）。
      * 若游戏端换了自己的 skin-pool.json，这里的预览会和游戏内不同。
      */
+    /** 两件默认皮肤里这一件是纤细手臂。 */
+    static final String SLIM_DEFAULT_SKIN = "fe926930dff02ecc94a1dd38bda8408d7218e63adf01a2a95f53a6920d8ef09";
     static final List<String> DEFAULT_GAME_SKINS = List.of(
             "https://textures.minecraft.net/texture/355a6fdeebae6fc9e0827287ad8dfc8abac55262dda0651304eedfb4155f766b",
             "https://textures.minecraft.net/texture/fe926930dff02ecc94a1dd38bda8408d7218e63adf01a2a95f53a6920d8ef09");
@@ -308,7 +310,7 @@ public class YuDreamSkinAppService implements PluginSkinService {
             defaultSkinHashes.remove(url);
             return null;
         }
-        return preview(hash, "default");
+        return preview(hash, url.endsWith(SLIM_DEFAULT_SKIN) ? "slim" : "default");
     }
 
     public Map<String, Object> gameTextureStatus() {
