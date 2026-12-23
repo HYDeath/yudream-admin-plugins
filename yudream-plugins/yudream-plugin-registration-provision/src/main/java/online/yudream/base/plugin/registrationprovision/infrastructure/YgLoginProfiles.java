@@ -12,8 +12,8 @@ import java.util.HexFormat;
 import java.util.Optional;
 import java.util.Properties;
 
-/** Access to the game login database through verified website ownership mappings. */
-public final class YgLoginProfiles {
+/** Access to the game login database through verified website ownership mappings. 测试以子类替换，不要在插件内继承。 */
+public class YgLoginProfiles {
     private static final SecureRandom RANDOM = new SecureRandom();
     /** 每个官网账号一个主号加一个小号。 */
     private static final int MAX_ALTS = online.yudream.base.plugin.registrationprovision.api.WebsiteRoles.MAX_GAME_IDS - 1;

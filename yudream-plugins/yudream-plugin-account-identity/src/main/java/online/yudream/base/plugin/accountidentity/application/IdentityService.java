@@ -217,6 +217,7 @@ public final class IdentityService implements AccountIdentityApi {
      * 写入或更新正版身份：externalId = 官方 UUID（不变），label = 当前官方角色名（随改名更新）。
      * 管理员撤销（REVOKED）的身份不会被自动恢复；解绑释放（RELEASED）后可重新关联。
      */
+    @Override
     public synchronized IdentityLink upsertOfficial(String userId, String officialUuid, String name, String source) {
         String owner = required(userId, "userId");
         String external = officialExternal(officialUuid);
@@ -256,6 +257,7 @@ public final class IdentityService implements AccountIdentityApi {
     }
 
     /** 正版绑定解除：身份标记为 RELEASED（不再解析到站点用户）。 */
+    @Override
     public synchronized void releaseOfficial(String userId, String officialUuid) {
         String id = identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid));
         repository.findLink(id)

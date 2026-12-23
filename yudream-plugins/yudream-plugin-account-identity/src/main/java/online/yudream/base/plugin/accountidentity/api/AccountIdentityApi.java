@@ -22,4 +22,13 @@ public interface AccountIdentityApi {
 
     IdentityLink consumeClaim(String code, String type, String provider, String externalId,
                               String label, String source);
+
+    /**
+     * 0.1.2：登记正版身份（official-minecraft / mojang），启动器据此判断正版账号是否已开通。调用方须先核对过官方 UUID。
+     * 幂等；已释放（RELEASED）的可重新登记，管理员撤销（REVOKED）或已属于其他用户的抛 IllegalStateException。
+     */
+    IdentityLink upsertOfficial(String userId, String officialUuid, String name, String source);
+
+    /** 0.1.2：玩家不再使用该正版身份，标记为 RELEASED。只动该用户名下生效中的关联，管理员撤销过的保持原样。 */
+    void releaseOfficial(String userId, String officialUuid);
 }

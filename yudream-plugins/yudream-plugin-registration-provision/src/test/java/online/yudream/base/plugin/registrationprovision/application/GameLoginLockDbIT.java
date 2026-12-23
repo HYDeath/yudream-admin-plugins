@@ -43,6 +43,9 @@ class GameLoginLockDbIT {
     final Map<String, PluginSkinProfile> skins = new LinkedHashMap<>(Map.of(
             "itmain", new PluginSkinProfile(MAIN, "ItMain", OWNER, null, null, 0L),
             "italt", new PluginSkinProfile(ALT, "ItAlt", OWNER, null, null, 0L)));
+    final online.yudream.base.plugin.accountidentity.application.IdentityService identities =
+            new online.yudream.base.plugin.accountidentity.application.IdentityService(
+                    new online.yudream.base.plugin.accountidentity.infrastructure.IdentityRepository(store));
     Optional<String> bound = Optional.empty();
     String skinPremium;
     final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
@@ -71,6 +74,7 @@ class GameLoginLockDbIT {
                 case "service" -> switch ((String) a[0]) {
                     case "registration-review" -> Optional.of(review);
                     case "yudream-skin" -> Optional.of(skin);
+                    case "account-identity" -> Optional.of(identities);
                     // 与宿主一致：未声明依赖的插件直接拒绝（本插件不能声明 qqrobot，会成环）
                     case "qqrobot" -> throw new IllegalStateException("插件未声明依赖: qqrobot");
                     default -> Optional.empty();
@@ -114,6 +118,7 @@ class GameLoginLockDbIT {
                         "profileUuid", MAIN, "profileName", "ItMain", "gameLoginReady", true, "premiumUuid", PREM)));
                 var service = new ProvisionService(context, repository, new ProvisionSettings(store), name -> false, name -> Optional.empty());
                 skinPremium = PREM;
+                identities.upsertOfficial(OWNER, PREM, "ItMain", "it");
                 assertThrows(IllegalArgumentException.class, () -> service.revertPremium(OWNER, "ItMain", "itmain"));
                 assertThrows(IllegalStateException.class, () -> service.revertPremium("899000000000000012", "ItMain", "ItMain"), "别人的角色");
                 bound = Optional.of(OWNER);
@@ -132,6 +137,7 @@ class GameLoginLockDbIT {
                 assertEquals(PREM, repository.find(OWNER).orElseThrow().get("premiumRevertedFrom"));
                 assertEquals(MAIN, repository.find(OWNER).orElseThrow().get("profileUuid"));
                 assertNull(skinPremium);
+                assertTrue(identities.resolveOfficial(PREM).isEmpty(), "正版身份关联已释放");
                 assertThrows(IllegalStateException.class, () -> service.revertPremium(OWNER, "ItMain", "ItMain"), "已是离线");
             } finally { clean(db); }
         }
@@ -209,6 +215,7 @@ class GameLoginLockDbIT {
                 assertEquals(PREM, q(db, "SELECT premiumId FROM user_profiles WHERE uniqueId='" + MAIN + "'"), "正版关联恢复");
                 assertEquals("ItMain", q(db, "SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + MAIN + "'"));
                 assertTrue(repository.findLock(MAIN).isEmpty());
+                assertEquals(OWNER, identities.resolveOfficial(PREM).orElseThrow().userId(), "重新开通时补登记正版身份");
                 assertEquals(Decision.APPROVED, service.decision("ItMain", MAIN));
                 assertEquals("play.example.test", service.status(OWNER).get("serverAddress"));
 
