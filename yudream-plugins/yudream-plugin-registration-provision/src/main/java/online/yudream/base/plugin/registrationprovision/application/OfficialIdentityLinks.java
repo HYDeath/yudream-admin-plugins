@@ -3,6 +3,8 @@ package online.yudream.base.plugin.registrationprovision.application;
 import online.yudream.base.plugin.accountidentity.api.AccountIdentityApi;
 import online.yudream.base.plugin.spi.core.PluginContext;
 
+import java.util.Optional;
+
 /**
  * 正版身份登记（account-identity 的 official-minecraft / mojang）。启动器判断「正版账号是否已开通」只认这条关联，
  * 所以官网「我是正版玩家」开通、停用后重新开通、转回离线都要同步。
@@ -20,6 +22,11 @@ final class OfficialIdentityLinks {
 
     static void release(PluginContext context, String owner, String officialUuid) {
         api(context).releaseOfficial(owner, officialUuid);
+    }
+
+    /** 该正版身份生效中的归属用户；没有登记过、已释放或已撤销时为空。 */
+    static Optional<String> owner(PluginContext context, String officialUuid) {
+        return api(context).findUserId("official-minecraft", "mojang", officialUuid);
     }
 
     private static AccountIdentityApi api(PluginContext context) {

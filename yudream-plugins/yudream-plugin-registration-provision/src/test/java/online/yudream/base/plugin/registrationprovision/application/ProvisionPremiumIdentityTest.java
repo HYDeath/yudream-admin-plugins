@@ -12,6 +12,7 @@ import online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginPr
 import online.yudream.base.plugin.registrationreview.api.RegistrationReviewApi;
 import online.yudream.base.plugin.skin.api.PluginSkinProfile;
 import online.yudream.base.plugin.skin.api.PluginSkinService;
+import online.yudream.base.plugin.skin.api.PluginSkinTexture;
 import online.yudream.base.plugin.spi.core.PluginContext;
 import online.yudream.base.plugin.spi.system.FrameworkServices;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
@@ -39,11 +40,13 @@ class ProvisionPremiumIdentityTest {
 
     final Map<String, PluginSkinProfile> skins = new LinkedHashMap<>();
     final Map<String, String> skinPremium = new HashMap<>();
+    final Set<String> officialRoles = new HashSet<>();
     final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
                 case "findProfileByName" -> Optional.ofNullable(skins.get(((String) a[0]).toLowerCase(Locale.ROOT)));
                 case "createPlayerForOwner" -> role((String) a[0], (String) a[1]);
-                case "isOfficialProfile" -> false;
+                case "findProfileByUuid" -> skins.values().stream().filter(profile -> profile.uuid().equals(a[0])).findFirst();
+                case "isOfficialProfile" -> officialRoles.contains(a[0]);
                 case "officialBindOwner" -> Optional.empty();
                 case "premiumUuid" -> Optional.ofNullable(skinPremium.get(a[0]));
                 case "linkPremiumUuid" -> { if (a[1] == null) skinPremium.remove(a[0]); else skinPremium.put((String) a[0], (String) a[1]); yield null; }
@@ -51,7 +54,11 @@ class ProvisionPremiumIdentityTest {
             });
 
     PluginSkinProfile role(String owner, String name) {
-        var created = new PluginSkinProfile(UUID.randomUUID().toString().replace("-", ""), name, owner, null, null, 0L);
+        return role(owner, name, UUID.randomUUID().toString().replace("-", ""), null);
+    }
+
+    PluginSkinProfile role(String owner, String name, String uuid, PluginSkinTexture chosen) {
+        var created = new PluginSkinProfile(uuid, name, owner, chosen, null, 0L);
         skins.put(name.toLowerCase(Locale.ROOT), created);
         return created;
     }
@@ -87,6 +94,9 @@ class ProvisionPremiumIdentityTest {
         @Override public boolean premiumTaken(String premiumId) { return game.containsValue(premiumId); }
         @Override public List<RoleMapping> occupying(String owner) { return List.of(); }
         @Override public List<LockedAlt> lockedAlts(String owner) { return List.of(); }
+        @Override public void create(String owner, String uuid, String name, String password, boolean premium) {
+            game.putIfAbsent(uuid, premium ? uuid : "");
+        }
         @Override public void createWithPremium(String owner, String uuid, String name, String password, String premiumId) {
             game.putIfAbsent(uuid, premiumId); // 与真实实现一致：已存在的档案不改 premiumId
         }
@@ -158,6 +168,31 @@ class ProvisionPremiumIdentityTest {
         assertEquals(true, service().completePrimary(OWNER, "S1Premium", "synthetic-pass-1", PREMIUM).get("gameLoginReady"));
     }
 
+    @Test void chosenLibrarySkinIsKept() {
+        var chosen = role(OWNER, "S1Premium", "a7".repeat(16), new PluginSkinTexture("hash", "自选", "skin", "default", "image/png", 1L, "k", false));
+        service().completePrimary(OWNER, "S1Premium", "synthetic-pass-1", PREMIUM);
+        assertEquals(Optional.of(OWNER), launcherOwner(PREMIUM));
+        assertNull(skinPremium.get(chosen.uuid()), "登记会把自选皮肤换成正版皮肤");
+    }
+
+    @Test void premiumLinkedToAnotherAccountIsRefusedBeforeAnythingIsCreated() {
+        identities.upsertOfficial(OTHER, PREMIUM, "OldName", "yudream-skin");
+        var ex = assertThrows(IllegalStateException.class, () -> service().completePrimary(OWNER, "S1Premium", "synthetic-pass-1", PREMIUM));
+        assertTrue(ex.getMessage().contains("已关联其他官网账号"), ex.getMessage());
+        assertTrue(skins.isEmpty() && game.isEmpty(), "不留下角色和游戏档案");
+        assertEquals(Optional.of(OTHER), launcherOwner(PREMIUM));
+    }
+
+    @Test void officialRoleIsRegisteredUnderItsOwnUuid() {
+        role(OWNER, "S1Premium", STRANGER, null); // 微软绑定后改过名，这个名字现在属于另一个正版账号
+        officialRoles.add(STRANGER);
+        var record = service().completePrimary(OWNER, "S1Premium", "synthetic-pass-1", PREMIUM);
+        assertEquals(STRANGER, game.get(STRANGER));
+        assertEquals(STRANGER, record.get("premiumUuid"));
+        assertEquals(Optional.of(OWNER), launcherOwner(STRANGER));
+        assertTrue(launcherOwner(PREMIUM).isEmpty());
+    }
+
     // ---------- 停用后重新开通 ----------
 
     @Test void reopeningRegistersALinkThatWasNeverWritten() {
@@ -183,9 +218,11 @@ class ProvisionPremiumIdentityTest {
         assertTrue(launcherOwner(PREMIUM).isEmpty());
         assertNull(skinPremium.get(record.get("profileUuid")));
 
-        skins.clear();
-        service().completePrimary(OTHER, "S1Premium", "synthetic-pass-1", PREMIUM);
-        assertEquals(Optional.of(OTHER), launcherOwner(PREMIUM), "误点的人放开后，正版本人可以开通");
+        assertThrows(IllegalStateException.class, () -> service().completePrimary(OTHER, "S1Premium", "synthetic-pass-1", PREMIUM),
+                "转回离线保留角色名，同名仍被占用");
+        mojang.put("s1renamed", new MojangNames.Premium("S1Renamed", PREMIUM));
+        service().completePrimary(OTHER, "S1Renamed", "synthetic-pass-1", PREMIUM);
+        assertEquals(Optional.of(OTHER), launcherOwner(PREMIUM), "正版本人换名后可以开通，释放的关联归本人");
     }
 
     // ---------- 管理员撤销 ----------

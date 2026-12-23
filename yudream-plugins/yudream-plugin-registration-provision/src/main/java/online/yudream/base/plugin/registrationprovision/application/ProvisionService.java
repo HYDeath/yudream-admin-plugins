@@ -201,6 +201,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 if (profiles().premiumTaken(claimed)) {
                     throw new IllegalStateException("该正版账号已绑定其他游戏档案，请联系管理员");
                 }
+                requirePremiumFree(owner, claimed);
                 premiumVerified = true;
             } else if (!claimed.isEmpty()) {
                 throw new IllegalStateException("该游戏 ID 不是正版玩家名，请取消「我是正版玩家」");
@@ -220,10 +221,12 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
             else profiles().createWithPremium(owner, uuid, playerName, gamePassword, claimed);
         }
         // 已开通的主号重复提交时不会再核对正版，提交的 UUID 不可信，不能据此登记
-        if (premiumVerified) record.put("premiumUuid", claimed);
+        // 微软验证绑定的官方角色以角色自身 UUID 为准，与写进登录库的一致
+        String premiumId = isOfficial ? uuid : claimed;
+        if (premiumVerified) record.put("premiumUuid", premiumId);
         record.put("gameLoginReady", true);
         repository.save(owner, record);
-        if (premiumVerified) registerPremium(owner, uuid, playerName, claimed);
+        if (premiumVerified) registerPremium(owner, uuid, playerName, premiumId);
         return record;
     }
 
@@ -258,8 +261,23 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         return record;
     }
 
+    /** 正版身份已属于其他官网账号时拒绝开通，避免登录库和身份关联各归一人；身份服务查不到时照常开通。 */
+    private void requirePremiumFree(String owner, String premium) {
+        java.util.Optional<String> holder;
+        try {
+            holder = OfficialIdentityLinks.owner(context, premium);
+        } catch (RuntimeException | LinkageError error) {
+            warnPremium("正版身份关联暂时无法核对", owner, premium, error);
+            return;
+        }
+        if (holder.filter(value -> !value.equals(owner)).isPresent()) {
+            throw new IllegalStateException("该正版账号已关联其他官网账号，请联系管理员");
+        }
+    }
+
     /**
      * 游戏登录写好之后登记正版身份：身份关联（启动器认出正版玩家）和皮肤站的正版 UUID（默认使用正版皮肤）。
+     * 玩家已经选了皮肤库皮肤的不登记到皮肤站：登记后会默认换成正版皮肤，等于改掉玩家的选择。
      * premium 必须已由 Mojang 核对，或来自停用前快照；为空时不处理。两处都可重复执行，失败只记日志，不影响已经开通的游戏登录。
      */
     private void registerPremium(String owner, String profileUuid, String name, String premium) {
@@ -273,7 +291,9 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (official.equals(profileUuid)) return; // 微软验证绑定的官方角色，皮肤站本来就按正版处理
         try {
             var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
-            if (skin.premiumUuid(profileUuid).filter(official::equals).isEmpty()) skin.linkPremiumUuid(profileUuid, official);
+            if (skin.premiumUuid(profileUuid).isPresent()) return;
+            if (skin.findProfileByUuid(profileUuid).filter(role -> role.skin() != null).isPresent()) return;
+            skin.linkPremiumUuid(profileUuid, official);
         } catch (RuntimeException | LinkageError error) {
             warnPremium("皮肤站未登记正版 UUID", owner, official, error);
         }
