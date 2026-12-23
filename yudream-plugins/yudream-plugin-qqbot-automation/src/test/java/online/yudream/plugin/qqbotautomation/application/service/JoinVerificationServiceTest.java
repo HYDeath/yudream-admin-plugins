@@ -93,6 +93,37 @@ class JoinVerificationServiceTest {
     }
 
     @Test
+    void logTellsUnrecognisedApplicantFromUnconfiguredGroup() {
+        String unconfigured = logOf(new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.IGNORED, "")));
+        assertTrue(unconfigured.contains("该群没有在 QQ 机器人里启用"), unconfigured);
+
+        var approveOnly = new WebsiteJoin(verdict(WebsiteAdmissionService.Outcome.IGNORED, "验证码不对或已失效"));
+        String unrecognised = logOf(approveOnly);
+        assertTrue(approveOnly.sent.isEmpty(), "仍然留给群管理员，不发审批");
+        assertEquals(null, approveOnly.audit());
+        assertTrue(unrecognised.contains("官网没有认出或不能放行申请人"), unrecognised);
+        assertTrue(unrecognised.contains("验证码不对或已失效"), unrecognised);
+        assertTrue(!unrecognised.contains("没有在 QQ 机器人里启用"), unrecognised);
+    }
+
+    private static String logOf(WebsiteJoin join) {
+        var logger = java.util.logging.Logger.getLogger(JoinVerificationService.class.getName());
+        var lines = new StringBuilder();
+        var handler = new java.util.logging.Handler() {
+            @Override public void publish(java.util.logging.LogRecord row) { lines.append(row.getMessage()).append('\n'); }
+            @Override public void flush() { }
+            @Override public void close() { }
+        };
+        logger.addHandler(handler);
+        try {
+            join.handle("你好", Map.of());
+        } finally {
+            logger.removeHandler(handler);
+        }
+        return lines.toString();
+    }
+
+    @Test
     void shortOutageIsRetriedThenDecided() {
         var join = new WebsiteJoin(DOWN, DOWN, verdict(WebsiteAdmissionService.Outcome.APPROVE, ""));
         join.handle("604827", Map.of());

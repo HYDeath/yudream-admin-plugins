@@ -419,12 +419,12 @@ public final class QqLinkService {
 
     // ---------- 入群申请 ----------
 
-    /** APPROVE 放行；REJECT 拒绝并给出原因；IGNORED 该群未在本插件启用，不处理。 */
+    /** APPROVE 放行；REJECT 拒绝并给出原因；IGNORED 不处理、留给群管理员：原因为空是该群未在本插件启用，有原因是该群只通过不拒绝。 */
     public enum JoinOutcome { APPROVE, REJECT, IGNORED }
     public record JoinDecision(JoinOutcome outcome, String reason) {
-        /** 只通过、不拒绝：没认出来的申请原样留给群管理员。 */
+        /** 只通过、不拒绝：没认出来的申请原样留给群管理员；原因保留下来只用于日志，不发给申请人。 */
         public JoinDecision forGroup(boolean approveOnly) {
-            return approveOnly && outcome == JoinOutcome.REJECT ? new JoinDecision(JoinOutcome.IGNORED, "") : this;
+            return approveOnly && outcome == JoinOutcome.REJECT ? new JoinDecision(JoinOutcome.IGNORED, reason) : this;
         }
     }
 

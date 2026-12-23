@@ -17,7 +17,7 @@ import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
 public final class WebsiteAdmissionService implements java.util.function.Function<PluginEvent, WebsiteAdmissionService.Verdict> {
     private static final String API = "online.yudream.plugin.qqrobot.api.QqJoinAdmissionApi";
 
-    /** IGNORED：该群没有在 QQ 机器人里启用，留给群管理员；UNAVAILABLE：暂时查不到。 */
+    /** IGNORED：留给群管理员，reason 为空是该群没有在 QQ 机器人里启用，不为空是该群只通过不拒绝；UNAVAILABLE：暂时查不到。 */
     public enum Outcome { APPROVE, REJECT, IGNORED, UNAVAILABLE }
     public record Verdict(Outcome outcome, String reason) {
         static final Verdict UNAVAILABLE = new Verdict(Outcome.UNAVAILABLE, "");

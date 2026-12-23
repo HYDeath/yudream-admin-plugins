@@ -54,7 +54,9 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     void approveOnlyGroupLeavesUnknownApplicantsToTheAdmins() {
         links.issue(77L, false);
         assertEquals(JoinOutcome.REJECT, apply("member-b", "没有验证码").forGroup(false).outcome());
-        assertEquals(JoinOutcome.IGNORED, apply("member-b", "没有验证码").forGroup(true).outcome(), "过渡期不拒绝");
+        var left = apply("member-b", "没有验证码").forGroup(true);
+        assertEquals(JoinOutcome.IGNORED, left.outcome(), "过渡期不拒绝");
+        assertEquals(QqLinkService.JOIN_NO_CODE, left.reason(), "原因留给日志，和没有启用的群区分开");
         assertEquals(JoinOutcome.APPROVE, apply("member-b", CODE).forGroup(true).outcome(), "认得的人照常通过");
     }
 
@@ -200,6 +202,7 @@ class GroupJoinAdmissionTest extends GroupLeaveFixture {
     void groupsNotConfiguredHereAreLeftAlone() {
         var decision = links.admit(who("member-b", "group-9"), "", List.of(CODE), clock.now);
         assertEquals(JoinOutcome.IGNORED, decision.outcome());
+        assertEquals("", decision.forGroup(true).reason(), "没有启用的群不带原因");
     }
 
     @Test

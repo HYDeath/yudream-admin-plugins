@@ -10,7 +10,8 @@ import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
 public interface QqJoinAdmissionApi {
     /**
      * 返回 {@code outcome}（APPROVE / REJECT / IGNORED）与 {@code reason}（拒绝时给申请人看的中文原因）。
-     * IGNORED 表示该群没有在 QQ 机器人里配置并启用。官网账号暂时查不到时抛异常，调用方应稍后重试，不得放行。
+     * IGNORED 表示留给群管理员处理：reason 为空是该群没有在 QQ 机器人里配置并启用；reason 不为空是该群设为只通过不拒绝，
+     * 内容是没有放行的原因，只用于日志，不要发给申请人。官网账号暂时查不到时抛异常，调用方应稍后重试，不得放行。
      *
      * @param answers 申请人填写的验证消息或问题答案，不含题目
      */

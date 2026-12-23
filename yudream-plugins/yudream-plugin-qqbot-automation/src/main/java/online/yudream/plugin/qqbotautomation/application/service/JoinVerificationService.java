@@ -150,7 +150,12 @@ public class JoinVerificationService implements AutoCloseable {
         switch (verdict.outcome()) {
             case IGNORED -> {
                 inFlight.remove(key);
-                LOG.warn(PluginLogger.JOIN, "该群没有在 QQ 机器人里启用，入群申请留给群管理员" + context(event));
+                if (verdict.reason() == null || verdict.reason().isBlank()) {
+                    LOG.warn(PluginLogger.JOIN, "该群没有在 QQ 机器人里启用，入群申请留给群管理员" + context(event));
+                } else {
+                    LOG.info(PluginLogger.JOIN, "官网没有认出或不能放行申请人，该群只通过不拒绝，入群申请留给群管理员"
+                            + context(event) + ", requestId=" + shortId(requestId));
+                }
             }
             case UNAVAILABLE -> {
                 if (attempt < LOOKUP_RETRY.length) {
