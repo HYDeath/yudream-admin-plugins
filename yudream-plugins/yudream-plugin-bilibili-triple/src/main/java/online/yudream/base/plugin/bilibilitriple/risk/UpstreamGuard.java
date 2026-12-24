@@ -12,14 +12,16 @@ public final class UpstreamGuard {
     private final PluginDocumentStore docs;
     private final SettingsService settings;
     private final Clock clock;
-    private final Semaphore slot = new Semaphore(1);
+    private final Semaphore slot = new Semaphore(1, true);
     private volatile long nextAt;
     private volatile boolean closed;
     public UpstreamGuard(PluginDocumentStore docs, SettingsService settings, Clock clock) { this.docs = docs; this.settings = settings; this.clock = clock; }
     public <T> T execute(Supplier<T> operation) {
         if (closed) throw new BiliFailure("disabled", 503, "插件已停止", 0);
         ensureReady();
-        if (!slot.tryAcquire()) throw new BiliFailure("busy", 429, "B站请求处理中，请稍后重试", 3);
+        // 自动检测会占用这条通道，手动扫码和核验排队等一下，不直接报忙
+        try { if (!slot.tryAcquire(10, java.util.concurrent.TimeUnit.SECONDS)) throw new BiliFailure("busy", 429, "B站请求处理中，请稍后重试", 3); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new BiliFailure("interrupted", 503, "请求已取消", 0); }
         try {
             ensureReady();
             long delay = nextAt - clock.millis();

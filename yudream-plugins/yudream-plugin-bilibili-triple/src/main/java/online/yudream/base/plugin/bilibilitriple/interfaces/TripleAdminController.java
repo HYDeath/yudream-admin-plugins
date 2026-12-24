@@ -13,9 +13,9 @@ public final class TripleAdminController {
     private final UpstreamGuard upstream;
     public TripleAdminController(SettingsService settings, TripleService service, UpstreamGuard upstream) { this.settings = settings; this.service = service; this.upstream = upstream; }
     @PluginHttpEndpoint(method="GET", path="/admin/settings/schema", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
-    public PluginHttpResponse schema(PluginHttpRequest request) { return HttpSupport.guard(settings::schema); }
+    public PluginHttpResponse schema(PluginHttpRequest request) { return HttpSupport.guard(() -> service.withKeyNotice(settings.schema())); }
     @PluginHttpEndpoint(method="GET", path="/admin/settings", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
-    public PluginHttpResponse settings(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("values", settings.effective(), "upstream", upstream.state())); }
+    public PluginHttpResponse settings(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("values", settings.effective(), "upstream", upstream.state(), "autoCheck", service.autoState())); }
     @PluginHttpEndpoint(method="PUT", path="/admin/settings", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
     public PluginHttpResponse save(PluginHttpRequest request) { return HttpSupport.guard(() -> Map.of("values", settings.update(HttpSupport.body(request)))); }
     @PluginHttpEndpoint(method="GET", path="/admin/videos", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
@@ -33,6 +33,10 @@ public final class TripleAdminController {
     @PluginHttpEndpoint(method="POST", path="/admin/bindings/{userId}/unbind", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
     public PluginHttpResponse unbind(PluginHttpRequest request) {
         return HttpSupport.guard(() -> { service.adminUnbind(HttpSupport.target(request), HttpSupport.user(request), String.valueOf(HttpSupport.body(request).getOrDefault("reason", ""))); return Map.of("unbound", true); });
+    }
+    @PluginHttpEndpoint(method="POST", path="/admin/logins/clear", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse clearLogins(PluginHttpRequest request) {
+        return HttpSupport.guard(() -> Map.of("cleared", service.adminClearLogins(HttpSupport.user(request), String.valueOf(HttpSupport.body(request).getOrDefault("reason", "")))));
     }
     @PluginHttpEndpoint(method="GET", path="/admin/uids", permission=BilibiliTriplePlugin.MANAGE_PERMISSION)
     public PluginHttpResponse uids(PluginHttpRequest request) { return HttpSupport.guard(() -> service.adminUids(HttpSupport.integer(request, "page", 1, 100000), HttpSupport.integer(request, "size", 20, 100), HttpSupport.query(request, "keyword"), "true".equals(HttpSupport.query(request, "conflicts")))); }

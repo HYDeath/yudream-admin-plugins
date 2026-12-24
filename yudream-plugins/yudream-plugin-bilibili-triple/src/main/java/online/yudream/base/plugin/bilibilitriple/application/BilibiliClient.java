@@ -104,16 +104,15 @@ public final class BilibiliClient implements BiliGateway {
         String loginUrl = reply.data().path("url").asText("");
         String all = mergeCookies(reply.cookies(), cookie);
         String sess = cookieOrQuery(all, loginUrl, "SESSDATA");
-        String jct = cookieOrQuery(all, loginUrl, "bili_jct");
         String buvid = cookieOrQuery(all, loginUrl, "buvid3");
-        if (sess.isBlank() || jct.isBlank()) throw failure("B站未返回有效会话，请重新扫码");
-        Session temporary = new Session("", "", sess, jct, buvid);
+        if (sess.isBlank()) throw failure("B站未返回有效会话，请重新扫码");
+        Session temporary = new Session("", "", sess, buvid);
         // Always verify the identity with nav; a browser-supplied UID is never accepted.
         JsonNode nav = get(API + "/x/web-interface/nav", Map.of(), sessionCookie(temporary)).data();
         if (!nav.path("isLogin").asBoolean(false)) throw BiliFailure.expired();
         String mid = required(nav, "mid");
         if (!mid.matches("[1-9][0-9]{0,19}")) throw failure("B站返回的用户身份无效");
-        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, jct, buvid), nav.path("face").asText(""));
+        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, buvid), nav.path("face").asText(""));
     }
     @Override public Face face(Session session) {
         try {
@@ -123,22 +122,40 @@ public final class BilibiliClient implements BiliGateway {
     }
     @Override public List<Video> checkTriples(Session session, List<String> bvids, int coinsRequired) {
         List<Video> results = new ArrayList<>();
+        BiliFailure rejected = null;
         for (String bvid : bvids) {
             if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
             String cookie = sessionCookie(session);
             // 视频编号在本地换算：视频信息接口常被风控，不能让它影响三连核验
             String aid = CommentQuery.aid(bvid);
-            JsonNode like = get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data();
-            JsonNode coin = get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data();
-            JsonNode fav = get(API + "/x/v2/fav/video/favoured", Map.of("aid", aid), cookie).data();
+            JsonNode like, coin, fav;
+            try {
+                like = get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data();
+                coin = get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data();
+                fav = get(API + "/x/v2/fav/video/favoured", Map.of("aid", aid), cookie).data();
+            } catch (RuntimeException e) {
+                // 只有这个视频查不了（例如已被删除）：跳过它，别的视频照常查
+                if (e instanceof BiliFailure failure && failure.kind().equals(BiliFailure.REJECTED)) { rejected = failure; continue; }
+                // 每个视频单独发奖，所以全部都查；已有完成的视频时，后面的查询失败不能连累它
+                if (results.stream().anyMatch(Video::completed)) break;
+                throw e;
+            }
             boolean liked = like.asInt(0) == 1;
             int coins = coin.path("multiply").asInt(0);
             boolean favoured = fav.path("favoured").asBoolean(false);
             Video video = new Video(bvid, liked, coins, favoured, liked && coins >= coinsRequired && favoured);
             results.add(video);
-            if (video.completed()) break;
         }
+        if (results.isEmpty() && rejected != null) throw rejected;
         return List.copyOf(results);
+    }
+    @Override public boolean completed(Session session, String bvid, int coinsRequired) {
+        if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
+        String cookie = sessionCookie(session);
+        // 投币最少人做，先查它
+        return get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data().path("multiply").asInt(0) >= coinsRequired
+                && get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data().asInt(0) == 1
+                && get(API + "/x/v2/fav/video/favoured", Map.of("aid", CommentQuery.aid(bvid)), cookie).data().path("favoured").asBoolean(false);
     }
     @Override public Info info(String bvid) {
         if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
@@ -167,12 +184,13 @@ public final class BilibiliClient implements BiliGateway {
                     .timeout(Duration.ofSeconds(8)).header("User-Agent", "Mozilla/5.0 YuDreamCommunity/1.0")
                     .header("Origin", "https://www.bilibili.com").header("Referer", "https://www.bilibili.com/")
                     .header("Accept", "application/json");
-            if (!cookies.isBlank()) request.header("Cookie", cookies);
             try {
+                // 放在 try 里：Cookie 含非法字符时，JDK 的报错会带上整段内容，不能往外传
+                if (!cookies.isBlank()) request.header("Cookie", cookies);
                 HttpResponse<java.io.InputStream> response = client.send(request.GET().build(), HttpResponse.BodyHandlers.ofInputStream());
                 try (var stream = response.body()) {
                     if (essential && (response.statusCode() == 412 || response.statusCode() == 429)) guard.risk();
-                    if (response.statusCode() / 100 != 2) throw failure("B站服务暂不可用");
+                    if (response.statusCode() / 100 != 2) throw unreachable("B站服务暂不可用");
                     byte[] bytes = stream.readNBytes(1_048_577);
                     if (bytes.length > 1_048_576) throw failure("B站响应超过允许大小");
                     JsonNode root = mapper.readTree(bytes);
@@ -184,13 +202,13 @@ public final class BilibiliClient implements BiliGateway {
                     if (code == -101 || code == -111) throw BiliFailure.expired();
                     if (essential && (code == -412 || code == -799 || code == -352)) guard.risk();
                     if (code == -403 && endpoint.endsWith("/reply/wbi/main")) mixinExpiresAt = 0;
-                    if (code != 0) throw failure("B站未能完成查询（代码 " + code + "）");
+                    if (code != 0) throw new BiliFailure(BiliFailure.REJECTED, 502, "B站未能完成查询（代码 " + code + "）", 0);
                     String issued = response.headers().allValues("set-cookie").stream().map(v -> v.split(";",2)[0]).reduce((a,b) -> a + "; " + b).orElse("");
                     return new Reply(root.path("data"), issued);
                 }
             } catch (BiliFailure e) { throw e; }
             catch (InterruptedException e) { Thread.currentThread().interrupt(); throw failure("请求已取消"); }
-            catch (Exception e) { throw failure("B站连接失败，请稍后重试"); }
+            catch (Exception e) { throw unreachable("B站连接失败，请稍后重试"); }
         });
     }
     static String mergeCookies(String... groups) {
@@ -209,9 +227,10 @@ public final class BilibiliClient implements BiliGateway {
         } catch (IllegalArgumentException ignored) { }
         return "";
     }
-    private static String sessionCookie(Session session) { return mergeCookies("SESSDATA=" + session.sessdata(), "bili_jct=" + session.biliJct(), "buvid3=" + session.buvid3()); }
+    private static String sessionCookie(Session session) { return mergeCookies("SESSDATA=" + session.sessdata(), "buvid3=" + session.buvid3()); }
     private static String required(JsonNode node, String key) { String value = node.path(key).asText(""); if (value.isBlank()) throw failure("B站响应缺少必要字段"); return value; }
     private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20").replace("%7E", "~"); }
+    private static BiliFailure unreachable(String message) { return new BiliFailure(BiliFailure.UNREACHABLE, 502, message, 0); }
     private static BiliFailure failure(String message) { return new BiliFailure("upstream", 502, message, 0); }
     @Override public void close() { guard.close(); client.shutdownNow(); }
 }

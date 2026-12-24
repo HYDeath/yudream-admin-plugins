@@ -34,25 +34,25 @@ class BilibiliFlowTest {
         public Clock withZone(ZoneId z){return this;}
         public Instant instant(){return Instant.ofEpochMilli(at);}
     }
-    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; BiliGateway gateway; boolean done=true, imageDown=false; int calls=0;
+    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; BiliGateway gateway; boolean done=true, imageDown=false, partial=false; int calls=0;
     @AfterEach void close() { media.close(); }
     @BeforeEach void setup() {
         docs=new Documents();secrets=new Secrets();time=new Time();var json=new ObjectMapper();
         settings=new SettingsService(docs,new JsonSupport(json));
         settings.update(Map.of("bvids",List.of("BV1TEST00001")));
-        bindings=new BindingRepository(docs,secrets,json);
+        bindings=new BindingRepository(docs,secrets);
         gateway=new BiliGateway(){
             public Face face(Session session){return new Face("补齐昵称","https://i0.hdslb.com/bfs/face/b.jpg");}
             public List<Comment> recentComments(String bvid, long from) {
                 return List.of(new Comment("124", "999999", comment, time.millis()/1000 + 5), new Comment("123", "100001", comment, time.millis()/1000, "评论昵称", "//i0.hdslb.com/bfs/face/a.jpg"));
             }
             public Qr generateQr(){return new Qr("https://passport.bilibili.com/synthetic", "synthetic-key", "synthetic-cookie", time.millis()+180000);}
-            public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-csrf","synthetic-buvid"), "https://i0.hdslb.com/bfs/face/a.jpg");}
+            public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-buvid"), "https://i0.hdslb.com/bfs/face/a.jpg");}
             public Info info(String bvid){calls++;return new Info("视频标题","某位 UP","http://i1.hdslb.com/bfs/archive/c.jpg");}
             public Image image(String url){if(imageDown)throw new IllegalStateException();return new Image("image/jpeg",new byte[]{1,2,3});}
-            public List<Video> checkTriples(Session s,List<String>b,int n){return List.of(new Video(b.getFirst(),true,done?n:0,true,done));}
+            public List<Video> checkTriples(Session s,List<String>b,int n){if(partial)return b.stream().map(v->new Video(v,true,v.endsWith("2")?0:n,true,!v.endsWith("2"))).toList();return List.of(new Video(b.getFirst(),true,done?n:0,true,done));}
         };
-        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time,uids=new UidRegistry(docs),media=new MediaCache(docs,gateway,time));
+        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time,uids=new UidRegistry(docs),media=new MediaCache(docs,gateway,time),new LoginStore(docs,secrets,json,time));
     }
     String comment = "";
     @Test void commentsAreOptInScopedAndDoNotBind() {
@@ -78,14 +78,14 @@ class BilibiliFlowTest {
     }
     void scan() {
         time.at+=70_000;
-        String ticket=(String)service.startQr("42",true).get("ticket");
+        String ticket=(String)service.startQr("42",true,false).get("ticket");
         time.at+=4000;
         assertEquals("success",service.pollQr("42",ticket).get("status"));
     }
     @Test void scanIsTemporaryAndExplicitConfirmationBinds() {
         scan();assertFalse(bindings.find("42").isPresent());
         service.confirm("42");assertEquals("100001",bindings.find("42").orElseThrow().mid());
-        assertFalse(service.status("42").containsKey("candidate"));
+        assertTrue(secrets.values.keySet().stream().noneMatch(name -> name.startsWith("binding-")), "正式绑定只记归属，不存凭证");
         assertFalse(docs.values.toString().contains("synthetic-session"));
     }
     @Test void readOnlyCheckProducesExpiringEvidence() {
@@ -98,7 +98,7 @@ class BilibiliFlowTest {
         scan();
         uids.release("100001","42",time.millis());docs.values.keySet().removeIf(k->k.startsWith("uid_registry:"));
         uids=new UidRegistry(docs);uids.restore("100001","42","","review",1);
-        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,new ObjectMapper()),time,uids,media);
+        service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,new ObjectMapper()),time,uids,media,new LoginStore(docs,secrets,new ObjectMapper(),time));
         time.at+=11000;service.check("42");
         assertEquals("补齐昵称",uids.find("100001").orElseThrow().name());
         assertTrue(uids.find("100001").orElseThrow().face().endsWith("/b.jpg"));
@@ -113,7 +113,7 @@ class BilibiliFlowTest {
         settings.update(Map.of("coinsRequired",2));assertTrue(service.evidence("42").isEmpty());
     }
     @Test void activeQrRemainsAvailableDuringStatusRefresh() {
-        String ticket=(String)service.startQr("42",true).get("ticket");
+        String ticket=(String)service.startQr("42",true,false).get("ticket");
         service.status("42");time.at+=4000;
         assertEquals("success",service.pollQr("42",ticket).get("status"));
     }
@@ -130,23 +130,23 @@ class BilibiliFlowTest {
         assertEquals(2,loaded.coinsRequired());assertEquals(4,loaded.number("pollIntervalSeconds"));
     }
     @Test void consentIsRequiredBeforeExternalRequest() {
-        assertThrows(IllegalArgumentException.class, () -> service.startQr("42", false));
+        assertThrows(IllegalArgumentException.class, () -> service.startQr("42",false,false));
         assertTrue(secrets.values.isEmpty());
     }
     @Test void qrTicketCannotBeUsedByAnotherUser() {
-        String ticket = (String) service.startQr("42", true).get("ticket");
+        String ticket = (String) service.startQr("42",true,false).get("ticket");
         time.at += 4000;
         assertThrows(IllegalArgumentException.class, () -> service.pollQr("43", ticket));
         assertThrows(IllegalArgumentException.class, () -> service.pollQr("42", "wrong-ticket"));
     }
     @Test void permanentUidCannotBeClaimedByTwoUsers() {
         scan(); service.confirm("42");
-        assertThrows(IllegalStateException.class, () -> bindings.confirm("43", new BiliGateway.Session("100001", "Other", "fake", "fake", ""), time.millis()));
+        assertThrows(IllegalStateException.class, () -> bindings.confirm("43", new BiliGateway.Session("100001", "Other", "fake", ""), time.millis()));
         assertEquals(1, bindings.all().size());
     }
     @Test void repeatActionIsRateLimited() {
-        service.startQr("42", true);
-        var failure = assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, () -> service.startQr("42", true));
+        service.startQr("42",true,false);
+        var failure = assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, () -> service.startQr("42",true,false));
         assertEquals(429, failure.status()); assertTrue(failure.retry() > 0);
     }
     @Test void upstreamCooldownPersistsAndDoubles() {
@@ -173,7 +173,7 @@ class BilibiliFlowTest {
     // ---------- UID 永久登记 ----------
     void refuses(String userId) {
         time.at+=70_000;
-        String ticket=(String)service.startQr(userId,true).get("ticket"); time.at+=4000;
+        String ticket=(String)service.startQr(userId,true,false).get("ticket"); time.at+=4000;
         var error=assertThrows(IllegalStateException.class,()->service.pollQr(userId,ticket));
         assertFalse(error.getMessage().contains("42"),"不透露是哪个账号");
         assertFalse(service.status(userId).containsKey("candidate"));
@@ -208,7 +208,7 @@ class BilibiliFlowTest {
         assertTrue(docs.values.toString().contains("uid_released"));
         service.backfill(); service.importVerified("42","100001",time.at-5000);
         assertTrue(uids.find("100001").isEmpty());
-        time.at+=70_000; String ticket=(String)service.startQr("43",true).get("ticket"); time.at+=4000;
+        time.at+=70_000; String ticket=(String)service.startQr("43",true,false).get("ticket"); time.at+=4000;
         assertEquals("success",service.pollQr("43",ticket).get("status"));
     }
     @Test void backfillKeepsConflictsForTheAdministrator() {
@@ -261,5 +261,42 @@ class BilibiliFlowTest {
         assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk);
         time.at += (1800 + 21600 + 1) * 1000L;
         assertEquals(1800, assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk).retry());
+    }
+    @Test void everyCompletedVideoIsRecordedForRewards() {
+        settings.update(Map.of("bvids", List.of("BV1TEST00001", "BV1TEST00002", "BV1TEST00003")));
+        partial = true; scan(); time.at += 11000;
+        assertEquals(true, service.check("42").get("completed"));
+        assertEquals(Set.of("BV1TEST00001", "BV1TEST00003"), Set.copyOf(service.completions("42").stream().map(done -> done.bvid()).toList()));
+        assertEquals(2, service.recentCompletions(time.millis() - 1000).size());
+        assertTrue(service.recentCompletions(time.millis() + 1).isEmpty());
+        long first = service.completions("42").getFirst().verifiedAt();
+        time.at += 70_000; service.check("42");
+        assertEquals(2, service.completions("42").size());
+        assertEquals(first, service.completions("42").getFirst().verifiedAt());
+        time.at += 3_600_000;
+        assertTrue(service.evidence("42").isEmpty());
+        assertEquals(2, service.completions("42").size(), "核验凭据过期不影响领奖");
+        service.adminRelease("100001", "42", "1", "synthetic");
+        assertTrue(service.completions("42").isEmpty());
+        assertFalse(docs.values.toString().contains("synthetic-session"));
+    }
+    @Test void unfinishedTripleOrCommentEarnsNothing() {
+        done = false; scan(); time.at += 11000; service.check("42");
+        assertTrue(service.completions("42").isEmpty());
+        settings.update(Map.of("commentEnabled", true));
+        comment = (String) service.startComment("43").get("phrase"); time.at += 70_000;
+        assertTrue(service.completions("43").isEmpty());
+    }
+    @Test void gameScanIsRememberedUntilUnbound() {
+        assertFalse(service.scanActive("42"));
+        var scan = service.startScan("42"); String ticket = (String) scan.get("ticket"); time.at += 4000;
+        assertEquals(10, scan.get("checkAfterSeconds"), "游戏端按这个时间等过冷却再检测");
+        assertEquals("success", service.pollScan("42", ticket).get("status"));
+        assertTrue(service.scanActive("42"));
+        assertEquals("100001", service.account("42").orElseThrow().mid());
+        time.at += 11000; service.verify("42");
+        assertEquals(1, service.completions("42").size());
+        time.at += 1_800_000; assertTrue(service.scanActive("42"), "游戏内扫码前已说明会保存，之后不用再扫");
+        service.forgetLogin("42"); assertFalse(service.scanActive("42"));
     }
 }

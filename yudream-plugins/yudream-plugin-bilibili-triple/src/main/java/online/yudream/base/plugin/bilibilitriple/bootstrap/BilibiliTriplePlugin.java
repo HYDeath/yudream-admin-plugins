@@ -21,7 +21,7 @@ import online.yudream.base.plugin.spi.core.*;
     @PluginRoute(path="/platform/plugins/bilibili-triple/bindings",name="platform-plugin-bilibili-triple-bindings",title="绑定管理",component="bilibili-triple/Bindings",permission=BilibiliTriplePlugin.MANAGE_PERMISSION,sort=91)
 })
 public final class BilibiliTriplePlugin implements YuDreamPlugin {
-    public static final String CODE="bilibili-triple", VERSION="0.3.2";
+    public static final String CODE="bilibili-triple", VERSION="0.4.0";
     public static final String USE_PERMISSION="plugin:bilibili-triple:use", MANAGE_PERMISSION="plugin:bilibili-triple:manage";
     @Override public void onEnable(PluginContext context) {
         ObjectMapper mapper = new ObjectMapper(); Clock clock = Clock.systemUTC();
@@ -29,11 +29,15 @@ public final class BilibiliTriplePlugin implements YuDreamPlugin {
         UpstreamGuard guard = new UpstreamGuard(context.documents(), settings, clock);
         BilibiliClient client = new BilibiliClient(mapper, guard, clock);
         context.onDispose(client);
-        BindingRepository bindings = new BindingRepository(context.documents(), context.secrets(), mapper);
+        BindingRepository bindings = new BindingRepository(context.documents(), context.secrets());
         MediaCache media = new MediaCache(context.documents(), client, clock);
         context.onDispose(media);
+        LoginStore logins = new LoginStore(context.documents(), context.secrets(), mapper, clock);
         TripleService service = new TripleService(context.documents(), settings, client, bindings, new SessionVault(context.secrets(), mapper), clock,
-                new UidRegistry(context.documents()), media);
+                new UidRegistry(context.documents()), media, logins);
+        service.auto().start();
+        context.onDispose(service.auto());
+        if (!logins.keyProblem().isEmpty()) System.getLogger(CODE).log(System.Logger.Level.WARNING, logins.keyProblem());
         var filled = service.backfill();
         System.getLogger(CODE).log(System.Logger.Level.INFO, "B 站 UID 登记：共 {0} 个，本次补录 {1} 个，冲突 {2} 个", filled.get("total"), filled.get("added"), filled.get("conflicts"));
         context.exposeService(BilibiliTripleApi.class, service);

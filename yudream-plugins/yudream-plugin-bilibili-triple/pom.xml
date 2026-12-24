@@ -10,7 +10,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>yudream-plugin-bilibili-triple</artifactId>
-    <version>0.3.2</version>
+    <version>0.4.0</version>
     <name>YuDream Plugin - Bilibili Triple</name>
     <description>B站三连插件：扫码登录、账号绑定、点赞/投币/收藏校验、上游风控冷却与后台配置。</description>
     <dependencies>
