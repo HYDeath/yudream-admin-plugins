@@ -456,7 +456,7 @@ public class YgLoginProfiles {
             db.setAutoCommit(false);
             try {
                 String gameId, premium;
-                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId,p.hashedPassword,p.lastSeen " + OWNED + " WHERE m.player_name=? FOR UPDATE")) {
+                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId,p.hashedPassword,p.lastSeen " + OWNED + " WHERE p.lastNickname=? FOR UPDATE")) {
                     q.setString(1, owner);
                     q.setString(2, owner);
                     q.setString(3, name);
@@ -645,6 +645,192 @@ public class YgLoginProfiles {
         return java.util.Optional.empty();
     }
 
+    /** 生效中的正版角色：name 为登录库角色名（进服时由代理按正版验证结果更新），mappedName 为官网映射名。 */
+    public record PremiumRole(String owner, String uuid, String premiumId, String name, String mappedName, boolean primary) {
+        /** 代理已按新名放行，官网映射还是旧名。 */
+        public boolean drifted() {
+            return !name.equals(mappedName);
+        }
+    }
+
+    public java.util.List<PremiumRole> premiumRoles() {
+        return premiumRoles("", null);
+    }
+
+    public java.util.List<PremiumRole> premiumRolesOf(String owner) {
+        return premiumRoles(" AND m.owner_id=?", owner);
+    }
+
+    public java.util.List<PremiumRole> driftedPremiumRoles() {
+        return premiumRoles(" AND BINARY p.lastNickname<>BINARY m.player_name", null);
+    }
+
+    public Optional<PremiumRole> premiumRole(String officialUuid) {
+        return premiumRoles(" AND REPLACE(LOWER(p.premiumId),'-','')=?", plain(officialUuid)).stream().findFirst();
+    }
+
+    /** 停用（退群、解绑小号、正版解除）的角色不在内：它们的 premiumId 已清空，映射名以 ! 或 # 开头。 */
+    private static java.util.List<PremiumRole> premiumRoles(String condition, String value) {
+        String sql = "SELECT m.owner_id,m.profile_uuid,p.premiumId,p.lastNickname,m.player_name,m.main FROM ("
+                + "SELECT owner_id,profile_uuid,player_name,1 AS main FROM website_primary_profiles"
+                + " UNION ALL SELECT owner_id,profile_uuid,player_name,0 AS main FROM website_alt_profiles"
+                + ") m JOIN user_profiles p ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid"
+                + " WHERE p.premiumId<>'' AND p.lastNickname<>'' AND LEFT(m.player_name,1) NOT IN ('!','#')" + condition;
+        try (var db = connect(); var q = db.prepareStatement(sql)) {
+            if (value != null) q.setString(1, value);
+            var result = new java.util.ArrayList<PremiumRole>();
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) {
+                    result.add(new PremiumRole(rows.getString(1), plain(rows.getString(2)), plain(rows.getString(3)),
+                            rows.getString(4), rows.getString(5), rows.getBoolean(6)));
+                }
+            }
+            return result;
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+    }
+
+    /** 占用某个角色名的游戏档案；premiumId 为空表示离线档案或已停用。 */
+    public record NameHolder(String uuid, String premiumId, String name) {}
+
+    public java.util.List<NameHolder> nameHolders(String name) {
+        try (var db = connect(); var q = db.prepareStatement("""
+                SELECT REPLACE(LOWER(uniqueId),'-',''),premiumId,lastNickname FROM user_profiles WHERE lastNickname=?
+                UNION SELECT m.profile_uuid,p.premiumId,p.lastNickname FROM (
+                    SELECT profile_uuid FROM website_primary_profiles WHERE player_name=?
+                    UNION ALL SELECT profile_uuid FROM website_alt_profiles WHERE player_name=?
+                ) m LEFT JOIN user_profiles p ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid
+                """)) {
+            for (int i = 1; i <= 3; i++) q.setString(i, name);
+            var result = new java.util.ArrayList<NameHolder>();
+            try (var rows = q.executeQuery()) {
+                while (rows.next()) result.add(new NameHolder(plain(rows.getString(1)), plain(rows.getString(2)), rows.getString(3)));
+            }
+            return result;
+        } catch (SQLException error) {
+            throw new IllegalStateException("游戏档案暂时无法读取", error);
+        }
+    }
+
+    /** settled：名字已与官方一致的官网角色；blocked：新名被别人占用、保持原样的官网角色。 */
+    public record NameFollow(java.util.List<PremiumRole> settled, java.util.List<PremiumRole> blocked) {}
+
+    private record Move(String gameId, String premiumId, String name, String loginName, Mapping mapping) {
+        boolean unchanged() {
+            return name.equals(loginName) && (mapping == null || name.equals(mapping.playerName()));
+        }
+
+        PremiumRole role(String login, String mapped) {
+            return new PremiumRole(mapping.owner(), gameId, premiumId, login, mapped, "website_primary_profiles".equals(mapping.table()));
+        }
+    }
+
+    /**
+     * 正版改名：登录库角色名与官网映射名一起改成官方当前名，进服 UUID 不变。officialNames 为官方 UUID → 已向官方核对过的当前名。
+     * 只按 premiumId 找档案，停用的角色 premiumId 已清空，不会因改名恢复。新名属于别的档案时不抢名，
+     * 除非那个档案也在本批里改成了别的名字（两人互换、接用别人放弃的名字）。全部在一个事务内。
+     */
+    public NameFollow followOfficialNames(java.util.Map<String, String> officialNames) {
+        officialNames.forEach((official, name) -> {
+            if (!official.matches("[0-9a-f]{32}") || name == null || !name.matches("[A-Za-z0-9_]{1,16}")) {
+                throw new IllegalArgumentException("正版档案参数无效");
+            }
+        });
+        try (Connection db = connect()) {
+            db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
+            db.setAutoCommit(false);
+            try {
+                NameFollow result = followOfficialNames(db, officialNames);
+                db.commit();
+                return result;
+            } catch (SQLException | RuntimeException error) {
+                db.rollback();
+                throw error;
+            }
+        } catch (SQLException error) {
+            System.getLogger("registration-provision").log(System.Logger.Level.WARNING,
+                    "YGLogin premium rename SQLState={0}, vendorCode={1}", error.getSQLState(), error.getErrorCode());
+            throw new IllegalStateException("正版改名写入失败，稍后自动重试", error);
+        }
+    }
+
+    private static NameFollow followOfficialNames(Connection db, java.util.Map<String, String> officialNames) throws SQLException {
+        var moves = new java.util.LinkedHashMap<String, Move>();
+        for (var entry : officialNames.entrySet()) {
+            String gameId, loginName;
+            try (var q = db.prepareStatement("SELECT uniqueId,lastNickname FROM user_profiles WHERE REPLACE(LOWER(premiumId),'-','')=? FOR UPDATE")) {
+                q.setString(1, entry.getKey());
+                try (var rows = q.executeQuery()) {
+                    if (!rows.next()) continue;
+                    gameId = plain(rows.getString(1));
+                    loginName = rows.getString(2);
+                    if (rows.next()) throw new IllegalStateException("正版 UUID 对应多个游戏档案，请联系管理员");
+                }
+            }
+            Mapping mapped = mapping(db, gameId, true).orElse(null);
+            if (mapped != null && isInactive(mapped.playerName())) continue;
+            moves.put(gameId, new Move(gameId, entry.getKey(), entry.getValue(), loginName, mapped));
+        }
+        var blocked = new java.util.ArrayList<PremiumRole>();
+        boolean settled;
+        do {
+            // 占用者自己也改不成时，它的名字就没有让出来，要重新核对其他人
+            settled = true;
+            for (Move move : java.util.List.copyOf(moves.values())) {
+                if (move.unchanged()) continue;
+                boolean free = true;
+                for (String holder : holderIds(db, move.name())) {
+                    Move other = moves.get(holder);
+                    if (!holder.equals(move.gameId()) && (other == null || other.name().equalsIgnoreCase(move.name()))) free = false;
+                }
+                if (free) continue;
+                moves.remove(move.gameId());
+                if (move.mapping() != null) blocked.add(move.role(move.loginName(), move.mapping().playerName()));
+                settled = false;
+            }
+        } while (!settled);
+        var remapped = moves.values().stream()
+                .filter(move -> move.mapping() != null && !move.name().equals(move.mapping().playerName())).toList();
+        // 映射名有唯一索引，互换时要先腾出来；~ 不是合法游戏名，事务提交前外面也看不到
+        if (remapped.size() > 1) for (Move move : remapped) mapName(db, move, "~" + move.gameId().substring(0, 15));
+        for (Move move : moves.values()) {
+            if (move.name().equals(move.loginName())) continue;
+            try (var update = db.prepareStatement("UPDATE user_profiles SET lastNickname=? WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
+                update.setString(1, move.name());
+                update.setString(2, move.gameId());
+                if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");
+            }
+        }
+        for (Move move : remapped) mapName(db, move, move.name());
+        return new NameFollow(moves.values().stream().filter(move -> move.mapping() != null)
+                .map(move -> move.role(move.name(), move.name())).toList(), java.util.List.copyOf(blocked));
+    }
+
+    private static java.util.Set<String> holderIds(Connection db, String name) throws SQLException {
+        var ids = new java.util.LinkedHashSet<String>();
+        for (String sql : new String[]{"SELECT uniqueId FROM user_profiles WHERE lastNickname=? FOR UPDATE",
+                "SELECT profile_uuid FROM website_primary_profiles WHERE player_name=? FOR UPDATE",
+                "SELECT profile_uuid FROM website_alt_profiles WHERE player_name=? FOR UPDATE"}) {
+            try (var q = db.prepareStatement(sql)) {
+                q.setString(1, name);
+                try (var rows = q.executeQuery()) {
+                    while (rows.next()) ids.add(plain(rows.getString(1)));
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static void mapName(Connection db, Move move, String name) throws SQLException {
+        try (var update = db.prepareStatement("UPDATE " + move.mapping().table() + " SET player_name=? WHERE owner_id=? AND profile_uuid=?")) {
+            update.setString(1, name);
+            update.setString(2, move.mapping().owner());
+            update.setString(3, move.gameId());
+            if (update.executeUpdate() != 1) throw new IllegalStateException("官网角色映射已变化，请稍后重试");
+        }
+    }
+
     private static String plain(String uuid) {
         return uuid == null ? "" : uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
     }
@@ -765,13 +951,17 @@ public class YgLoginProfiles {
         return DriverManager.getConnection(db.getProperty("url"), db.getProperty("user"), db.getProperty("password"));
     }
 
+    /**
+     * 归属按 UUID 认。要求名字一致原本是为了排除停用的映射（映射名为「!…」「#…」）；正版玩家改名进服后，代理先改登录库，
+     * 官网映射要核对后才跟上，这段时间只要没有停用就仍是本人角色，不能因为两边名字不同就查不到。
+     */
     private static final String OWNED = """
             FROM (
                 SELECT profile_uuid, player_name, 1 AS main FROM website_primary_profiles WHERE owner_id=?
                 UNION ALL
                 SELECT profile_uuid, player_name, 0 AS main FROM website_alt_profiles WHERE owner_id=?
             ) m JOIN user_profiles p ON REPLACE(LOWER(p.uniqueId),'-','')=m.profile_uuid
-            AND p.lastNickname=m.player_name
+            AND (p.lastNickname=m.player_name OR (p.premiumId<>'' AND LEFT(m.player_name,1) NOT IN ('!','#')))
             """;
 
     /** 共享登录库是否已有该角色名的游戏档案；无法核对时 fail-closed。 */
@@ -866,7 +1056,16 @@ public class YgLoginProfiles {
         }
     }
 
-    public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {}
+    /** notice：给玩家看的改名提示（新正版名被别人占用等），没有时为 null。 */
+    public record GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen, String notice) {
+        public GameRole(String name, String uuid, boolean primary, boolean premium, String firstSeen, String lastSeen) {
+            this(name, uuid, primary, premium, firstSeen, lastSeen, null);
+        }
+
+        public GameRole withNotice(String text) {
+            return new GameRole(name, uuid, primary, premium, firstSeen, lastSeen, text);
+        }
+    }
 
     /** 官网主号 / 小号映射；name 取角色名（停用后映射名被替换，角色名仍在 user_profiles.lastNickname）。 */
     public record RoleMapping(String owner, String uuid, String name, boolean primary, boolean revoked, boolean released) {}
@@ -955,7 +1154,7 @@ public class YgLoginProfiles {
         try (var db = connect()) {
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             db.setAutoCommit(false);
-            try (var q = db.prepareStatement("SELECT p.uniqueId,p.hashedPassword " + OWNED + " WHERE m.player_name=? FOR UPDATE")) {
+            try (var q = db.prepareStatement("SELECT p.uniqueId,p.hashedPassword " + OWNED + " WHERE p.lastNickname=? FOR UPDATE")) {
                 q.setString(1, owner);
                 q.setString(2, owner);
                 q.setString(3, name);

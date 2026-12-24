@@ -787,6 +787,15 @@ public class OfficialBindService {
         if (!uuid.matches("[0-9a-f]{32}")) {
             throw new IllegalArgumentException("官方 UUID 无效");
         }
+        // 没有微软绑定的正版角色由登录库一侧核对改名，与「正版绑定」开关无关
+        if (activeBindOwner(uuid).isEmpty()) {
+            for (PluginOfficialProfileSync sync : profileSyncs()) {
+                Optional<Map<String, Object>> linked = sync.refreshLinked(uuid);
+                if (linked != null && linked.isPresent()) {
+                    return linked.get();
+                }
+            }
+        }
         if (!Boolean.TRUE.equals(binds.settings().get("enabled"))) {
             throw new IllegalArgumentException("正版绑定未开放");
         }
@@ -814,6 +823,16 @@ public class OfficialBindService {
             body.put("conflict", binds.findNameConflict(uuid).map(doc -> doc.get("reason")).orElse(null));
             return body;
         }
+    }
+
+    /** 官方角色名已按官方当前名改好：同步绑定上的名称快照，清除冲突标记。 */
+    synchronized void nameFollowed(String profileUuid, String name) {
+        binds.findBindByUuid(normalizeUuid(profileUuid))
+                .filter(bind -> OfficialBind.STATUS_ACTIVE.equals(bind.status()) && !name.equals(bind.officialNameLast()))
+                .ifPresent(bind -> {
+                    binds.saveBind(bind.withName(name, bind.xuid(), bind.msRefreshStored()));
+                    binds.clearNameConflict(bind.officialUuid());
+                });
     }
 
     /** 官方公开档案查询（测试可覆写）：200 返回当前名称，204/404 表示 UUID 不存在。 */

@@ -271,6 +271,23 @@ public final class IdentityService implements AccountIdentityApi {
                 });
     }
 
+    @Override
+    public synchronized void renameOfficial(String userId, String officialUuid, String name) {
+        String owner = required(userId, "userId");
+        String label = required(clean(name, 120), "name");
+        String id = identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid));
+        repository.findLink(id)
+                .filter(document -> ACTIVE.equals(String.valueOf(document.getOrDefault("status", ACTIVE))))
+                .filter(document -> owner.equals(String.valueOf(document.get("userId"))))
+                .filter(document -> !label.equals(document.get("label")))
+                .ifPresent(document -> {
+                    Map<String, Object> renamed = new LinkedHashMap<>(document);
+                    renamed.put("label", label);
+                    renamed.put("updatedAt", now());
+                    repository.saveLink(id, renamed);
+                });
+    }
+
     /** YGLogin 桥：按官方 UUID（premiumId）解析生效的正版身份。 */
     public synchronized Optional<IdentityLink> resolveOfficial(String officialUuid) {
         return repository.findLink(identityId(OFFICIAL_TYPE, OFFICIAL_PROVIDER, officialExternal(officialUuid)))

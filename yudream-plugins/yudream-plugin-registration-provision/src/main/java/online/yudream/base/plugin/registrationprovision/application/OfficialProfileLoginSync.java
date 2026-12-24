@@ -85,9 +85,23 @@ public final class OfficialProfileLoginSync implements PluginOfficialProfileSync
     private final LoginStore store;
     private final ProvisionRepository repository;
 
+    /** 没有微软绑定的正版角色按官方 UUID 核对改名；未装配时为空。 */
+    private final java.util.function.Function<String, Optional<Map<String, Object>>> linkedRefresher;
+
     public OfficialProfileLoginSync(LoginStore store, ProvisionRepository repository) {
+        this(store, repository, uuid -> Optional.empty());
+    }
+
+    public OfficialProfileLoginSync(LoginStore store, ProvisionRepository repository,
+                                    java.util.function.Function<String, Optional<Map<String, Object>>> linkedRefresher) {
         this.store = store;
         this.repository = repository;
+        this.linkedRefresher = linkedRefresher;
+    }
+
+    @Override
+    public Optional<Map<String, Object>> refreshLinked(String officialUuid) {
+        return linkedRefresher.apply(officialUuid);
     }
 
     @Override

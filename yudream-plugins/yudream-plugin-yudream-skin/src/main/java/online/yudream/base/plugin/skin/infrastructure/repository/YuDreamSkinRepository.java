@@ -107,6 +107,11 @@ public class YuDreamSkinRepository {
         return documents.findByField(PLAYERS, "nameLower", lower(name), 1, 1).stream().findFirst().map(this::toPlayer);
     }
 
+    /** 角色名没有唯一索引，改名前要看到全部同名角色。 */
+    public List<SkinPlayer> findPlayersByName(String name) {
+        return findAllByField(PLAYERS, "nameLower", lower(name)).stream().map(this::toPlayer).toList();
+    }
+
     public List<SkinPlayer> findPlayersByOwner(String ownerId) {
         return findAllByField(PLAYERS, "ownerId", ownerId).stream().map(this::toPlayer).toList();
     }

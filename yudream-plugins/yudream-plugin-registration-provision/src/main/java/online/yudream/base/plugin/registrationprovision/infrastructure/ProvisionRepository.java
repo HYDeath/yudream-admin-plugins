@@ -15,6 +15,12 @@ public final class ProvisionRepository {
     public Optional<Map<String,Object>> findLock(String uuid) { return documents.findById(GAME_LOCKS, uuid); }
     public void saveLock(String uuid, Map<String,Object> doc) { documents.save(GAME_LOCKS, uuid, doc); }
     public void deleteLock(String uuid) { documents.delete(GAME_LOCKS, uuid); }
+    /** 改名没能完成时给玩家看的说明（按档案 UUID）。 */
+    public static final String RENAME_NOTICES = "provision_rename_notices";
+    public Optional<Map<String,Object>> findRenameNotice(String uuid) { return documents.findById(RENAME_NOTICES, uuid); }
+    public void saveRenameNotice(String uuid, Map<String,Object> doc) { documents.save(RENAME_NOTICES, uuid, doc); }
+    public void deleteRenameNotice(String uuid) { documents.delete(RENAME_NOTICES, uuid); }
+    public java.util.List<Map<String,Object>> renameNotices() { return documents.findAll(RENAME_NOTICES, 1, 200); }
     /** 停用中的小号是否已让出名额：只有退群停用的仍占用（没有停用记录的是旧版解绑）。 */
     public boolean slotFreed(String uuid) {
         return findLock(uuid).map(lock -> !"qq-group-leave".equals(lock.get("reason"))).orElse(true);

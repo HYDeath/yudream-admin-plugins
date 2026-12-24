@@ -81,6 +81,15 @@ public interface PluginSkinService {
     }
 
     /**
+     * 1.8.3：正版改名后让皮肤站角色名跟上。names 为角色 UUID → 官方当前名（调用方须已按官方 UUID 核对过）。
+     * 新名已是别的角色时不抢名，该角色保持原名并出现在返回值里；同一批里互相让名（两人互换）可以一次改完。
+     * 找不到的角色忽略。
+     */
+    default java.util.Set<String> followOfficialNames(Map<String, String> names) {
+        throw new UnsupportedOperationException("当前 yudream-skin 版本不支持正版改名同步");
+    }
+
+    /**
      * 登记 / 解除角色的正版（Mojang）UUID：审核时登记了正版账号的玩家由 registration 流程调用，
      * 管理员也可在后台关联。登记后该角色默认使用正版皮肤（sessionserver 按需同步），
      * 玩家在皮肤库选用材质即覆盖，可随时切回正版皮肤。premiumUuid 为空 = 解除。

@@ -31,4 +31,7 @@ public interface AccountIdentityApi {
 
     /** 0.1.2：玩家不再使用该正版身份，标记为 RELEASED。只动该用户名下生效中的关联，管理员撤销过的保持原样。 */
     void releaseOfficial(String userId, String officialUuid);
+
+    /** 0.1.3：正版改名后更新显示名（须已向官方核对）。只改该用户名下生效中的关联，已释放、已撤销或属于别人的保持原样。 */
+    void renameOfficial(String userId, String officialUuid, String name);
 }

@@ -53,6 +53,14 @@ public interface PluginOfficialProfileSync {
         return Optional.empty();
     }
 
+    /**
+     * 1.8.3：没有微软绑定的正版角色（官网开通、旧站迁移）由保存游戏档案的一方核对改名。实现须自己向官方核对当前名，
+     * 返回 {officialUuid, name, officialName, renamed, conflict}；该官方 UUID 不归本实现管时返回空（默认）。
+     */
+    default Optional<java.util.Map<String, Object>> refreshLinked(String officialUuid) {
+        return Optional.empty();
+    }
+
     /** owner 的离线角色 roleUuid 能否承载该正版身份（离线转正版，进服 UUID 不变）；默认不能。 */
     default boolean canAttach(String ownerId, String officialUuid, String roleUuid) {
         return false;

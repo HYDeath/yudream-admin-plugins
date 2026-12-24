@@ -1242,6 +1242,46 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     @Override
+    public java.util.Set<String> followOfficialNames(Map<String, String> names) {
+        Map<String, String> moving = new java.util.LinkedHashMap<>();
+        java.util.Set<String> blocked = new java.util.LinkedHashSet<>();
+        // 与新建角色共用一把锁，核对完到保存之间不会有人占走新名
+        synchronized (gameIdSlots) {
+            names.forEach((uuid, name) -> {
+                if (name == null || !name.matches("[A-Za-z0-9_]{1,16}")) {
+                    throw new IllegalArgumentException("正版角色名无效");
+                }
+                repository.findPlayerByUuid(uuid).filter(player -> !name.equals(player.name()))
+                        .ifPresent(player -> moving.put(plainUuid(player.uuid()), name));
+            });
+            // 占用者也在本批改成别的名字，才算让出；它自己改不成时占用仍然成立，所以核对到不再变化为止
+            boolean settled;
+            do {
+                settled = true;
+                for (var entry : List.copyOf(moving.entrySet())) {
+                    boolean free = repository.findPlayersByName(entry.getValue()).stream()
+                            .map(holder -> plainUuid(holder.uuid()))
+                            .allMatch(holder -> holder.equals(entry.getKey())
+                                    || moving.containsKey(holder) && !moving.get(holder).equalsIgnoreCase(entry.getValue()));
+                    if (!free) {
+                        moving.remove(entry.getKey());
+                        blocked.add(entry.getKey());
+                        settled = false;
+                    }
+                }
+            } while (!settled);
+            moving.forEach((uuid, name) -> repository.findPlayerByUuid(uuid)
+                    .ifPresent(player -> repository.savePlayer(player.withName(name))));
+        }
+        // 绑定快照放在锁外更新：正版绑定流程先拿自己的锁再拿上面那把，反过来会互相等待
+        OfficialBindService binds = officialBindService;
+        if (binds != null) {
+            moving.forEach(binds::nameFollowed);
+        }
+        return blocked;
+    }
+
+    @Override
     public void removeClosetSkin(String ownerId, String itemId) {
         deleteOwnClosetItem(itemId, requireText(ownerId, "用户不能为空"));
     }

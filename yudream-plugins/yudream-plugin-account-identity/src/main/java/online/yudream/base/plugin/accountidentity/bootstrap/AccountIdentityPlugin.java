@@ -23,7 +23,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class AccountIdentityPlugin implements YuDreamPlugin {
     public static final String CODE = "account-identity";
-    public static final String VERSION = "0.1.2";
+    public static final String VERSION = "0.1.3";
     public static final String USE_PERMISSION = "plugin:account-identity:use";
     public static final String MANAGE_PERMISSION = "plugin:account-identity:manage";
 

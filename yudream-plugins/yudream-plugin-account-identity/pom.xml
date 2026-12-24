@@ -10,7 +10,7 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
     <artifactId>yudream-plugin-account-identity</artifactId>
-    <version>0.1.2</version>
+    <version>0.1.3</version>
     <name>YuDream Plugin - Account Identity</name>
     <description>统一站点用户、QQ、B站、正版和离线 Minecraft 身份关联。</description>
     <properties>

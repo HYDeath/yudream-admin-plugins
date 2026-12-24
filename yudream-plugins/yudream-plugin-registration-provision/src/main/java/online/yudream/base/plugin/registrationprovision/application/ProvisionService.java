@@ -538,7 +538,35 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     }
 
     public java.util.List<online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.GameRole> gameRoles(String owner) {
-        return profiles().roles(required(owner));
+        String id = required(owner);
+        var roles = profiles().roles(id);
+        if (renames == null || roles.stream().noneMatch(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.GameRole::premium)) return roles;
+        renames.touch(id);
+        return roles.stream().map(role -> role.premium() ? role.withNotice(renames.noticeFor(role.uuid(), role.name()).orElse(null)) : role).toList();
+    }
+
+    /** 正版改名同步；未装配时角色列表照常，只是没有改名提示。 */
+    private volatile PremiumRenames renames;
+
+    public void attachRenames(PremiumRenames renames) {
+        this.renames = renames;
+    }
+
+    public java.util.List<Map<String, Object>> renameNotices() {
+        return repository.renameNotices();
+    }
+
+    /** 正版改名后主号的开通记录跟上新名。在锁内重新读取再改这一项，不影响同时发生的停用、重新开通。 */
+    public synchronized void followPrimaryName(String owner, String profileUuid, String name) {
+        repository.find(owner)
+                .filter(row -> profileUuid.equals(String.valueOf(row.get("profileUuid")).replace("-", "").toLowerCase(java.util.Locale.ROOT)))
+                .filter(row -> !name.equals(row.get("profileName")))
+                .ifPresent(row -> {
+                    var record = new LinkedHashMap<>(row);
+                    record.put("profileName", name);
+                    record.put("updatedAt", System.currentTimeMillis());
+                    repository.save(owner, record);
+                });
     }
 
     /** 注册时误点「我是正版玩家」的本人角色转回离线；confirmName 须与角色名完全一致（二次确认）。 */

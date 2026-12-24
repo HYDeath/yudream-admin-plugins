@@ -24,6 +24,11 @@ final class OfficialIdentityLinks {
         api(context).releaseOfficial(owner, officialUuid);
     }
 
+    /** 需要 account-identity 0.1.3。 */
+    static void rename(PluginContext context, String owner, String officialUuid, String name) {
+        api(context).renameOfficial(owner, officialUuid, name);
+    }
+
     /** 该正版身份生效中的归属用户；没有登记过、已释放或已撤销时为空。 */
     static Optional<String> owner(PluginContext context, String officialUuid) {
         return api(context).findUserId("official-minecraft", "mojang", officialUuid);

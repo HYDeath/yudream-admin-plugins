@@ -49,6 +49,12 @@ public final class ProvisionController {
         }
     }
 
+    /** 正版改名没能完成的角色（新名被别人占用），供管理员处理。 */
+    @PluginHttpEndpoint(method = "GET", path = "/admin/rename-notices", permission = RegistrationProvisionPlugin.MANAGE_PERMISSION)
+    public PluginHttpResponse renameNotices() {
+        return PluginHttpResponse.ok(Map.of("records", service.renameNotices()));
+    }
+
     static final String NOT_LOGGED_IN = "未登录或登录已过期";
 
     /**
