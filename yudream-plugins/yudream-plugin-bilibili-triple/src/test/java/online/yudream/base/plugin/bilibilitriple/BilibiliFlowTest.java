@@ -197,6 +197,13 @@ class BilibiliFlowTest {
         assertTrue(uids.find("999999").isEmpty(),"照抄口令的人不会被登记");
         refuses("43");
     }
+    @Test void commentFromAnotherAccountIsRefusedAndRemembered() {
+        settings.update(Map.of("commentEnabled",true)); uids.restore("555","42","旧号","review",1);
+        comment=(String)service.startComment("42").get("phrase");
+        assertTrue(assertThrows(IllegalStateException.class,()->service.checkComment("42")).getMessage().contains("555"));
+        assertEquals(UidRegistry.SWITCH,uids.find("100001").orElseThrow().method()); assertTrue(service.evidence("42").isEmpty());
+        refuses("43");
+    }
     @Test void releaseNeedsAReasonAndIsNotUndoneByOldRecords() {
         scan(); service.confirm("42");
         assertThrows(IllegalStateException.class,()->service.adminRelease("100001","42","1","理由"),"先解绑");

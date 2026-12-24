@@ -20,6 +20,8 @@ public final class UidRegistry {
                         long firstAt, long lastAt, long releasedAt) {
         public boolean conflict() { return owners.size() > 1; }
     }
+    /** 登记方式：想换成这个号但被拒绝。只占住 UID，本人也不能用它核验。 */
+    public static final String SWITCH = "switch";
     private static final String COLLECTION = "uid_registry";
     private static final int SHARDS = 256;
     public static final String TAKEN = "这个 B 站账号已经在本站核验过，不能再用于当前官网账号。请换成你自己的 B 站账号，或联系管理员核对。";
@@ -76,6 +78,13 @@ public final class UidRegistry {
     public boolean owns(String userId, String mid) { var entry = view.get(mid); return entry != null && entry.owners().contains(userId); }
     public Optional<Entry> find(String mid) { return Optional.ofNullable(mid == null ? null : view.get(mid)).filter(entry -> !entry.owners().isEmpty()); }
     public List<Entry> ofUser(String userId) { return all().stream().filter(entry -> entry.owners().contains(userId)).toList(); }
+    /** 这个官网账号真正在用的 B 站号，不含换号被拒的。 */
+    public List<Entry> usable(String userId) { return ofUser(userId).stream().filter(entry -> !SWITCH.equals(entry.method())).toList(); }
+    /** 已经登记过别的 B 站号，不能再换成 mid。管理员释放旧号后恢复。 */
+    public boolean lockedOut(String userId, String mid) {
+        var mine = usable(userId);
+        return !mine.isEmpty() && mine.stream().noneMatch(entry -> entry.mid().equals(mid));
+    }
     public List<Entry> all() {
         return view.values().stream().filter(entry -> !entry.owners().isEmpty())
                 .sorted(Comparator.comparing(Entry::conflict).thenComparing(Entry::lastAt).reversed().thenComparing(Entry::mid)).toList();

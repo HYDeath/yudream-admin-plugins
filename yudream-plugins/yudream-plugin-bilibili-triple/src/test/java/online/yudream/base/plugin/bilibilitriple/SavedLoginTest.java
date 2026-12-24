@@ -195,11 +195,42 @@ class SavedLoginTest {
         }
     }
     @Test void switchingAccountReplacesTheOldCredential() throws Exception {
+        // 早就登记过两个号的玩家可以换着用
+        uids.restore("300003", USER, "", "review", 1); uids.restore("400004", USER, "", "review", 1); uids.restore("100001", USER, "", "review", 1);
         scan(USER); String before = logins.find(USER).orElseThrow().id(); mid = "300003"; scan(USER);
         assertEquals("300003", json.readTree(vault.get("login-" + USER).orElseThrow()).get("mid").asText()); assertNotEquals(before, logins.find(USER).orElseThrow().id());
         // 没同意保存的扫码换了号，旧号的登录也要删
         mid = "400004"; time.at += 70_000; var qr = service.startQr(USER, true, false); time.at += 4000; service.pollQr(USER, (String) qr.get("ticket"));
         assertFalse(stored(USER));
+    }
+    @Test void anotherAccountIsRefusedButRememberedForTheSameOwner() {
+        scan(USER); String before = logins.find(USER).orElseThrow().id();
+        time.at += 70_000; service.check(USER); int done = service.completions(USER).size(); assertEquals(1, done);
+        mid = "300003";
+        for (int i = 0; i < 2; i++) {
+            var refused = assertThrows(IllegalStateException.class, () -> scan(USER));
+            assertTrue(refused.getMessage().contains("100001") && !refused.getMessage().contains("300003"), refused.getMessage());
+            service.reset(USER); // 解绑后再换也不行
+        }
+        assertFalse(vault.rows.toString().contains("pending-" + USER)); assertFalse(stored(USER));
+        assertEquals(UidRegistry.SWITCH, uids.find("300003").orElseThrow().method()); assertEquals(List.of(USER), uids.find("300003").orElseThrow().owners());
+        assertEquals("100001", service.account(USER).orElseThrow().mid(), "玩家看到的还是原来的号");
+        assertEquals(1, ((List<?>) service.status(USER).get("accounts")).size());
+        assertThrows(IllegalStateException.class, () -> scan("77"), "被拒的号不能拿去给另一个官网账号用");
+        assertTrue(new UidRegistry(docs).lockedOut(USER, "300003"), "重启后仍然有效");
+        mid = "100001"; assertEquals(true, scan(USER).get("saved")); assertEquals(done, service.completions(USER).size()); assertNotEquals(before, logins.find(USER).orElseThrow().id());
+    }
+    @Test void refusedSwitchKeepsTheCurrentLogin() {
+        scan(USER); String before = logins.find(USER).orElseThrow().id(); mid = "300003";
+        assertThrows(IllegalStateException.class, () -> scan(USER));
+        assertEquals(before, logins.find(USER).orElseThrow().id()); assertEquals("100001", logins.find(USER).orElseThrow().mid());
+    }
+    @Test void administratorReleaseAllowsTheSwitch() {
+        scan(USER); mid = "300003"; assertThrows(IllegalStateException.class, () -> scan(USER));
+        service.adminRelease("100001", USER, "1", "玩家换号");
+        assertEquals(true, scan(USER).get("saved")); assertEquals("scan", uids.find("300003").orElseThrow().method());
+        assertEquals("300003", service.account(USER).orElseThrow().mid());
+        mid = "100001"; assertThrows(IllegalStateException.class, () -> scan(USER), "换完以后又锁在新号上");
     }
     @Test void adminActionsRevokeSavedLogins() {
         scan(USER); service.adminRelease("100001", USER, "1", "测试"); assertFalse(stored(USER));

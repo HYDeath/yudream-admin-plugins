@@ -88,7 +88,7 @@ public final class TripleService implements BilibiliTripleApi {
         for (var reply : gateway.recentComments(bvid, from).stream().sorted(Comparator.comparingLong(BiliGateway.Comment::createdSeconds)).toList()) {
             if (reply.createdSeconds() < from || !reply.text().replaceAll("\\s+", "").equals(phrase)
                     || !reply.id().matches("[1-9][0-9]*") || !reply.mid().matches("[1-9][0-9]*")) continue;
-            bindings.requireOwnershipAvailable(userId, reply.mid());
+            requireSameAccount(userId, reply.mid(), reply.name(), reply.face());
             if (bindings.find(userId).filter(binding -> !binding.mid().equals(reply.mid())).isPresent())
                 throw new IllegalStateException("请使用已绑定的 B 站账号评论");
             requireComments();
@@ -140,15 +140,15 @@ public final class TripleService implements BilibiliTripleApi {
         BiliGateway.Login login = gateway.pollQr(pending.qrKey(), pending.cookie());
         if (login.session() != null && login.status().equals("success")) {
             BiliGateway.Session candidate = login.session();
-            var existing = bindings.find(userId);
-            if (existing.isPresent() && !existing.get().mid().equals(candidate.mid())) { vault.delete(userId); throw new IllegalArgumentException("已正式绑定其他 B站账号，不能自行换绑"); }
             // 扫码确认就已证明 UID 归本人，三连没做完也记下，免得同一个 B 站号再去注册别的账号
             try {
-                bindings.requireOwnershipAvailable(userId, candidate.mid());
+                requireSameAccount(userId, candidate.mid(), candidate.name(), login.face());
                 uids.claim(candidate.mid(), userId, candidate.name(), login.face(), "scan", clock.millis());
             }
             catch (IllegalStateException taken) { vault.delete(userId); throw taken; }
-            // 换了 B 站号：旧号的登录立即删除
+            var existing = bindings.find(userId);
+            if (existing.isPresent() && !existing.get().mid().equals(candidate.mid())) { vault.delete(userId); throw new IllegalArgumentException("已正式绑定其他 B站账号，不能自行换绑"); }
+            // 名下有几个早已登记的号时可以换着用：旧号的登录立即删除
             logins.find(userId).filter(old -> !old.mid().equals(candidate.mid())).ifPresent(old -> logins.forget(userId));
             if (pending.remember()) try {
                 logins.save(userId, candidate, ticket);
@@ -163,12 +163,24 @@ public final class TripleService implements BilibiliTripleApi {
         if (login.status().equals("expired")) vault.delete(userId);
         return Map.of("status", login.status(), "message", login.message());
     }
+    /**
+     * 一个官网账号只认已经登记的 B 站号，解绑也不能换，免得换号开小号。
+     * 新扫的号照样记到他名下，以后不能拿去注册别的官网账号；确实要换由管理员释放旧号。
+     */
+    private void requireSameAccount(String userId, String mid, String name, String face) {
+        bindings.requireOwnershipAvailable(userId, mid);
+        if (!uids.lockedOut(userId, mid)) return;
+        uids.claim(mid, userId, name, face, UidRegistry.SWITCH, clock.millis());
+        var mine = uids.usable(userId).getFirst();
+        throw new IllegalStateException("你的官网账号已登记 B 站号" + (mine.name().isBlank() ? "" : "「" + mine.name() + "」") + "（UID " + mine.mid()
+                + "），不能换成别的号。刚才的号也记在你名下了，不能用来注册其他账号。确实要换请联系管理员。");
+    }
     public Map<String,Object> status(String userId) {
         Map<String,Object> out = new LinkedHashMap<>();
         var permanent = bindings.find(userId);
         out.put("bound", permanent.isPresent());
         permanent.ifPresent(b -> { out.put("mid", b.mid()); out.put("name", b.name()); out.put("boundAt", b.boundAt()); });
-        out.put("accounts", uids.ofUser(userId).stream().map(entry -> profileOf(entry.mid(), entry.name())).toList());
+        out.put("accounts", uids.usable(userId).stream().map(entry -> profileOf(entry.mid(), entry.name())).toList());
         var login = logins.find(userId);
         temporary(userId).ifPresentOrElse(session -> out.put("candidate", account(session, false)),
                 () -> login.filter(LoginStore.Login::usable).ifPresent(saved -> out.put("candidate", account(saved.mid(), saved.name(), false))));
@@ -188,6 +200,7 @@ public final class TripleService implements BilibiliTripleApi {
     public synchronized Map<String,Object> confirm(String userId) {
         requireEnabled();
         BiliGateway.Session session = temporary(userId).or(() -> saved(userId)).orElseThrow(() -> new IllegalArgumentException("请先扫码确认 B站账号"));
+        requireSameAccount(userId, session.mid(), session.name(), "");
         uids.claim(session.mid(), userId, session.name(), "", "bind", clock.millis());
         var binding = bindings.confirm(userId, session, clock.millis());
         return Map.of("bound", true, "mid", binding.mid(), "name", binding.name(), "boundAt", binding.boundAt());
@@ -197,7 +210,7 @@ public final class TripleService implements BilibiliTripleApi {
         var login = temporary(userId).isPresent() ? Optional.<LoginStore.Login>empty() : logins.find(userId).filter(LoginStore.Login::usable);
         BiliGateway.Session session = temporary(userId).or(() -> saved(userId))
                 .orElseThrow(() -> new IllegalArgumentException(logins.find(userId).map(old -> problem(old.problem())).orElse("请先扫码登录 B站")));
-        bindings.requireOwnershipAvailable(userId, session.mid());
+        requireSameAccount(userId, session.mid(), session.name(), "");
         // 早期记录可能只有 UID：趁本人会话还在，把昵称和头像补齐
         boolean incomplete = uids.find(session.mid()).map(entry -> entry.name().isBlank() || entry.face().isBlank()).orElse(true);
         var known = incomplete ? gateway.face(session) : new BiliGateway.Face("", "");
@@ -313,7 +326,7 @@ public final class TripleService implements BilibiliTripleApi {
         return videos().stream().map(video -> new PromoVideo(String.valueOf(video.get("bvid")), String.valueOf(video.getOrDefault("title", "")))).toList();
     }
     @Override public Optional<Profile> account(String userId) {
-        return uids.ofUser(userId).stream().max(Comparator.comparingLong(UidRegistry.Entry::lastAt)).map(entry -> new Profile(entry.mid(), entry.name(), "", entry.conflict()));
+        return uids.usable(userId).stream().max(Comparator.comparingLong(UidRegistry.Entry::lastAt)).map(entry -> new Profile(entry.mid(), entry.name(), "", entry.conflict()));
     }
     @Override public boolean scanActive(String userId) {
         return temporary(userId).isPresent() || logins.find(userId).filter(LoginStore.Login::usable).isPresent();
