@@ -1,0 +1,231 @@
+package online.yudream.base.plugin.rewarddelivery.application;
+
+import online.yudream.base.plugin.bilibilitriple.api.BilibiliTripleApi;
+import online.yudream.base.plugin.registrationprovision.api.WebsiteRoles;
+import online.yudream.base.plugin.rewarddelivery.infrastructure.GameRewardRepository;
+import online.yudream.base.plugin.spi.core.PluginContext;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * 三连与新手奖励的唯一账本。规则照旧官网：每个宣传视频每人一次，按官网账号、B 站 UID、游戏 UUID 任一命中即算领过；
+ * 新手礼包每个主号一次。
+ *
+ * <p>一份奖励只有三种去向：OPEN（交给了某一台服，正在发或等待补发）、DELIVERED（发完）、REVIEW（说不清有没有发出去，等管理员）。
+ * OPEN 的奖励只会再次交给同一台服的同一个角色，编号 claim 不变，由游戏端按 claim 判断哪些步骤已做过；
+ * 别的服永远拿不到，除非管理员重新发放。</p>
+ */
+public final class GameRewardService {
+    public static final String OPEN = "OPEN", DELIVERED = "DELIVERED", REVIEW = "REVIEW", LEGACY = "LEGACY";
+    static final long READY_WINDOW = 10 * 60_000L;
+    /** 与邀请插件相同：文档库没有「不存在才写入」，单个后端进程内用驻留字符串加锁，热重载时新旧实例也共用。 */
+    private static final Object LOCK = "online.yudream.base.plugin.rewarddelivery.game.lock".intern();
+
+    private final PluginContext context;
+    private final GameRewardRepository repository;
+    private final GameKits kits;
+    private final BridgeAccess access;
+
+    public GameRewardService(PluginContext context, GameRewardRepository repository, GameKits kits, BridgeAccess access) {
+        this.context = context; this.repository = repository; this.kits = kits; this.access = access;
+    }
+
+    /** 玩家在线时由游戏服调用：返回这台服现在要发给这个角色的全部奖励，可放心重复调用。 */
+    public Map<String, Object> sync(String playerUuid, String instance, String server) {
+        String uuid = uuid(playerUuid);
+        if (!instance.matches("[0-9a-f-]{36}")) throw new IllegalArgumentException("游戏服编号无效");
+        if (!access.enabled()) return Map.of("enabled", false, "grants", List.of());
+        var role = role(uuid);
+        if (role.isEmpty()) return Map.of("enabled", true, "registered", false, "grants", List.of());
+        String owner = role.get().owner();
+        List<String> uuids = uuids(owner, uuid);
+        var completions = triple().map(api -> api.completions(owner)).orElse(List.of());
+        synchronized (LOCK) {
+            var out = new ArrayList<Map<String, Object>>();
+            for (var grant : repository.grantsOf(owner)) {
+                if (!OPEN.equals(grant.get("status"))) continue;
+                // 管理员重新发放的：由这位玩家第一个进服的角色和所在的服接手
+                if ("".equals(grant.get("instance")) && repository.update(grant, Map.of("instance", instance, "server", server, "uuid", uuid)))
+                    grant = repository.grant(String.valueOf(grant.get("id"))).orElseThrow();
+                if (instance.equals(grant.get("instance")) && uuid.equals(grant.get("uuid"))) out.add(view(grant));
+            }
+            if (role.get().primary()) open(out, GameKits.NEWBIE, GameKits.NEWBIE, "", owner, uuid, role.get().name(), uuids, instance, server);
+            for (var done : completions) open(out, GameKits.TRIPLE, done.bvid(), done.mid(), owner, uuid, role.get().name(), uuids, instance, server);
+            return Map.of("enabled", true, "registered", true, "grants", out);
+        }
+    }
+
+    private void open(List<Map<String, Object>> out, String type, String subject, String mid, String owner, String uuid, String name,
+                      List<String> uuids, String instance, String server) {
+        if (repository.taken(keys(type, subject, owner, mid, uuids))) return;
+        var kit = kits.view(type);
+        if (GameKits.empty(kit)) return;
+        Map<String, Object> grant = new LinkedHashMap<>();
+        grant.put("id", type + ":" + subject + ":" + owner);
+        grant.put("type", type);
+        grant.put("subject", subject);
+        grant.put("owner", owner);
+        grant.put("mid", mid);
+        grant.put("uuid", uuid);
+        grant.put("player", name);
+        grant.put("keys", keys(type, subject, owner, mid, uuids));
+        // 内容在发放时定下来：之后改礼包不影响已经开始发的这一份
+        grant.put("kit", kit);
+        grant.put("status", OPEN);
+        grant.put("claim", UUID.randomUUID().toString());
+        grant.put("instance", instance);
+        grant.put("server", server);
+        grant.put("done", List.of());
+        grant.put("note", "");
+        grant.put("revision", 0L);
+        grant.put("createdAt", System.currentTimeMillis());
+        grant.put("updatedAt", System.currentTimeMillis());
+        repository.create(grant);
+        out.add(view(grant));
+    }
+
+    static List<String> keys(String type, String subject, String owner, String mid, List<String> uuids) {
+        String prefix = type + ":" + subject + ":";
+        var keys = new LinkedHashSet<String>();
+        keys.add(prefix + "o:" + owner);
+        if (!mid.isBlank()) keys.add(prefix + "b:" + mid);
+        uuids.forEach(uuid -> keys.add(prefix + "p:" + uuid));
+        return List.copyOf(keys);
+    }
+
+    private static Map<String, Object> view(Map<String, Object> grant) {
+        return Map.of("id", grant.get("id"), "claim", grant.get("claim"), "type", grant.get("type"), "subject", grant.get("subject"), "uuid", grant.get("uuid"),
+                "kit", grant.get("kit"), "steps", GameKits.steps(kitOf(grant)), "done", grant.get("done"));
+    }
+
+    @SuppressWarnings("unchecked") private static Map<String, Object> kitOf(Map<String, Object> grant) { return (Map<String, Object>) grant.get("kit"); }
+
+    /** 游戏服回报进度，可重复提交。返回这份奖励当前的状态；claim 对不上说明管理员已改派，游戏端应丢弃本地记录。 */
+    public Map<String, Object> report(String id, String claim, String instance, List<String> done, String status, String note) {
+        if (!List.of(OPEN, DELIVERED, REVIEW).contains(status)) throw new IllegalArgumentException("发放状态无效");
+        synchronized (LOCK) {
+            var grant = repository.grant(id).orElse(null);
+            if (grant == null || LEGACY.equals(grant.get("status")) || !claim.equals(grant.get("claim")) || !instance.equals(grant.get("instance")))
+                return Map.of("status", "UNKNOWN");
+            if (!OPEN.equals(grant.get("status"))) return Map.of("status", grant.get("status"));
+            var steps = GameKits.steps(kitOf(grant));
+            var merged = new LinkedHashSet<String>();
+            GameKits.list(grant.get("done")).forEach(step -> merged.add(String.valueOf(step)));
+            done.stream().filter(steps::contains).forEach(merged::add);
+            // 是否发完由官网按步骤核对，不只听游戏端的结论
+            String next = merged.containsAll(steps) ? DELIVERED : DELIVERED.equals(status) ? REVIEW : status;
+            if (!repository.update(grant, Map.of("done", List.copyOf(merged), "status", next, "note", note.length() > 300 ? note.substring(0, 300) : note)))
+                throw new IllegalStateException("奖励记录正在变更，请重试");
+            return Map.of("status", next);
+        }
+    }
+
+    /** 最近核验完三连、还没领的玩家角色；游戏服据此给在线玩家立即发放。错过也没关系，进服时会补。 */
+    public List<String> ready() {
+        if (!access.enabled()) return List.of();
+        var out = new LinkedHashSet<String>();
+        for (var done : triple().map(api -> api.recentCompletions(System.currentTimeMillis() - READY_WINDOW)).orElse(List.of())) {
+            var uuids = roles().roleLogins(done.userId()).stream().filter(role -> !role.locked()).map(role -> compact(role.uuid())).toList();
+            if (!repository.taken(keys(GameKits.TRIPLE, done.bvid(), done.userId(), done.mid(), uuids))) out.addAll(uuids);
+        }
+        return List.copyOf(out);
+    }
+
+    /** 游戏内菜单所需的数据；字段沿用旧官网 gw-data 的名字。 */
+    public Map<String, Object> menu(String playerUuid) {
+        String uuid = uuid(playerUuid);
+        Map<String, Object> out = new LinkedHashMap<>();
+        var role = role(uuid);
+        out.put("registered", role.isPresent());
+        out.put("enabled", access.enabled());
+        out.put("kits", kits.list());
+        var api = triple().filter(BilibiliTripleApi::enabled);
+        var videos = api.map(BilibiliTripleApi::promoVideos).orElse(List.of());
+        out.put("videos", videos.stream().map(video -> Map.of("bvid", video.bvid(), "title", video.title(), "claimed",
+                role.isPresent() && repository.taken(keys(GameKits.TRIPLE, video.bvid(), role.get().owner(), "", uuids(role.get().owner(), uuid))))).toList());
+        out.put("scanned", role.isPresent() && api.map(service -> service.scanActive(role.get().owner())).orElse(false));
+        role.flatMap(found -> api.flatMap(service -> service.account(found.owner())))
+                .ifPresent(account -> out.put("binding", Map.of("bilibili_uid", account.mid(), "bilibili_name", account.name())));
+        return out;
+    }
+
+    public Map<String, Object> startScan(String playerUuid) { return requireTriple().startScan(owner(playerUuid)); }
+    public Map<String, Object> pollScan(String playerUuid, String ticket) { return requireTriple().pollScan(owner(playerUuid), ticket); }
+
+    /** 用玩家的临时扫码授权核验三连。完成记录由三连插件保存，随后游戏服调用 sync 领取。 */
+    public Map<String, Object> check(String playerUuid) {
+        String owner = owner(playerUuid);
+        var api = requireTriple();
+        if (!api.scanActive(owner)) return Map.of("needScan", true, "message", "请先扫码登录 B 站，再检测三连。");
+        return api.verify(owner);
+    }
+
+    // ---- 官网个人页与后台 ----
+
+    /** 本人的领奖记录；只给展示需要的字段。 */
+    public List<Map<String, Object>> mine(String owner) {
+        return repository.grantsOf(owner).stream().map(grant -> Map.of("type", grant.get("type"), "subject", grant.get("subject"),
+                "status", grant.get("status"), "at", grant.getOrDefault("createdAt", 0L))).toList();
+    }
+
+    public Map<String, Object> adminList(String status, int page, int size) {
+        if (!List.of(OPEN, DELIVERED, REVIEW, LEGACY).contains(status)) throw new IllegalArgumentException("状态无效");
+        return Map.of("enabled", access.enabled(), "records", repository.grants(status, page, size));
+    }
+
+    /**
+     * 管理员处理：close 认定已经发过；retry 把没确认完成的步骤重新发一次，换新编号，任何一台服都能接手。
+     * retry 之前要确认原来那台服已停用或确实没发，否则可能重复。
+     */
+    public Map<String, Object> resolve(String id, String action, String reason, String actor) {
+        if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("请填写处理原因（最多 500 字）");
+        synchronized (LOCK) {
+            var grant = repository.grant(id).orElseThrow(() -> new IllegalArgumentException("奖励记录不存在"));
+            if (!List.of(OPEN, REVIEW).contains(grant.get("status"))) throw new IllegalStateException("这份奖励已经结束，不能再处理");
+            Map<String, Object> changes = switch (action) {
+                case "close" -> Map.of("status", DELIVERED, "note", "管理员认定已发放");
+                case "retry" -> Map.of("status", OPEN, "claim", UUID.randomUUID().toString(), "instance", "", "server", "", "note", "管理员重新发放");
+                default -> throw new IllegalArgumentException("处理方式无效");
+            };
+            repository.audit(UUID.randomUUID().toString(), Map.of("grant", id, "action", action, "reason", reason, "actor", actor,
+                    "before", String.valueOf(grant.get("status")), "claim", String.valueOf(grant.get("claim")), "at", System.currentTimeMillis()));
+            if (!repository.update(grant, changes)) throw new IllegalStateException("奖励记录正在变更，请重试");
+            return repository.grant(id).orElseThrow();
+        }
+    }
+
+    // ---- 账号 ----
+
+    private Optional<WebsiteRoles.RoleLogin> role(String uuid) { return roles().roleLogin(uuid).filter(role -> !role.locked()); }
+
+    private String owner(String playerUuid) {
+        return role(uuid(playerUuid)).map(WebsiteRoles.RoleLogin::owner).orElseThrow(() -> new IllegalStateException("这个游戏号还没有在官网开通，请先到官网注册"));
+    }
+
+    private List<String> uuids(String owner, String current) {
+        var out = new LinkedHashSet<String>();
+        out.add(current);
+        roles().roleLogins(owner).forEach(role -> out.add(compact(role.uuid())));
+        return List.copyOf(out);
+    }
+
+    private WebsiteRoles roles() {
+        return context.service("registration-provision", WebsiteRoles.class).orElseThrow(() -> new IllegalStateException("官网角色服务暂不可用，请稍后再试"));
+    }
+
+    private Optional<BilibiliTripleApi> triple() { return context.service("bilibili-triple", BilibiliTripleApi.class); }
+    private BilibiliTripleApi requireTriple() { return triple().filter(BilibiliTripleApi::enabled).orElseThrow(() -> new IllegalStateException("三连尚未开放")); }
+
+    private static String compact(String uuid) { return uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT); }
+    private static String uuid(String value) {
+        String compact = value == null ? "" : compact(value);
+        if (!compact.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("玩家 UUID 无效");
+        return compact;
+    }
+}

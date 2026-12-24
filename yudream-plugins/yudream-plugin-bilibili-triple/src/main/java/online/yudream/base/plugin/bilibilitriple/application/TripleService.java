@@ -180,8 +180,9 @@ public final class TripleService implements BilibiliTripleApi {
         catch (BiliFailure e) { if (e.kind().equals("expired")) vault.delete(userId); throw e; }
         Optional<BiliGateway.Video> passed = results.stream().filter(BiliGateway.Video::completed).findFirst();
         passed.ifPresent(video -> docs.save("proofs", userId, Map.of("userId", userId, "mid", session.mid(), "bvid", video.bvid(), "policy", settings.policyKey(), "verifiedAt", clock.millis(), "expiresAt", clock.millis() + settings.number("proofMinutes") * 60_000L)));
+        results.stream().filter(BiliGateway.Video::completed).forEach(video -> complete(userId, session.mid(), video.bvid()));
         List<Map<String,Object>> videos = results.stream().map(v -> Map.<String,Object>of("bvid", v.bvid(), "liked", v.liked(), "coins", v.coins(), "favoured", v.favoured(), "completed", v.completed())).toList();
-        return Map.of("mid", session.mid(), "name", session.name(), "completed", passed.isPresent(), "videos", videos, "message", passed.isPresent() ? "已完成指定视频三连，可返回注册审核" : "请完成点赞、投币和收藏后重新检测");
+        return Map.of("mid", session.mid(), "name", session.name(), "completed", passed.isPresent(), "videos", videos, "message", passed.isPresent() ? "已完成指定视频三连，可返回注册审核。奖励进服后自动发放，每个视频只能领一次" : "请完成点赞、投币和收藏后重新检测");
     }
     @Override public Optional<Evidence> evidence(String userId) {
         if (!enabled()) return Optional.empty();
@@ -230,6 +231,34 @@ public final class TripleService implements BilibiliTripleApi {
         if (candidate(userId).filter(session -> session.mid().equals(mid)).isPresent()) vault.delete(userId);
         docs.save("audit", audit, Map.of("actor", reviewer, "userId", userId, "mid", mid, "action", "uid_released", "reason", reason, "at", clock.millis()));
     }
+    // ---- 完成记录：奖励只认这里，不认几分钟就过期的核验凭据 ----
+    private static final String COMPLETIONS = "completions";
+    private final Map<String, Completion> recent = new java.util.concurrent.ConcurrentHashMap<>();
+    private void complete(String userId, String mid, String bvid) {
+        String id = userId + ":" + mid + ":" + bvid;
+        var done = new Completion(userId, mid, bvid, clock.millis());
+        if (docs.findById(COMPLETIONS, id).isEmpty())
+            docs.save(COMPLETIONS, id, Map.of("userId", userId, "mid", mid, "bvid", bvid, "verifiedAt", done.verifiedAt()));
+        recent.values().removeIf(old -> old.verifiedAt() < clock.millis() - 3_600_000L);
+        recent.put(id, done);
+    }
+    @Override public List<Completion> completions(String userId) {
+        return docs.findByField(COMPLETIONS, "userId", userId, 1, 200).stream()
+                .map(row -> new Completion(userId, String.valueOf(row.get("mid")), String.valueOf(row.get("bvid")), number(row, "verifiedAt")))
+                .filter(done -> uids.owns(userId, done.mid())).toList();
+    }
+    @Override public List<Completion> recentCompletions(long since) { return recent.values().stream().filter(done -> done.verifiedAt() >= since).toList(); }
+    @Override public List<PromoVideo> promoVideos() {
+        return videos().stream().map(video -> new PromoVideo(String.valueOf(video.get("bvid")), String.valueOf(video.getOrDefault("title", "")))).toList();
+    }
+    @Override public Optional<Profile> account(String userId) {
+        return uids.ofUser(userId).stream().max(Comparator.comparingLong(UidRegistry.Entry::lastAt)).map(entry -> new Profile(entry.mid(), entry.name(), "", entry.conflict()));
+    }
+    @Override public boolean scanActive(String userId) { return candidate(userId).isPresent() || bindings.find(userId).isPresent(); }
+    @Override public Map<String,Object> startScan(String userId) { return startQr(userId, true); }
+    @Override public Map<String,Object> pollScan(String userId, String ticket) { return pollQr(userId, ticket); }
+    @Override public Map<String,Object> verify(String userId) { return check(userId); }
+
     private Map<String,Object> profileOf(String mid, String name) {
         var entry = uids.find(mid);
         return Map.of("mid", mid, "name", entry.map(UidRegistry.Entry::name).filter(value -> !value.isBlank()).orElse(name),

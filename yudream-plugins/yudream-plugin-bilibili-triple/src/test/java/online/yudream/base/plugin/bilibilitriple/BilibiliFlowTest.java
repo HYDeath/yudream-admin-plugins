@@ -34,7 +34,7 @@ class BilibiliFlowTest {
         public Clock withZone(ZoneId z){return this;}
         public Instant instant(){return Instant.ofEpochMilli(at);}
     }
-    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; BiliGateway gateway; boolean done=true, imageDown=false; int calls=0;
+    Documents docs; Secrets secrets; Time time; SettingsService settings; BindingRepository bindings; TripleService service; UidRegistry uids; MediaCache media; BiliGateway gateway; boolean done=true, imageDown=false, partial=false; int calls=0;
     @AfterEach void close() { media.close(); }
     @BeforeEach void setup() {
         docs=new Documents();secrets=new Secrets();time=new Time();var json=new ObjectMapper();
@@ -50,7 +50,7 @@ class BilibiliFlowTest {
             public Login pollQr(String k,String c){return new Login("success","synthetic confirmation",new Session("100001","Synthetic User","synthetic-session","synthetic-csrf","synthetic-buvid"), "https://i0.hdslb.com/bfs/face/a.jpg");}
             public Info info(String bvid){calls++;return new Info("视频标题","某位 UP","http://i1.hdslb.com/bfs/archive/c.jpg");}
             public Image image(String url){if(imageDown)throw new IllegalStateException();return new Image("image/jpeg",new byte[]{1,2,3});}
-            public List<Video> checkTriples(Session s,List<String>b,int n){return List.of(new Video(b.getFirst(),true,done?n:0,true,done));}
+            public List<Video> checkTriples(Session s,List<String>b,int n){if(partial)return b.stream().map(v->new Video(v,true,v.endsWith("2")?0:n,true,!v.endsWith("2"))).toList();return List.of(new Video(b.getFirst(),true,done?n:0,true,done));}
         };
         service=new TripleService(docs,settings,gateway,bindings,new SessionVault(secrets,json),time,uids=new UidRegistry(docs),media=new MediaCache(docs,gateway,time));
     }
@@ -261,5 +261,40 @@ class BilibiliFlowTest {
         assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk);
         time.at += (1800 + 21600 + 1) * 1000L;
         assertEquals(1800, assertThrows(online.yudream.base.plugin.bilibilitriple.risk.BiliFailure.class, guard::risk).retry());
+    }
+    @Test void everyCompletedVideoIsRecordedForRewards() {
+        settings.update(Map.of("bvids", List.of("BV1TEST00001", "BV1TEST00002", "BV1TEST00003")));
+        partial = true; scan(); time.at += 11000;
+        assertEquals(true, service.check("42").get("completed"));
+        assertEquals(Set.of("BV1TEST00001", "BV1TEST00003"), Set.copyOf(service.completions("42").stream().map(done -> done.bvid()).toList()));
+        assertEquals(2, service.recentCompletions(time.millis() - 1000).size());
+        assertTrue(service.recentCompletions(time.millis() + 1).isEmpty());
+        long first = service.completions("42").getFirst().verifiedAt();
+        time.at += 70_000; service.check("42");
+        assertEquals(2, service.completions("42").size());
+        assertEquals(first, service.completions("42").getFirst().verifiedAt());
+        time.at += 3_600_000;
+        assertTrue(service.evidence("42").isEmpty());
+        assertEquals(2, service.completions("42").size(), "核验凭据过期不影响领奖");
+        service.adminRelease("100001", "42", "1", "synthetic");
+        assertTrue(service.completions("42").isEmpty());
+        assertFalse(docs.values.toString().contains("synthetic-session"));
+    }
+    @Test void unfinishedTripleOrCommentEarnsNothing() {
+        done = false; scan(); time.at += 11000; service.check("42");
+        assertTrue(service.completions("42").isEmpty());
+        settings.update(Map.of("commentEnabled", true));
+        comment = (String) service.startComment("43").get("phrase"); time.at += 70_000;
+        assertTrue(service.completions("43").isEmpty());
+    }
+    @Test void gameScanUsesTheSameTemporarySession() {
+        assertFalse(service.scanActive("42"));
+        String ticket = (String) service.startScan("42").get("ticket"); time.at += 4000;
+        assertEquals("success", service.pollScan("42", ticket).get("status"));
+        assertTrue(service.scanActive("42"));
+        assertEquals("100001", service.account("42").orElseThrow().mid());
+        time.at += 11000; service.verify("42");
+        assertEquals(1, service.completions("42").size());
+        time.at += 1_800_000; assertFalse(service.scanActive("42"));
     }
 }

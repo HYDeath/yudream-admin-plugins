@@ -128,15 +128,21 @@ public final class BilibiliClient implements BiliGateway {
             String cookie = sessionCookie(session);
             // 视频编号在本地换算：视频信息接口常被风控，不能让它影响三连核验
             String aid = CommentQuery.aid(bvid);
-            JsonNode like = get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data();
-            JsonNode coin = get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data();
-            JsonNode fav = get(API + "/x/v2/fav/video/favoured", Map.of("aid", aid), cookie).data();
+            JsonNode like, coin, fav;
+            try {
+                like = get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data();
+                coin = get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data();
+                fav = get(API + "/x/v2/fav/video/favoured", Map.of("aid", aid), cookie).data();
+            } catch (RuntimeException e) {
+                // 每个视频单独发奖，所以全部都查；已有完成的视频时，后面的查询失败不能连累它
+                if (results.stream().anyMatch(Video::completed)) break;
+                throw e;
+            }
             boolean liked = like.asInt(0) == 1;
             int coins = coin.path("multiply").asInt(0);
             boolean favoured = fav.path("favoured").asBoolean(false);
             Video video = new Video(bvid, liked, coins, favoured, liked && coins >= coinsRequired && favoured);
             results.add(video);
-            if (video.completed()) break;
         }
         return List.copyOf(results);
     }
