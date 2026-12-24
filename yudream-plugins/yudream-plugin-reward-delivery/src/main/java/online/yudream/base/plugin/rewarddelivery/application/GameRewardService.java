@@ -140,22 +140,16 @@ public final class GameRewardService {
     static final List<Milestone> MILESTONES = List.of(new Milestone(3, 1000, 0), new Milestone(5, 5000, 0), new Milestone(10, 10000, 100),
             new Milestone(15, 15000, 150), new Milestone(20, 20000, 200));
     private record Due(String subject, Map<String, Object> kit) {}
-    /** 达标人数：新站达标的好友，加上旧站发过奖、但在新站没对上账号的好友。 */
-    private static Set<String> counted(List<InvitationApi.Relation> relations, List<Map<String, Object>> mine) {
-        var out = new LinkedHashSet<String>();
-        mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).map(grant -> String.valueOf(grant.get("subject"))).filter(subject -> subject.startsWith("each:")).forEach(out::add);
-        relations.stream().filter(InvitationApi.Relation::qualified).forEach(relation -> out.add("each:" + relation.inviteeUserId()));
-        return out;
-    }
+    /** 达标人数，只数新站对得上账号的好友：旧站按名字记账，改过名的好友会被记两次。 */
+    private static int counted(List<InvitationApi.Relation> relations) { return (int) relations.stream().filter(InvitationApi.Relation::qualified).count(); }
     /** 这位邀请人现在该发、还没有记录的邀请奖励。 */
     private List<Due> invites(String owner, List<String> uuids) {
         var api = invitation();
         if (api.isEmpty()) return List.of();
         var relations = api.get().relations(owner);
-        var mine = repository.grantsOf(owner);
-        int count = counted(relations, mine).size();
+        int count = counted(relations);
         if (count == 0) return List.of();
-        var known = mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).map(grant -> String.valueOf(grant.get("subject"))).collect(java.util.stream.Collectors.toSet());
+        var known = repository.grantsOf(owner).stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).map(grant -> String.valueOf(grant.get("subject"))).collect(java.util.stream.Collectors.toSet());
         var out = new ArrayList<Due>();
         // 旧站导入的关系，每人奖励在旧站都发过了，只计入人数
         for (var relation : relations) if (relation.qualified() && !relation.legacy())
@@ -197,10 +191,9 @@ public final class GameRewardService {
         String owner = role.get().owner();
         var api = invitation().orElseThrow(() -> new IllegalStateException("邀请功能暂不可用，请稍后再试"));
         var relations = api.relations(owner);
-        var mine = repository.grantsOf(owner);
         var states = new java.util.HashMap<String, String>();
-        mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).forEach(grant -> states.put(String.valueOf(grant.get("subject")), String.valueOf(grant.get("status"))));
-        int count = counted(relations, mine).size();
+        repository.grantsOf(owner).stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).forEach(grant -> states.put(String.valueOf(grant.get("subject")), String.valueOf(grant.get("status"))));
+        int count = counted(relations);
         out.put("primary", role.get().primary());
         out.put("enabled", access.enabled());
         out.put("code", api.code(owner));

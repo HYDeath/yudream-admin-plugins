@@ -303,13 +303,15 @@ class GameRewardServiceTest {
         friend("42", 111, true, false); assertEquals(List.of("each:111"), subjects(sync(MAIN, S1)));
     }
     @Test void oldSiteInvitesCountTowardsMilestonesButAreNeverPaidAgain() {
-        // 旧站：三位好友都发过，其中一位在新站没对上账号；满 3 人的里程碑也领过
-        friend("42", 101, true, true); friend("42", 102, true, true);
+        // 旧站发过三位，满 3 人的里程碑也领过。最后一位后来改了名，旧名字另有一条领奖记录，只能算一个人
+        friend("42", 101, true, true); friend("42", 102, true, true); friend("42", 103, true, true);
         legacyInvite("l1", "42", MAIN, "each:101"); legacyInvite("l2", "42", MAIN, "each:102"); legacyInvite("l3", "42", MAIN, "each:name:gone"); legacyInvite("l4", "42", MAIN, "ms:3");
         assertTrue(sync(MAIN, S1).isEmpty());
         assertEquals(3, service.invitePanel(MAIN).get("qualified"));
-        friend("42", 103, true, false); friend("42", 104, true, false);
-        assertEquals(List.of("each:103", "each:104", "ms:5"), subjects(sync(MAIN, S1)));
+        friend("42", 104, true, false);
+        assertEquals(List.of("each:104"), subjects(sync(MAIN, S1)), "才 4 人，不能提前发满 5 人的奖励");
+        friend("42", 105, true, false);
+        assertEquals(List.of("each:104", "each:105", "ms:5"), subjects(sync(MAIN, S1)));
     }
     @Test void anOldRecordWithoutAnAccountStillBlocksByGameRole() {
         for (int i = 1; i <= 3; i++) friend("42", 100 + i, true, true);
