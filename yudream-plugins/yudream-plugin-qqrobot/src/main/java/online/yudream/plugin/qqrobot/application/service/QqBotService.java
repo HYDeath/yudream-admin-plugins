@@ -806,7 +806,7 @@ public class QqBotService {
         String how = "union";
         boolean linked = links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), at);
         if (!linked && witness != null) {
-            var qq = witness.await(numberOf(event), member.identity(), event.content(), at);
+            var qq = witness.await(numberOf(event), member.identity(), event.content(), BotMention.mentioned(event), at);
             how = qq.isPresent() ? "witness" : "none";
             linked = qq.isPresent() && links.recognizeQq(member, nicknameOf(event), qq.get(), at);
         }
@@ -829,7 +829,7 @@ public class QqBotService {
             try {
                 long at = timeOf(event);
                 proven = links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), at)
-                        || witness != null && witness.await(numberOf(event), member.identity(), event.content(), at)
+                        || witness != null && witness.await(numberOf(event), member.identity(), event.content(), BotMention.mentioned(event), at)
                         .filter(qq -> links.recognizeQq(member, nicknameOf(event), qq, at)).isPresent();
             } catch (RuntimeException error) {
                 unrecognizedFailed(error);

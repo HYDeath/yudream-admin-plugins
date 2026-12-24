@@ -70,13 +70,14 @@ public final class QqWitness {
      * 等两边都收齐后再查，最多等到收到消息后 {@link #WAIT} 毫秒。
      * 用计时器从收到消息时算起，不能拿本机时间减消息时间：服务器时钟慢 30 秒时会多等 30 秒，机器人早已回复「没认出」。
      */
-    public Optional<String> await(String groupNumber, String member, String content, long sentAt) {
-        remember(member, content, sentAt);
+    public Optional<String> await(String groupNumber, String member, String content, boolean mentioned, long sentAt) {
+        String print = fingerprint(content, mentioned);
+        remember(member, print, sentAt);
         long received = System.nanoTime();
         while (true) {
             long age = (System.nanoTime() - received) / 1_000_000;
             if (age >= SETTLE) {
-                var found = find(groupNumber, member, content, sentAt);
+                var found = find(groupNumber, member, print, sentAt);
                 if (found.isPresent() || age >= WAIT) return found;
             }
             try {
@@ -88,13 +89,12 @@ public final class QqWitness {
         }
     }
 
-    synchronized void remember(String member, String content, long sentAt) {
-        asked.addLast(new Asked(sentAt / 1000, member, fingerprint(content)));
+    synchronized void remember(String member, String print, long sentAt) {
+        asked.addLast(new Asked(sentAt / 1000, member, print));
         while (asked.size() > 500) asked.removeFirst();
     }
 
-    synchronized Optional<String> find(String groupNumber, String member, String content, long sentAt) {
-        String print = fingerprint(content);
+    synchronized Optional<String> find(String groupNumber, String member, String print, long sentAt) {
         long at = sentAt / 1000, since = Long.MAX_VALUE;
         if (print.isEmpty() || groupNumber == null || groupNumber.isBlank()) return Optional.empty();
         if (asked.stream().anyMatch(other -> other.print().equals(print) && !other.member().equals(member)
@@ -123,9 +123,13 @@ public final class QqWitness {
         return near && people.size() == 1 ? Optional.of(people.iterator().next()) : Optional.empty();
     }
 
-    /** 只留文字和数字再取指纹：两边对 @、表情、空格和标点的写法不同。没有文字时为空，不参与核对。与 onebotd.py 保持一致。 */
-    static String fingerprint(String content) {
+    /**
+     * 只留文字和数字再取指纹：两边对 @、表情、空格和标点的写法不同。与 onebotd.py 保持一致。
+     * 只 @ 机器人、没写字的也算一句话（用 @ 代替，正文里不会留下这个符号）；没 @ 又没有文字时为空，不参与核对。
+     */
+    static String fingerprint(String content, boolean mentioned) {
         String kept = plain(content);
+        if (kept.isEmpty() && mentioned) kept = "@";
         if (kept.isEmpty()) return "";
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
