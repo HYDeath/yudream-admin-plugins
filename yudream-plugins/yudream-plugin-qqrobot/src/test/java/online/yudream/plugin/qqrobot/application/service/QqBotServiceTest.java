@@ -176,7 +176,7 @@ class QqBotServiceTest {
                 {"t":"C2C_MESSAGE_CREATE","openid":"OPENID-NONE","content":"我的背包"}
                 """));
 
-        assertTrue(String.valueOf(result.get("reply")).contains("绑定"));
+        assertTrue(String.valueOf(result.get("reply")).contains("还没认出你的官网账号"));
     }
 
     @Test
@@ -274,7 +274,7 @@ class QqBotServiceTest {
             Map<String, Object> result = service.handle(mapper.readTree("""
                     {"t":"C2C_MESSAGE_CREATE","openid":"NONE","content":"%s"}
                     """.formatted(content)));
-            assertTrue(String.valueOf(result.get("reply")).contains("未绑定ID"));
+            assertTrue(String.valueOf(result.get("reply")).contains("6 位验证码"));
         }
         assertEquals("未绑定ID", bound.describe("NONE"));
     }

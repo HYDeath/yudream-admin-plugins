@@ -204,6 +204,10 @@ public class QqRobotPlugin implements YuDreamPlugin {
         var leaves = qqBot.groupLeaves(context.documents(), java.time.Clock.systemUTC());
         qqBot.attachGroupLink(links, leaves, membership);
         qqBot.attachKicker(bridge::kickOnline);
+        qqBot.attachWitness(new online.yudream.plugin.qqrobot.application.service.QqWitness(
+                java.nio.file.Path.of(System.getProperty("qqrobot.witness.file", "/app/config/qq-witness.txt")), java.time.Clock.systemUTC()));
+        context.onDispose(context.interactions().onMessage(new PluginInteractionFilter(
+                java.util.Set.of("member_unrecognized"), null, null, null), qqBot::onUnrecognized));
         leaves.alsoRun(() -> {
             links.tick();
             qqBot.kickLegacyGone();

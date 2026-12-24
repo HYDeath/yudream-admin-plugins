@@ -1,0 +1,106 @@
+package online.yudream.plugin.qqrobot.application.service;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.util.*;
+import online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity;
+import org.junit.jupiter.api.Test;
+
+/** 两个机器人配合认人。QQ 20077 登记在官网账号 77 名下。 */
+class QqWitnessTest extends GroupLeaveFixture {
+    static final long T = 1_800_000_000L;
+    final StringBuilder file = new StringBuilder("group 809\nsince " + (T - 600) + "\n");
+    final QqWitness witness = new QqWitness(file::toString, java.time.Clock.systemUTC());
+
+    void seen(long at, String qq, String text) { file.append(at).append(' ').append(qq).append(' ').append(QqWitness.fingerprint(text)).append('\n'); }
+    Optional<String> find(String member, String text) { return witness.find("809", member, text, T * 1000); }
+    static PluginMessagingIdentity who(String member) { return new PluginMessagingIdentity("official", "member_openid", member, "app", "group-1", "conn-1"); }
+    void legacy(String owner, String qq) { store.save(LegacyMembers.COLLECTION, owner, new HashMap<>(Map.of("owner", owner, "qq", qq, "bound", true, "kick", false))); }
+
+    @Test
+    void sameWordsAtTheSameTimeFromOnePersonMatch() {
+        seen(T, "20077", " 签到");
+        assertEquals(Optional.of("20077"), find("m1", "<@!ABCDEF> /签到！"));
+    }
+
+    @Test
+    void anotherPersonSayingTheSameNearbyMeansNobodyIsRecognised() {
+        seen(T, "20077", "签到");
+        seen(T + 6, "20088", "签到");
+        assertTrue(find("m1", "签到").isEmpty());
+    }
+
+    @Test
+    void twoGroupMembersWithTheSameWordsAreNotRecognised() {
+        seen(T, "20077", "签到");
+        witness.remember("m1", "签到", T * 1000);
+        witness.remember("m2", "签到", T * 1000 + 4000);
+        assertTrue(find("m1", "签到").isEmpty());
+        assertTrue(find("m2", "签到").isEmpty());
+    }
+
+    @Test
+    void differentTextTimeGroupOrFreshConnectionNeverMatches() {
+        seen(T - 3, "20077", "签到");
+        assertTrue(find("m1", "签到").isEmpty());
+        assertTrue(find("m1", "在线").isEmpty());
+        seen(T, "20077", "签到");
+        assertTrue(witness.find("810", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(witness.find("", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(new QqWitness(() -> file.toString().replace("since " + (T - 600), "since " + (T - 5)), java.time.Clock.systemUTC())
+                .find("809", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(new QqWitness(() -> "", java.time.Clock.systemUTC()).find("809", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(new QqWitness(() -> "bad\n1 2\nx y z\n", java.time.Clock.systemUTC()).find("809", "m1", "签到", T * 1000).isEmpty());
+    }
+
+    @Test
+    void messagesWithoutWordsAreIgnored() {
+        assertEquals("", QqWitness.fingerprint(" <@!A> 😀 ！"));
+        file.append(T).append(" 20077 \n");
+        assertTrue(find("m1", "😀").isEmpty());
+    }
+
+    /** 与 onebotd.py 的自检用同一组结果，两边算法必须一致。 */
+    @Test
+    void fingerprintIsTheSameAsTheServerScript() {
+        assertEquals(QqWitness.fingerprint("签到ABC123"), QqWitness.fingerprint("<@!X> 签 到，ＡＢＣ１２３"));
+        assertEquals("789599c270683e2403c8118909581708", QqWitness.fingerprint("<@!X> 签 到，ＡＢＣ１２３"));
+    }
+
+    @Test
+    void recognisedMemberIsUsableAtOnce() {
+        legacy("77", "20077");
+        assertTrue(links.recognizeQq(who("member-b"), "阿乙", "20077", clock.now));
+        assertEquals(Optional.of(77L), links.owner(who("member-b")));
+        assertEquals(false, store.findById("qqrobot-member", key("member-b")).orElseThrow().get("hostPending"));
+        assertFalse(links.recognizeQq(who("member-b"), "阿乙", "20077", clock.now), "已经生效的不再重复处理");
+    }
+
+    @Test
+    void codeLinkBecomesUsableOnceTheQqIsProven() {
+        legacy("77", "20077");
+        links.issue(77L, false);
+        links.onGroupMessage(who("member-b"), "阿乙", "604817", clock.now, true);
+        assertEquals(true, store.findById("qqrobot-member", key("member-b")).orElseThrow().get("hostPending"));
+        assertTrue(links.recognizeQq(who("member-b"), "阿乙", "20077", clock.now));
+        assertEquals(false, store.findById("qqrobot-member", key("member-b")).orElseThrow().get("hostPending"));
+    }
+
+    @Test
+    void unapprovedSharedUnknownOrAlreadyLinkedAccountsAreLeftAlone() {
+        legacy("77", "20077");
+        standing.put(77L, "NOT_APPROVED");
+        assertFalse(links.recognizeQq(who("member-b"), "阿乙", "20077", clock.now));
+        standing.put(77L, "APPROVED");
+        legacy("78", "20077");
+        assertFalse(links.recognizeQq(who("member-b"), "阿乙", "20077", clock.now), "同一个 QQ 登记了两个账号");
+        assertFalse(links.recognizeQq(who("member-b"), "阿乙", "29999", clock.now));
+        legacy("42", "20042");
+        assertFalse(links.recognizeQq(who("member-x"), "别人", "20042", clock.now), "42 在本群已有 member-a");
+        assertTrue(links.owner(who("member-b")).isEmpty());
+    }
+
+    private String key(String member) {
+        return store.findByField("qqrobot-member", "identity", member, 1, 5).getFirst().get("id").toString();
+    }
+}

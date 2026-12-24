@@ -53,6 +53,7 @@ public class QqBotService {
     private GroupService groups;
     private WebsiteGameBinding websiteBinding;
     private QqLinkService links;
+    private QqWitness witness;
     private GroupLeaveService leaves;
     private GroupMembershipCheck membership;
     private java.util.function.BiFunction<String, String, List<online.yudream.plugin.qqrobot.bridge.BridgeHub.KickDispatch>> kicker;
@@ -569,13 +570,12 @@ public class QqBotService {
             case "performance" -> templateImage(EasyBotImageTemplates.PERFORMANCE, Map.of());
             case "statistics" -> {
                 String player = resolvePlayer(match.args(), identity);
-                yield player.isBlank() ? Result.text("请发送「玩家统计 游戏ID」，或先绑定角色。")
+                yield player.isBlank() ? Result.text("请发送「玩家统计 游戏ID」查询。\n" + unknownPlayer(identity))
                         : templateImage(EasyBotImageTemplates.STATISTICS, Map.of("player", player));
             }
             case CommandSettings.ACTION_PLAYER -> {
                 String player = resolvePlayer(match.args(), identity);
-                yield player.isBlank() ? Result.text(BindingService.UNBOUND_ID + "。请先进入游戏获取验证码，或发送「"
-                            + match.label() + " 玩家ID」查询指定玩家。")
+                yield player.isBlank() ? Result.text(unknownPlayer(identity) + "\n也可以发送「" + match.label() + " 玩家ID」查询指定玩家。")
                     : templateImage("builtin-player-card", Map.of("player", player));
             }
             default -> Result.text(match.command().replyHint());
@@ -634,7 +634,7 @@ public class QqBotService {
         return Result.text(switch (state.state()) {
             case "disabled" -> "注册审核联动已关闭，请联系管理员。";
             case "unavailable" -> "注册审核插件当前不可用，请联系管理员。";
-            case "unbound" -> "当前消息身份尚未绑定站点账号，请先完成消息身份绑定。";
+            case "unbound" -> BindingService.NOT_RECOGNIZED;
             case "not_started" -> "尚未发起注册审核，请打开：" + state.registrationUrl();
             case "passed" -> "问卷已通过，等待管理员确认。";
             case "approved" -> "注册审核已通过，可以继续使用群内功能。";
@@ -746,6 +746,32 @@ public class QqBotService {
         if (settings.configuredGroup(groupIdOf(event)).filter(group -> group.enabled()).isEmpty()) return null;
         var identity = identityOf(event);
         return WebsiteGameBinding.usable(identity) ? identity : null;
+    }
+
+    /** 宿主遇到还没认出账号的群友 @ 机器人时先通知这里；认出后宿主再按原消息继续处理。消息里带数字的可能是验证码，留给验证码流程。 */
+    public void onUnrecognized(PluginEvent event) {
+        if (event == null || links == null || !settings.botSettings().enabled()) return;
+        var member = groupIdentity(event);
+        if (member == null || !QqLinkService.candidates(event.content()).isEmpty()) return;
+        long at = timeOf(event);
+        String how = "union";
+        boolean linked = links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), at);
+        if (!linked && witness != null) {
+            String number = settings.configuredGroup(groupIdOf(event)).map(group -> group.shownNumber()).orElse("");
+            var qq = witness.await(number, member.identity(), event.content(), at);
+            how = qq.isPresent() ? "witness" : "none";
+            linked = qq.isPresent() && links.recognizeQq(member, nicknameOf(event), qq.get(), at);
+        }
+        System.getLogger("qqrobot").log(System.Logger.Level.INFO, "群成员自动认人: {0} {1}", how, linked ? "已认出" : "未认出");
+    }
+
+    public void attachWitness(QqWitness witness) {
+        this.witness = witness;
+    }
+
+    private String unknownPlayer(PluginMessagingIdentity identity) {
+        return identity != null && links != null && links.owner(identity).isPresent()
+                ? "你的官网账号下还没有可用的游戏角色，请到官网个人中心查看。" : BindingService.NOT_RECOGNIZED;
     }
 
     /** 官方事件没有给出 member_openid 时，宿主会拿操作者（踢人的管理员）顶替；不能把他当成退群的人。 */
@@ -1044,8 +1070,7 @@ public class QqBotService {
         }
         String player = explicit.isBlank() ? (players.isEmpty() ? "" : players.getFirst()) : explicit;
         if (player.isBlank()) {
-            return Result.text(BindingService.UNBOUND_ID + "。请先进入游戏获取验证码并发送到账号服务群，"
-                    + "已绑定多个角色时，可以在指令末尾填写自己的游戏 ID。");
+            return Result.text(unknownPlayer(identity) + "\n有多个角色时，可以在指令末尾写上自己的游戏 ID。");
         }
         var ownedPlayer = owned.stream().filter(record -> record.playerName().equalsIgnoreCase(player)).findFirst();
         var inventoryPolicy = settings.configuredGroup(identity == null ? null : identity.groupOpenid());

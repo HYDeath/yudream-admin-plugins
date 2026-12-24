@@ -311,21 +311,42 @@ public final class QqLinkService {
     }
 
     /**
-     * 已在群内、还没关联的成员（发言时或一次性核对名单时），凭事件里的 union_openid 认出本人并直接关联，不回消息。
+     * 已在群内的成员（发言时或一次性核对名单时），凭事件里的 union_openid 认出本人并直接关联，不回消息。
      * 玩家否认过的关联不再自动建立；审核没过、同群已有另一个 QQ 或查询出错时什么都不做。
      */
     public synchronized boolean recognize(PluginMessagingIdentity identity, String nickname, String union, long sentAt) {
-        if (identity == null || union == null || union.isBlank() || !"official".equals(identity.protocol())
-                || !groups.acceptsCode(identity.groupOpenid()) || number(member(identity).get("undoneAt")) > 0) return false;
+        return union != null && !union.isBlank() && recognizeAs(identity, nickname, () -> unionOwner(union), "union", sentAt);
+    }
+
+    /** 由 {@link QqWitness} 证明了 QQ 号的成员：迁移来的老玩家里恰好一个官网账号登记着这个 QQ 时关联，规则同 {@link #recognize}。 */
+    public synchronized boolean recognizeQq(PluginMessagingIdentity identity, String nickname, String qq, long sentAt) {
+        return recognizeAs(identity, nickname, () -> legacy.owner(qq), "witness", sentAt);
+    }
+
+    /** 已经证明是同一个 QQ，不需要「不是我，解除」的等待时间：立刻写进宿主，群里的指令马上可用。验证码关联过、还在等待的也一并生效。 */
+    private boolean recognizeAs(PluginMessagingIdentity identity, String nickname,
+                                java.util.function.Supplier<Optional<Long>> found, String by, long sentAt) {
+        if (identity == null || !"official".equals(identity.protocol()) || !groups.acceptsCode(identity.groupOpenid())
+                || number(member(identity).get("undoneAt")) > 0) return false;
         try {
-            if (owner(identity).isPresent()) return false;
-            var owner = unionOwner(union);
-            if (owner.isEmpty() || refusal.apply(owner.get()).isPresent() || sameGroup(owner.get(), identity)) return false;
-            link(owner.get(), identity, nickname, "union", Map.of("left", false, "pendingJoin", false, "verifiedAt", Math.min(sentAt, clock.millis())));
-            accepted(owner.get(), identity);
+            var current = owner(identity);
+            if (current.isPresent() && !Boolean.TRUE.equals(member(identity).get("hostPending"))) return false;
+            var owner = found.get();
+            if (owner.isEmpty()) return false;
+            if (current.isPresent()) {
+                if (!current.get().equals(owner.get())) return false;
+            } else {
+                if (refusal.apply(owner.get()).isPresent() || sameGroup(owner.get(), identity)) return false;
+                link(owner.get(), identity, nickname, by, Map.of("left", false, "pendingJoin", false, "verifiedAt", Math.min(sentAt, clock.millis())));
+                accepted(owner.get(), identity);
+            }
+            var member = new LinkedHashMap<>(member(identity));
+            member.put("undoUntil", 0L);
+            member.put("promoteAfter", 0L);
+            promote(member);
             return true;
         } catch (RuntimeException error) {
-            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "按 unionid 关联未完成: {0}", error.getClass().getSimpleName());
+            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "自动认人未完成: {0}", error.getClass().getSimpleName());
             return false;
         }
     }
@@ -397,24 +418,28 @@ public final class QqLinkService {
         long now = clock.millis();
         for (var row : documents.findByField(MEMBERS, "hostPending", true, 1, 500)) {
             if (number(row.get("undoUntil")) > now || number(row.get("promoteAfter")) > now) continue;
-            long owner = number(row.get("owner"));
-            var identity = identity(row);
-            var member = new LinkedHashMap<>(row);
-            try {
-                var current = accounts.owner(identity);
-                if (current.isPresent() && current.get() != owner) {
-                    member.remove("owner");
-                    member.put("linkedAt", 0L);
-                } else {
-                    bind(owner, identity);
-                }
-                member.put("hostPending", false);
-            } catch (RuntimeException error) {
-                member.put("promoteAfter", now + 3600_000L); // 关联照常有效，一小时后再写
-                System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "QQ 关联暂未写入宿主，稍后重试: {0}", error.getClass().getSimpleName());
-            }
-            save(identity, member);
+            promote(row);
         }
+    }
+
+    private void promote(Map<String, Object> row) {
+        long owner = number(row.get("owner"));
+        var identity = identity(row);
+        var member = new LinkedHashMap<>(row);
+        try {
+            var current = accounts.owner(identity);
+            if (current.isPresent() && current.get() != owner) {
+                member.remove("owner");
+                member.put("linkedAt", 0L);
+            } else {
+                bind(owner, identity);
+            }
+            member.put("hostPending", false);
+        } catch (RuntimeException error) {
+            member.put("promoteAfter", clock.millis() + 3600_000L); // 关联照常有效，一小时后再写
+            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "QQ 关联暂未写入宿主，稍后重试: {0}", error.getClass().getSimpleName());
+        }
+        save(identity, member);
     }
 
     // ---------- 入群申请 ----------

@@ -2,6 +2,7 @@ package online.yudream.plugin.qqrobot.application.service;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 
@@ -25,6 +26,13 @@ public final class LegacyMembers {
         var row = documents.findById(COLLECTION, owner.toString());
         if (row.isEmpty()) return State.NONE;
         return Boolean.TRUE.equals(row.get().get("bound")) ? State.IN : State.GONE;
+    }
+
+    /** 登记着这个 QQ 号的官网账号；没有或不止一个时为空。 */
+    Optional<Long> owner(String qq) {
+        if (qq == null || !qq.matches("[0-9]{5,12}")) return Optional.empty();
+        var rows = documents.findByField(COLLECTION, "qq", qq, 1, 2);
+        return rows.size() == 1 ? Optional.of(Long.valueOf(String.valueOf(rows.getFirst().get("owner")))) : Optional.empty();
     }
 
     /** 同步脚本发现解绑时把该行标为待踢；逐个处理，处理失败的留到下一轮。 */

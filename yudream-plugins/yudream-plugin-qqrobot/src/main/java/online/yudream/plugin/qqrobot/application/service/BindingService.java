@@ -18,6 +18,9 @@ public class BindingService {
     private static final String COLLECTION = "qqrobot-binding";
     private static final String REVOKED_PROFILES = "qqrobot-revoked-profiles";
     public static final String UNBOUND_ID = "未绑定ID";
+    /** 群里认不出发言人对应的官网账号时的统一提示。 */
+    public static final String NOT_RECOGNIZED = "还没认出你的官网账号，请过几秒再 @我 发一次。"
+            + "还是不行的话，请用 QQ 登录官网，在个人中心复制 6 位验证码，再回群里 @我 发送。";
 
     private final PluginDocumentStore documents;
     private final SettingsService settings;

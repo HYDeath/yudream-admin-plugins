@@ -60,7 +60,8 @@ class UnionAdmissionTest extends GroupLeaveFixture {
 
     @Test
     void memberAlreadyInTheGroupIsLinkedWhenSpeakingButNotAfterDenying() {
-        links.recognize(who("member-b"), "阿乙", "U77", clock.now);
+        links.issue(77L, false);
+        links.onGroupMessage(who("member-b"), "阿乙", "604817", clock.now, true);
         assertTrue(links.linked(77L));
         String id = String.valueOf(((Map<?, ?>) ((List<?>) links.status(77L).get("links")).getFirst()).get("id"));
         links.undo(77L, id);

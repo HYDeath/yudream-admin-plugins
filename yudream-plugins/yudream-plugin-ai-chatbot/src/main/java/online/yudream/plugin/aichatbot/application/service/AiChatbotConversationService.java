@@ -27,6 +27,7 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 public final class AiChatbotConversationService implements AutoCloseable {
+    private static final String UNRECOGNIZED = "还没认出你的官网账号，请过几秒再 @我 发一次。还是不行的话，请用 QQ 登录官网，在个人中心复制 6 位验证码，再回群里 @我 发送。";
     private static final Logger LOGGER = Logger.getLogger(AiChatbotConversationService.class.getName());
     private final AiChatbotMessageQueue messageQueue = new AiChatbotMessageQueue();
     private final AiChatbotMessageQueue minecraftLogQueue = new AiChatbotMessageQueue();
@@ -89,7 +90,7 @@ public final class AiChatbotConversationService implements AutoCloseable {
     }
 
     public void clear(PluginCommandContext command) {
-        if (command.userId() == null) { reply(command.event(), "当前 QQ 未绑定系统账号。"); return; }
+        if (command.userId() == null) { reply(command.event(), UNRECOGNIZED); return; }
         context.documents().delete("user-memory", memoryId(command.event(), command.userId())); reply(command.event(), "已清空旧版个人对话缓存；群公共时间线与已审核长期记忆保持独立。");
     }
 
@@ -97,7 +98,7 @@ public final class AiChatbotConversationService implements AutoCloseable {
         PluginEvent event = command.event();
         LOGGER.info("[YuDreamAdmin] [AI Chatbot] my-profile invoked: connection=" + event.connectionId() + ", channel=" + event.channelId() + ", user=" + event.userId());
         try {
-            if (command.userId() == null) { reply(event, "当前 QQ 未绑定系统账号，请先完成绑定。"); return; }
+            if (command.userId() == null) { reply(event, UNRECOGNIZED); return; }
             AiChatbotMemoryProfile profile = profiles.find(event.connectionId(), event.channelId(), String.valueOf(command.userId()));
             if (profile == null) { reply(event, "还没有你的画像记录，先在群里和我多聊几句吧。"); return; }
             if (!profile.enabled()) { reply(event, "你的画像已被管理员停用，如有疑问请联系管理员。"); return; }
@@ -465,7 +466,7 @@ public final class AiChatbotConversationService implements AutoCloseable {
         if (!mentioned && "MENTION".equals(policy.conversation().effectiveMode())) return finish(trace, "BLOCKED", "MENTION_REQUIRED");
         if (speaker.sender() == null && !policy.allowUnboundReplies()) {
             if (!mentioned) return finish(trace, "BLOCKED", "UNBOUND_NOT_ALLOWED");
-            String notice = "本群尚未开启未绑定群友聊天，请先绑定系统账号。";
+            String notice = UNRECOGNIZED;
             return replyForTurn(event, sandbox, revision, notice).thenRun(() -> {
                 trace.delivered(List.of(), notice); trace.finish("BLOCKED", "UNBOUND_NOT_ALLOWED");
             }).toCompletableFuture();
