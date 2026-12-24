@@ -22,14 +22,14 @@ class SavedLoginTest {
     /** 与平台 PluginSecretCipher 相同：AES-256-GCM、12 字节随机数、插件和键名作为附加校验数据。 */
     static class Vault implements PluginSecretStore {
         record Row(byte[] iv, byte[] data) { }
-        final Map<String, Row> rows = new ConcurrentHashMap<>(); byte[] key;
+        final Map<String, Row> rows = new ConcurrentHashMap<>(); byte[] key; boolean dieOnPut;
         Vault(byte[] key) { this.key = key; }
         private byte[] crypt(int mode, String name, byte[] iv, byte[] in) {
             if (key == null) throw new IllegalStateException("YUDREAM_CREDENTIAL_KEY must be configured before writing plugin secrets");
             try { var c = Cipher.getInstance("AES/GCM/NoPadding"); c.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv)); c.updateAAD(("plugin:bilibili-triple:" + name).getBytes(StandardCharsets.UTF_8)); return c.doFinal(in); }
             catch (java.security.GeneralSecurityException e) { throw new IllegalStateException("Plugin secret operation failed", e); }
         }
-        public void put(String name, byte[] plain) { byte[] iv = new byte[12]; new SecureRandom().nextBytes(iv); rows.put(name, new Row(iv, crypt(Cipher.ENCRYPT_MODE, name, iv, plain))); }
+        public void put(String name, byte[] plain) { if (dieOnPut && name.startsWith("login-") && !name.startsWith("login-key")) throw new Error("killed"); byte[] iv = new byte[12]; new SecureRandom().nextBytes(iv); rows.put(name, new Row(iv, crypt(Cipher.ENCRYPT_MODE, name, iv, plain))); }
         public Optional<byte[]> get(String name) { var row = rows.get(name); return row == null ? Optional.empty() : Optional.of(crypt(Cipher.DECRYPT_MODE, name, row.iv(), row.data())); }
         public boolean delete(String name) { return rows.remove(name) != null; }
     }
@@ -39,19 +39,19 @@ class SavedLoginTest {
     final Vault vault = new Vault(key(1)); final ObjectMapper json = new ObjectMapper();
     final SettingsService settings = new SettingsService(docs, new online.yudream.base.plugin.bilibilitriple.infrastructure.JsonSupport(json));
     final List<String> asked = new CopyOnWriteArrayList<>(); final Set<String> completed = new HashSet<>(Set.of(V1));
-    String mid = "100001", sess = SESS; RuntimeException upstream; Runnable during = () -> { }, checking = () -> { };
+    String mid = "100001", sess = SESS; String gone = ""; RuntimeException upstream, polling; Runnable during = () -> { }, checking = () -> { };
     final BiliGateway gateway = new BiliGateway() {
         public List<Comment> recentComments(String bvid, long from) { return List.of(); }
         public Qr generateQr() { return new Qr("https://passport.bilibili.com/x", "SECRETQRKEY", "SECRETQRCOOKIE", time.millis() + 180000); }
-        public Login pollQr(String key, String cookie) { return new Login("success", "ok", new Session(mid, "昵称" + mid, sess, BUVID), ""); }
-        public boolean completed(Session session, String bvid, int coins) { asked.add(session.mid() + ":" + bvid); assertEquals(sess, session.sessdata()); during.run(); if (upstream != null) throw upstream; return completed.contains(bvid); }
+        public Login pollQr(String key, String cookie) { if (polling != null) throw polling; return new Login("success", "ok", new Session(mid, "昵称" + mid, sess, BUVID), ""); }
+        public boolean completed(Session session, String bvid, int coins) { asked.add(session.mid() + ":" + bvid); assertEquals(sess, session.sessdata()); during.run(); if (upstream != null) throw upstream; if (bvid.equals(gone)) throw new BiliFailure(BiliFailure.REJECTED, 502, "代码 -404", 0); return completed.contains(bvid); }
         public List<Video> checkTriples(Session session, List<String> bvids, int coins) { checking.run(); if (upstream != null) throw upstream; return bvids.stream().map(v -> new Video(v, true, 1, true, completed.contains(v))).toList(); }
     };
     final UidRegistry uids = new UidRegistry(docs); final MediaCache media = new MediaCache(docs, gateway, time);
     LoginStore logins; TripleService service;
     @BeforeEach void boot() { settings.update(Map.of("bvids", List.of(V1, V2), "windowMax", 30)); restart(); }
     @AfterEach void close() { media.close(); }
-    void restart() { logins = new LoginStore(docs, vault, json, time); service = new TripleService(docs, settings, gateway, new BindingRepository(docs, vault, json), new SessionVault(vault, json), time, uids, media, logins); }
+    void restart() { logins = new LoginStore(docs, vault, json, time); service = new TripleService(docs, settings, gateway, new BindingRepository(docs, vault), new SessionVault(vault, json), time, uids, media, logins); }
     Map<String, Object> scan(String user) { time.at += 70_000; var qr = service.startQr(user, true, true); time.at += 4000; return service.pollQr(user, (String) qr.get("ticket")); }
     boolean stored(String user) { return vault.rows.containsKey("login-" + user); }
     String auto(String... bvids) { return service.autoCheck(USER, List.of(bvids)); }
@@ -146,6 +146,44 @@ class SavedLoginTest {
         scan(USER); auto(V1, V2); during = () -> service.reset(USER); service.auto().runNext();
         assertFalse(stored(USER)); assertTrue(service.completions(USER).isEmpty()); assertTrue(logins.find(USER).isEmpty()); assertEquals(1, asked.size());
     }
+    @Test void unbindingStopsTheRemainingVideosAtOnce() {
+        completed.clear(); scan(USER); auto(V1, V2); during = () -> service.reset(USER); service.auto().runNext();
+        assertEquals(List.of("100001:" + V1), asked, "解绑后不再用内存里的登录查剩下的视频");
+    }
+    @Test void oneBrokenVideoDoesNotHideTheOthers() {
+        scan(USER); completed.add(V2); gone = V1; auto(V1, V2); service.auto().runNext();
+        assertEquals(List.of(V2), service.completions(USER).stream().map(done -> done.bvid()).toList());
+        assertTrue(stored(USER)); assertEquals("", auto(V1), "被删的视频不会让每次进服都去查");
+    }
+    @Test void dyingBetweenTheTwoWritesNeverLeavesAnOwnerlessCredential() {
+        scan(USER); service.reset(USER);
+        // 资料写好、凭证还没写时被杀：下次检测发现没有凭证，提醒重新扫码
+        vault.dieOnPut = true; assertThrows(Error.class, () -> scan(USER)); vault.dieOnPut = false; restart();
+        assertFalse(stored(USER)); auto(V1); assertFalse(service.auto().runNext()); assertTrue(asked.isEmpty()); assertEquals("rescan", auto(V1));
+    }
+    @Test void sessionsLeftByOldBindingsAreDeletedOnStartup() {
+        vault.put("binding-old", "old session".getBytes()); docs.save("ownership", "global", Map.of("revision", 1L, "bindings", List.of(Map.of("userId", USER, "mid", "100001", "name", "旧", "secretRef", "binding-old", "boundAt", 1L))));
+        restart(); assertFalse(vault.rows.containsKey("binding-old")); assertFalse(service.scanActive(USER)); assertEquals(true, service.status(USER).get("bound"), "归属记录不变");
+    }
+    @Test void abandonedTemporarySessionsArePurged() {
+        var qr = service.startQr(USER, true, false); time.at += 4000; service.pollQr(USER, (String) qr.get("ticket")); assertTrue(vault.rows.containsKey("pending-" + USER));
+        service.purge(); assertTrue(service.scanActive(USER), "没过期的不动"); time.at += 31 * 60_000; service.purge(); assertFalse(vault.rows.containsKey("pending-" + USER)); assertTrue(docs.findAll("temporary", 1, 10).isEmpty());
+    }
+    @Test void shortOutagesWhilePollingKeepTheQrCodeAlive() {
+        time.at += 70_000; String ticket = (String) service.startQr(USER, true, true).get("ticket");
+        assertEquals("waiting", service.pollScan(USER, ticket).get("status"), "查得太快"); time.at += 4000;
+        polling = new BiliFailure(BiliFailure.UNREACHABLE, 502, "B站连接失败，请稍后重试", 0); assertEquals("waiting", service.pollScan(USER, ticket).get("status")); time.at += 4000;
+        polling = null; assertEquals("success", service.pollScan(USER, ticket).get("status")); assertThrows(IllegalArgumentException.class, () -> service.pollScan(USER, "x"));
+    }
+    /** Cookie 里有非法字符时，JDK 的报错带着整段 Cookie；到玩家那里只能是一句普通提示。 */
+    @Test void aMalformedCookieIsNotEchoedInTheError() {
+        try (var client = new BilibiliClient(json, new UpstreamGuard(docs, settings, java.time.Clock.systemUTC()), java.time.Clock.systemUTC())) {
+            var bad = new BiliGateway.Session("1", "n", "SECRET\nSESS", BUVID);
+            for (org.junit.jupiter.api.function.Executable call : List.<org.junit.jupiter.api.function.Executable>of(() -> client.completed(bad, "BV1pYeL6vEcT", 1), () -> client.checkTriples(bad, List.of("BV1pYeL6vEcT"), 1))) {
+                var text = new StringWriter(); assertThrows(BiliFailure.class, call).printStackTrace(new PrintWriter(text)); assertFalse(text.toString().contains("SECRET"));
+            }
+        }
+    }
     @Test void unbindingDoesNotWaitForAnotherPlayersCheck() throws Exception {
         scan(USER); var entered = new CountDownLatch(1); var release = new CountDownLatch(1); mid = "200002"; scan("77"); time.at += 11_000;
         checking = () -> { entered.countDown(); try { release.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } };
@@ -184,7 +222,7 @@ class SavedLoginTest {
         auto(V1); service.autoCheck("77", List.of(V1)); upstream = new BiliFailure("upstream_risk", 429, "冷却", 1800);
         service.auto().runNext(); assertFalse(service.auto().runNext(), "其余排队的人不再请求"); assertEquals(1, asked.size());
         assertEquals("queued", auto(V1), "冷却过后进服可以马上重查"); assertTrue(stored(USER));
-        upstream = new BiliFailure("upstream", 502, "网络", 0); service.auto().runNext(); assertEquals("", auto(V1)); time.at += 601_000; assertEquals("queued", auto(V1));
+        upstream = new BiliFailure(BiliFailure.UNREACHABLE, 502, "网络", 0); service.auto().runNext(); assertEquals("", auto(V1)); time.at += 601_000; assertEquals("queued", auto(V1));
     }
     @Test void queueIsPerPlayerAndBounded() {
         scan(USER); for (int i = 0; i < 50; i++) auto(V1);
@@ -197,7 +235,7 @@ class SavedLoginTest {
     @Test void workerSpacesRequests() throws Exception {
         settings.update(Map.of("autoCheckGapSeconds", 2)); var at = new CopyOnWriteArrayList<Long>();
         var real = java.time.Clock.systemUTC(); var store = new LoginStore(docs, vault, json, real); during = () -> at.add(System.nanoTime());
-        var live = new TripleService(docs, settings, gateway, new BindingRepository(docs, vault, json), new SessionVault(vault, json), real, uids, media, store);
+        var live = new TripleService(docs, settings, gateway, new BindingRepository(docs, vault), new SessionVault(vault, json), real, uids, media, store);
         for (String user : List.of("1", "2", "3")) { uids.claim("60000" + user, user, "n", "", "scan", real.millis()); store.save(user, new BiliGateway.Session("60000" + user, "n", SESS, BUVID), "t"); live.autoCheck(user, List.of(V1)); }
         try (var checker = live.auto()) { checker.start(); long end = System.nanoTime() + 20_000_000_000L; while (at.size() < 3 && System.nanoTime() < end) Thread.sleep(50); }
         assertEquals(3, at.size()); for (int i = 1; i < 3; i++) assertTrue(at.get(i) - at.get(i - 1) >= 1_900_000_000L);
@@ -213,7 +251,7 @@ class SavedLoginTest {
             time.at += 5 * 3_600_000L; auto(V1, V2); service.auto().runNext(); service.confirm(USER);
             for (Object view : List.of(service.status(USER), service.meta(), service.adminBindings(1, 20, ""), service.adminUids(1, 20, "", false), service.autoState(), service.completions(USER), service.savedLogin(USER).orElseThrow(), service.account(USER).orElseThrow(), logins.find(USER).orElseThrow()))
                 seen.append(json.writeValueAsString(view)).append(view);
-            for (String kind : List.of("expired", "upstream", "upstream_risk")) { scan(USER); upstream = new BiliFailure(kind, 500, "x", 0); time.at += 11_000; try { service.check(USER); } catch (RuntimeException e) { seen.append(e); } time.at += 5 * 3_600_000L; auto(V1); service.auto().runNext(); upstream = null; }
+            for (String kind : List.of("expired", BiliFailure.UNREACHABLE, "upstream_risk")) { scan(USER); upstream = new BiliFailure(kind, 500, "x", 0); time.at += 11_000; try { service.check(USER); } catch (RuntimeException e) { seen.append(e); } time.at += 5 * 3_600_000L; auto(V1); service.auto().runNext(); upstream = null; }
             scan(USER); vault.rows.get("login-" + USER).data()[0] ^= 1; try { service.check(USER); } catch (RuntimeException e) { var text = new StringWriter(); e.printStackTrace(new PrintWriter(text)); seen.append(text); }
             seen.append(new BiliGateway.Session(mid, "n", SESS, BUVID)).append(gateway.generateQr()).append(gateway.pollQr("", "")).append(new SessionVault.Pending("t", "SECRETQRKEY", "u", "SECRETQRCOOKIE", 0, 0, new BiliGateway.Session(mid, "n", SESS, BUVID), 0, true));
         } finally { System.setOut(out); System.setErr(err); handler.flush(); root.removeHandler(handler); }

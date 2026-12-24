@@ -1,6 +1,5 @@
 package online.yudream.base.plugin.bilibilitriple.infrastructure;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.*;
 import online.yudream.base.plugin.bilibilitriple.application.BiliGateway.Session;
 import online.yudream.base.plugin.spi.system.secret.PluginSecretStore;
@@ -12,11 +11,12 @@ public final class BindingRepository {
     private static final String COLLECTION = "ownership";
     private final PluginDocumentStore docs;
     private final PluginSecretStore secrets;
-    private final ObjectMapper mapper;
-    public BindingRepository(PluginDocumentStore docs, PluginSecretStore secrets, ObjectMapper mapper) {
-        this.docs = docs; this.secrets = secrets; this.mapper = mapper;
+    public BindingRepository(PluginDocumentStore docs, PluginSecretStore secrets) {
+        this.docs = docs; this.secrets = secrets;
         // Provisioned before handlers are exposed. Runtime updates always use CAS, never an unconditional save.
         if (docs.findById(COLLECTION, "global").isEmpty()) docs.save(COLLECTION, "global", Map.of("revision", 0L, "bindings", List.of()));
+        // 旧版本随正式绑定存过完整会话，现在绑定只记归属，凭证统一由 LoginStore 保管：启动时删掉，玩家重新扫一次码即可
+        all().stream().map(Binding::secretRef).filter(ref -> !ref.isBlank()).forEach(secrets::delete);
     }
     public Optional<Binding> find(String userId) { return all().stream().filter(b -> b.userId().equals(userId)).findFirst(); }
     public List<Binding> all() { return read(docs.findById(COLLECTION, "global").orElseThrow()); }
@@ -24,18 +24,6 @@ public final class BindingRepository {
         if (all().stream().anyMatch(binding -> binding.mid().equals(mid) && !binding.userId().equals(userId))) {
             throw new IllegalStateException("该 B站账号无法用于当前账户，请联系管理员核对归属");
         }
-    }
-    /** 旧版本随正式绑定保存的会话；现在绑定只记归属，凭证统一由 {@link LoginStore} 保管。 */
-    public Optional<Session> session(Binding binding) {
-        if (binding.secretRef().isBlank()) return Optional.empty();
-        try { return secrets.get(binding.secretRef()).isEmpty() ? Optional.empty() : Optional.of(read(binding)); }
-        catch (IllegalStateException | IllegalArgumentException e) { return Optional.empty(); }
-    }
-    /** 删除旧版本随绑定保存的会话，归属记录不变。 */
-    public void dropSession(String userId) { find(userId).map(Binding::secretRef).filter(ref -> !ref.isBlank()).ifPresent(secrets::delete); }
-    private Session read(Binding binding) {
-        try { return mapper.readValue(secrets.get(binding.secretRef()).orElseThrow(() -> new IllegalStateException("绑定会话不存在，请重新扫码")), Session.class); }
-        catch (java.io.IOException e) { throw new IllegalStateException("无法读取绑定会话"); }
     }
     public synchronized Binding confirm(String userId, Session session, long now) {
             for (int attempt = 0; attempt < 8; attempt++) {

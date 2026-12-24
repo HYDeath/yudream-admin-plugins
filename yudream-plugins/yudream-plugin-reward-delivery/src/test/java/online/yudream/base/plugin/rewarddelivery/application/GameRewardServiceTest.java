@@ -101,7 +101,7 @@ class GameRewardServiceTest {
 
     @Test void joiningChecksOnlyVideosNobodyInThisIdentityHasClaimed() {
         sync(MAIN, S1); assertEquals(List.of("42[" + V1 + ", " + V2 + "]"), asked); asked.clear();
-        complete("42", "1001", V1); sync(MAIN, S1); assertEquals(List.of("42[" + V1 + ", " + V2 + "]"), asked); asked.clear();
+        complete("42", "1001", V1); sync(MAIN, S1); assertEquals(List.of("42[" + V2 + "]"), asked, "刚核验过、这次就会发的也不再查"); asked.clear();
         sync(MAIN, S1); assertEquals(List.of("42[" + V2 + "]"), asked, "正在发或已发过的视频不再查"); asked.clear();
         // 旧站导入的记录只有 B 站 UID 对得上，也算领过
         store.save("game_grants", "legacy:1", new LinkedHashMap<>(Map.of("status", "LEGACY", "owner", "", "keys", List.of("triple:" + V2 + ":b:1001"), "revision", 0L)));
@@ -175,6 +175,21 @@ class GameRewardServiceTest {
         assertEquals("DELIVERED", report(again, S1, List.of("cmd:0"), "DELIVERED"));
         assertEquals("DELIVERED", report(again, S1, List.of("cmd:0"), "DELIVERED"), "回执可以重复提交");
         assertTrue(sync(MAIN, S1).isEmpty());
+    }
+
+    String message(String uuid, String server) { return (String) service.sync(uuid, server, "测试服").get("message"); }
+    @SuppressWarnings("unchecked") String state(String uuid) { return (String) ((List<Map<String, Object>>) service.menu(uuid).get("videos")).getFirst().get("state"); }
+    @Test void playersAreToldWhyNothingArrives() throws Exception {
+        assertEquals("", message(MAIN, S1)); assertEquals("", state(MAIN));
+        complete("42", "1001", V1);
+        enable(false); assertTrue(message(MAIN, S1).contains("还没有开放")); enable(true);
+        kits.save(Map.of("kit_key", "triple", "vault_amount", 0)); assertTrue(message(MAIN, S1).contains("还没有配置好"));
+        kits.save(Map.of("kit_key", "triple", "vault_amount", 5));
+        var grant = sync(MAIN, S1).getFirst(); assertEquals("", message(MAIN, S1), "这台服正在发"); assertEquals("OPEN", state(MAIN));
+        assertTrue(message(MAIN, S2).contains("测试服的Main")); assertTrue(message(ALT, S1).contains("测试服的Main"));
+        report(grant, S1, List.of(), "REVIEW"); assertTrue(message(MAIN, S1).contains("管理员核对")); assertEquals("REVIEW", state(ALT));
+        service.resolve((String) grant.get("id"), "retry", "测试", "1"); var moved = sync(ALT, S2).getFirst(); assertTrue(message(MAIN, S1).contains("测试服的Alt"), "改派后说的是新角色");
+        report(moved, S2, List.of("vault"), "DELIVERED"); assertEquals("", message(MAIN, S1)); assertEquals("DELIVERED", state(MAIN));
     }
 
     @Test void incompleteDeliveredReportGoesToReview() {

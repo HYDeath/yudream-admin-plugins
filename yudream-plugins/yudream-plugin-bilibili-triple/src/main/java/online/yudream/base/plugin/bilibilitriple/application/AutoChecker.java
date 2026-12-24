@@ -23,13 +23,16 @@ public final class AutoChecker implements AutoCloseable {
     private final UidRegistry uids;
     private final Clock clock;
     private final Recorder recorder;
+    private final Runnable purge;
     private final Map<String, List<String>> queue = new LinkedHashMap<>();
     private final Map<String, Long> expired = new ConcurrentHashMap<>();
+    /** 已经提醒过管理员的视频；重启后重新提醒。 */
+    private final Set<String> warned = ConcurrentHashMap.newKeySet();
     private ScheduledExecutorService worker;
     private long nextRunAt, nextPurgeAt;
 
-    AutoChecker(SettingsService settings, BiliGateway gateway, LoginStore logins, UidRegistry uids, Clock clock, Recorder recorder) {
-        this.settings = settings; this.gateway = gateway; this.logins = logins; this.uids = uids; this.clock = clock; this.recorder = recorder;
+    AutoChecker(SettingsService settings, BiliGateway gateway, LoginStore logins, UidRegistry uids, Clock clock, Recorder recorder, Runnable purge) {
+        this.settings = settings; this.gateway = gateway; this.logins = logins; this.uids = uids; this.clock = clock; this.recorder = recorder; this.purge = purge;
     }
 
     public synchronized void start() {
@@ -38,7 +41,7 @@ public final class AutoChecker implements AutoCloseable {
     }
     private void tick() {
         try {
-            if (clock.millis() >= nextPurgeAt) { nextPurgeAt = clock.millis() + 86_400_000L; logins.purge(); }
+            if (clock.millis() >= nextPurgeAt) { nextPurgeAt = clock.millis() + 86_400_000L; purge.run(); }
             if (clock.millis() < nextRunAt || !runNext()) return;
             nextRunAt = clock.millis() + settings.number("autoCheckGapSeconds") * 1000L + ThreadLocalRandom.current().nextLong(1000);
         } catch (RuntimeException e) { System.getLogger("bilibili-triple").log(System.Logger.Level.WARNING, "自动检测出错：" + e.getClass().getSimpleName()); }
@@ -82,9 +85,20 @@ public final class AutoChecker implements AutoCloseable {
         logins.touch(login, clock.millis(), settings.policyKey());
         try {
             for (String bvid : bvids) {
-                if (!settings.bvids().contains(bvid) || !gateway.completed(session.get(), bvid, settings.coinsRequired())) continue;
-                // 查询期间玩家解绑或换了号，结果作废
-                if (logins.find(userId).filter(now -> now.id().equals(login.id()) && now.usable()).isEmpty() || !uids.owns(userId, login.mid())) return true;
+                if (!settings.bvids().contains(bvid)) continue;
+                // 玩家解绑或换了号：立即停手，不再用内存里的旧登录
+                if (!current(login)) return true;
+                boolean done;
+                try { done = gateway.completed(session.get(), bvid, settings.coinsRequired()); }
+                catch (BiliFailure e) {
+                    // 只有这个视频查不了（例如已被删除）：告诉管理员，继续查别的
+                    if (!e.kind().equals(BiliFailure.REJECTED)) throw e;
+                    if (warned.add(bvid)) System.getLogger("bilibili-triple").log(System.Logger.Level.WARNING, "宣传视频 " + bvid + " 查不到三连状态：" + e.getMessage() + "。请检查视频是否还在");
+                    continue;
+                }
+                if (!done) continue;
+                // 查询期间解绑的，结果作废
+                if (!current(login)) return true;
                 recorder.complete(userId, login.mid(), bvid);
             }
         } catch (BiliFailure e) {
@@ -96,6 +110,9 @@ public final class AutoChecker implements AutoCloseable {
             }
         }
         return true;
+    }
+    private boolean current(LoginStore.Login login) {
+        return logins.find(login.userId()).filter(now -> now.id().equals(login.id()) && now.usable()).isPresent() && uids.owns(login.userId(), login.mid());
     }
     void fail(LoginStore.Login login, String problem) {
         logins.invalidate(login, problem);

@@ -40,7 +40,7 @@ class BilibiliFlowTest {
         docs=new Documents();secrets=new Secrets();time=new Time();var json=new ObjectMapper();
         settings=new SettingsService(docs,new JsonSupport(json));
         settings.update(Map.of("bvids",List.of("BV1TEST00001")));
-        bindings=new BindingRepository(docs,secrets,json);
+        bindings=new BindingRepository(docs,secrets);
         gateway=new BiliGateway(){
             public Face face(Session session){return new Face("补齐昵称","https://i0.hdslb.com/bfs/face/b.jpg");}
             public List<Comment> recentComments(String bvid, long from) {

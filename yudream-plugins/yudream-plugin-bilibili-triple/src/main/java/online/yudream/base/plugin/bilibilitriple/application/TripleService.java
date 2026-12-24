@@ -25,7 +25,7 @@ public final class TripleService implements BilibiliTripleApi {
     private final AutoChecker auto;
     public TripleService(PluginDocumentStore docs, SettingsService settings, BiliGateway gateway,
                          BindingRepository bindings, SessionVault vault, Clock clock, UidRegistry uids, MediaCache media, LoginStore logins) {
-        this.logins = logins; this.auto = new AutoChecker(settings, gateway, logins, uids, clock, this::complete);
+        this.logins = logins; this.auto = new AutoChecker(settings, gateway, logins, uids, clock, this::complete, this::purge);
         this.uids = uids; this.media = media;
         this.docs = docs; this.settings = settings; this.gateway = gateway; this.bindings = bindings; this.vault = vault; this.clock = clock;
     }
@@ -154,7 +154,9 @@ public final class TripleService implements BilibiliTripleApi {
                 vault.delete(userId);
                 return Map.of("status", "success", "message", "扫码已确认，登录信息已加密保存", "saved", true, "account", account(candidate, false));
             } catch (BiliFailure unavailable) { /* 保存不了就退回临时授权，不能存成明文 */ }
-            vault.save(userId, new Pending(ticket, "", "", "", pending.expiresAt(), 0, candidate, clock.millis() + settings.number("sessionMinutes") * 60_000L, false));
+            long until = clock.millis() + settings.number("sessionMinutes") * 60_000L;
+            docs.save(TEMPORARY, userId, Map.of("userId", userId, "until", until));
+            vault.save(userId, new Pending(ticket, "", "", "", pending.expiresAt(), 0, candidate, until, false));
             return Map.of("status", "success", "message", "扫码已确认，尚未正式绑定", "account", account(candidate, false));
         }
         if (login.status().equals("expired")) vault.delete(userId);
@@ -192,7 +194,7 @@ public final class TripleService implements BilibiliTripleApi {
     public synchronized Map<String,Object> check(String userId) {
         requireEnabled(); rate(userId);
         var login = temporary(userId).isPresent() ? Optional.<LoginStore.Login>empty() : logins.find(userId).filter(LoginStore.Login::usable);
-        BiliGateway.Session session = temporary(userId).or(() -> saved(userId)).or(() -> bindings.find(userId).flatMap(bindings::session))
+        BiliGateway.Session session = temporary(userId).or(() -> saved(userId))
                 .orElseThrow(() -> new IllegalArgumentException(logins.find(userId).map(old -> problem(old.problem())).orElse("请先扫码登录 B站")));
         bindings.requireOwnershipAvailable(userId, session.mid());
         // 早期记录可能只有 UID：趁本人会话还在，把昵称和头像补齐
@@ -202,13 +204,15 @@ public final class TripleService implements BilibiliTripleApi {
         docs.delete("proofs", userId);
         List<BiliGateway.Video> results;
         try { results = gateway.checkTriples(session, settings.bvids(), settings.coinsRequired()); }
-        catch (BiliFailure e) { if (e.kind().equals("expired")) { vault.delete(userId); bindings.dropSession(userId); login.ifPresent(old -> logins.invalidate(old, LoginStore.EXPIRED)); } throw e; }
+        catch (BiliFailure e) { if (e.kind().equals("expired")) { vault.delete(userId); login.ifPresent(old -> logins.invalidate(old, LoginStore.EXPIRED)); } throw e; }
         login.ifPresent(used -> logins.touch(used, clock.millis(), settings.policyKey()));
         Optional<BiliGateway.Video> passed = results.stream().filter(BiliGateway.Video::completed).findFirst();
         passed.ifPresent(video -> docs.save("proofs", userId, Map.of("userId", userId, "mid", session.mid(), "bvid", video.bvid(), "policy", settings.policyKey(), "verifiedAt", clock.millis(), "expiresAt", clock.millis() + settings.number("proofMinutes") * 60_000L)));
         results.stream().filter(BiliGateway.Video::completed).forEach(video -> complete(userId, session.mid(), video.bvid()));
         List<Map<String,Object>> videos = results.stream().map(v -> Map.<String,Object>of("bvid", v.bvid(), "liked", v.liked(), "coins", v.coins(), "favoured", v.favoured(), "completed", v.completed())).toList();
-        return Map.of("mid", session.mid(), "name", session.name(), "completed", passed.isPresent(), "videos", videos, "message", passed.isPresent() ? "已完成指定视频三连，可返回注册审核。奖励进服后自动发放，每个视频只能领一次" : "请完成点赞、投币和收藏后重新检测");
+        int unknown = settings.bvids().size() - results.size();
+        return Map.of("mid", session.mid(), "name", session.name(), "completed", passed.isPresent(), "videos", videos, "message", passed.isPresent() ? "已完成指定视频三连，可返回注册审核。奖励进服后自动发放，每个视频只能领一次"
+                : unknown > 0 ? "有 " + unknown + " 个视频暂时查不到，其余还没有完成三连。请完成点赞、投币和收藏，稍后再检测" : "请完成点赞、投币和收藏后重新检测");
     }
     @Override public Optional<Evidence> evidence(String userId) {
         if (!enabled()) return Optional.empty();
@@ -221,13 +225,13 @@ public final class TripleService implements BilibiliTripleApi {
                 .filter(p -> uids.owns(userId, String.valueOf(p.get("mid"))))
                 .map(p -> new Evidence(userId, String.valueOf(p.get("mid")), String.valueOf(p.get("bvid")), number(p, "verifiedAt"), number(p, "expiresAt")));
     }
-    /** 解绑：临时授权、保存的登录、旧版本随绑定留下的会话全部删除；UID 归属记录保留，用来防止重复领取。 */
+    /** 解绑：临时授权和保存的登录全部删除；UID 归属记录保留，用来防止重复领取。 */
     public void reset(String userId) {
         // 别人的核验可能正占着锁查 B 站：先删凭证，再排队收尾
         logins.forget(userId); vault.delete(userId);
         finishReset(userId);
     }
-    private synchronized void finishReset(String userId) { vault.delete(userId); logins.forget(userId); bindings.dropSession(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
+    private synchronized void finishReset(String userId) { vault.delete(userId); logins.forget(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
     public synchronized void adminUnbind(String userId, String reviewer, String reason) {
         if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("请填写解绑原因（最多 500 字）");
         if (bindings.find(userId).isEmpty()) throw new IllegalArgumentException("绑定不存在");
@@ -311,7 +315,7 @@ public final class TripleService implements BilibiliTripleApi {
         return uids.ofUser(userId).stream().max(Comparator.comparingLong(UidRegistry.Entry::lastAt)).map(entry -> new Profile(entry.mid(), entry.name(), "", entry.conflict()));
     }
     @Override public boolean scanActive(String userId) {
-        return temporary(userId).isPresent() || logins.find(userId).filter(LoginStore.Login::usable).isPresent() || bindings.find(userId).flatMap(bindings::session).isPresent();
+        return temporary(userId).isPresent() || logins.find(userId).filter(LoginStore.Login::usable).isPresent();
     }
     @Override public Optional<SavedLogin> savedLogin(String userId) { return logins.find(userId).map(login -> new SavedLogin(login.mid(), login.name(), login.usable())); }
     @Override public String autoCheck(String userId, List<String> bvids) { return auto.request(userId, bvids); }
@@ -323,13 +327,30 @@ public final class TripleService implements BilibiliTripleApi {
         out.put("checkAfterSeconds", settings.cooldownSeconds());
         return out;
     }
-    @Override public Map<String,Object> pollScan(String userId, String ticket) { return pollQr(userId, ticket); }
+    /** 查询太快、网络不通这类临时问题不算扫码失败：二维码还有效，让页面和游戏端接着等。 */
+    @Override public Map<String,Object> pollScan(String userId, String ticket) {
+        try { return pollQr(userId, ticket); }
+        catch (BiliFailure e) {
+            if (!List.of("poll_rate", "busy", BiliFailure.UNREACHABLE).contains(e.kind())) throw e;
+            return Map.of("status", "waiting", "message", e.getMessage());
+        }
+    }
     @Override public Map<String,Object> verify(String userId) { return check(userId); }
 
     private Map<String,Object> profileOf(String mid, String name) {
         var entry = uids.find(mid);
         return Map.of("mid", mid, "name", entry.map(UidRegistry.Entry::name).filter(value -> !value.isBlank()).orElse(name),
                 "avatar", entry.map(value -> media.avatarSoon(value.face())).orElse(""));
+    }
+    private static final String TEMPORARY = "temporary";
+    /** 每天一次：删掉过期的保存登录，以及过期后没人再来碰的临时授权。 */
+    public void purge() {
+        logins.purge();
+        for (var row : docs.findAll(TEMPORARY, 1, 500)) if (number(row, "until") <= clock.millis()) {
+            String userId = String.valueOf(row.get("userId"));
+            temporary(userId); // 过期的会在这里删除，刚重新扫码的不动
+            docs.delete(TEMPORARY, userId);
+        }
     }
     private Optional<BiliGateway.Session> saved(String userId) { return logins.find(userId).flatMap(logins::session); }
     private Optional<BiliGateway.Session> temporary(String userId) {

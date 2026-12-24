@@ -42,33 +42,44 @@ public final class GameRewardService {
     public Map<String, Object> sync(String playerUuid, String instance, String server) {
         String uuid = uuid(playerUuid);
         if (!instance.matches("[0-9a-f-]{36}")) throw new IllegalArgumentException("游戏服编号无效");
-        if (!access.enabled()) return Map.of("enabled", false, "grants", List.of());
+        if (!access.enabled()) return Map.of("enabled", false, "grants", List.of(), "message", "发奖还没有开放。完成情况已经记下，开放后进服会自动补发。");
         var role = role(uuid);
         if (role.isEmpty()) return Map.of("enabled", true, "registered", false, "grants", List.of());
         String owner = role.get().owner();
         List<String> uuids = uuids(owner, uuid);
         var completions = triple().map(api -> api.completions(owner)).orElse(List.of());
-        String notice = triple().map(api -> autoCheck(api, owner, uuids)).orElse("");
+        String notice = triple().map(api -> autoCheck(api, owner, uuids, completions)).orElse("");
         synchronized (LOCK) {
             var out = new ArrayList<Map<String, Object>>();
             for (var grant : repository.grantsOf(owner)) {
                 if (!OPEN.equals(grant.get("status"))) continue;
                 // 管理员重新发放的：由这位玩家第一个进服的角色和所在的服接手
-                if ("".equals(grant.get("instance")) && repository.update(grant, Map.of("instance", instance, "server", server, "uuid", uuid)))
+                if ("".equals(grant.get("instance")) && repository.update(grant, Map.of("instance", instance, "server", server, "uuid", uuid, "player", role.get().name())))
                     grant = repository.grant(String.valueOf(grant.get("id"))).orElseThrow();
                 if (instance.equals(grant.get("instance")) && uuid.equals(grant.get("uuid"))) out.add(view(grant));
             }
             if (role.get().primary()) open(out, GameKits.NEWBIE, GameKits.NEWBIE, "", owner, uuid, role.get().name(), uuids, instance, server);
             for (var done : completions) open(out, GameKits.TRIPLE, done.bvid(), done.mid(), owner, uuid, role.get().name(), uuids, instance, server);
-            return Map.of("enabled", true, "registered", true, "grants", out, "notice", notice);
+            return Map.of("enabled", true, "registered", true, "grants", out, "notice", notice, "message", out.isEmpty() ? why(owner, !completions.isEmpty()) : "");
         }
     }
 
+    /** 没有东西可发时告诉玩家真实原因；空字符串表示确实都领过了，或还没有完成任何视频。 */
+    private String why(String owner, boolean completed) {
+        var mine = repository.grantsOf(owner);
+        for (var grant : mine) if (OPEN.equals(grant.get("status")))
+            return "有一份奖励已经交给" + grant.get("server") + "的" + grant.get("player") + "，还没有发完。请用这个角色进那台服领取，进不去就联系管理员。";
+        if (mine.stream().anyMatch(grant -> REVIEW.equals(grant.get("status")))) return "有一份奖励没法确认是否到账，正在等管理员核对，不用重复操作。";
+        return completed && GameKits.empty(kits.view(GameKits.TRIPLE)) ? "三连奖励的内容还没有配置好，配好后进服会自动补发。" : "";
+    }
+
     /** 还有没领的宣传视频时，请三连插件排队自动检测；检测不了就返回给玩家看的原因，不能悄悄不发。 */
-    private String autoCheck(BilibiliTripleApi api, String owner, List<String> uuids) {
+    private String autoCheck(BilibiliTripleApi api, String owner, List<String> uuids, List<BilibiliTripleApi.Completion> completions) {
         if (!api.enabled() || GameKits.empty(kits.view(GameKits.TRIPLE))) return "";
         String mid = api.savedLogin(owner).map(BilibiliTripleApi.SavedLogin::mid).orElse("");
         var open = api.promoVideos().stream().map(BilibiliTripleApi.PromoVideo::bvid)
+                // 已经核验过、马上就会发奖的不用再查
+                .filter(bvid -> completions.stream().noneMatch(done -> done.bvid().equals(bvid)))
                 .filter(bvid -> !repository.taken(keys(GameKits.TRIPLE, bvid, owner, mid, uuids))).toList();
         if (open.isEmpty()) return "";
         return switch (api.autoCheck(owner, open)) {
@@ -176,13 +187,22 @@ public final class GameRewardService {
         out.put("kits", kits.list());
         var api = triple().filter(BilibiliTripleApi::enabled);
         var videos = api.map(BilibiliTripleApi::promoVideos).orElse(List.of());
-        out.put("videos", videos.stream().map(video -> Map.of("bvid", video.bvid(), "title", video.title(), "claimed",
-                role.isPresent() && repository.taken(keys(GameKits.TRIPLE, video.bvid(), role.get().owner(), "", uuids(role.get().owner(), uuid))))).toList());
+        out.put("videos", videos.stream().map(video -> {
+            String state = role.map(found -> videoState(found.owner(), video.bvid(), uuid)).orElse("");
+            return Map.of("bvid", video.bvid(), "title", video.title(), "claimed", DELIVERED.equals(state), "state", state);
+        }).toList());
         out.put("scanned", role.isPresent() && api.map(service -> service.scanActive(role.get().owner())).orElse(false));
         role.flatMap(found -> api.flatMap(service -> service.account(found.owner())))
                 .ifPresent(account -> out.put("binding", Map.of("bilibili_uid", account.mid(), "bilibili_name", account.name())));
         out.put("login", role.flatMap(found -> api.flatMap(service -> service.savedLogin(found.owner()))).map(login -> login.usable() ? "saved" : "expired").orElse(""));
         return out;
+    }
+
+    /** OPEN 还在发，REVIEW 等核对，DELIVERED 领过（含旧站和小号领过的），空的是还没领。 */
+    private String videoState(String owner, String bvid, String uuid) {
+        String own = repository.grant(GameKits.TRIPLE + ":" + bvid + ":" + owner).map(grant -> String.valueOf(grant.get("status"))).orElse("");
+        if (OPEN.equals(own) || REVIEW.equals(own)) return own;
+        return repository.taken(keys(GameKits.TRIPLE, bvid, owner, "", uuids(owner, uuid))) ? DELIVERED : "";
     }
 
     public Map<String, Object> startScan(String playerUuid) { return requireTriple().startScan(owner(playerUuid)); }

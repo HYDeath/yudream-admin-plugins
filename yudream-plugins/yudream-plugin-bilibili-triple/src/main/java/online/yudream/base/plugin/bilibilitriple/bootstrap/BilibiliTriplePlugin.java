@@ -29,7 +29,7 @@ public final class BilibiliTriplePlugin implements YuDreamPlugin {
         UpstreamGuard guard = new UpstreamGuard(context.documents(), settings, clock);
         BilibiliClient client = new BilibiliClient(mapper, guard, clock);
         context.onDispose(client);
-        BindingRepository bindings = new BindingRepository(context.documents(), context.secrets(), mapper);
+        BindingRepository bindings = new BindingRepository(context.documents(), context.secrets());
         MediaCache media = new MediaCache(context.documents(), client, clock);
         context.onDispose(media);
         LoginStore logins = new LoginStore(context.documents(), context.secrets(), mapper, clock);

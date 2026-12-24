@@ -68,11 +68,11 @@ public final class LoginStore {
     public synchronized Login save(String userId, Session session, String ticket) {
         if (key() != Key.READY) throw unavailable();
         long now = clock.millis();
-        try { secrets.put(ref(userId), mapper.writeValueAsBytes(session)); }
-        catch (java.io.IOException | IllegalStateException e) { throw unavailable(); }
         var login = new Login(userId, session.mid(), session.name(), UUID.randomUUID().toString(), ticket, now, expiry(session.sessdata(), now), 0, "", "");
-        try { write(login); }
-        catch (RuntimeException e) { secrets.delete(ref(userId)); throw e; }
+        // 先写资料再写凭证：中途被杀时最多留下一条没有凭证的资料，下次检测会清掉；反过来会留下没人管的凭证
+        write(login);
+        try { secrets.put(ref(userId), mapper.writeValueAsBytes(session)); }
+        catch (java.io.IOException | IllegalStateException e) { forget(userId); throw unavailable(); }
         return login;
     }
 
