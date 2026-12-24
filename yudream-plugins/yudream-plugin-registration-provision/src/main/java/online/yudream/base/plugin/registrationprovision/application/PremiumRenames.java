@@ -88,6 +88,12 @@ public final class PremiumRenames {
         }
     }
 
+    /** 刚重新开通的角色：不受上面 10 分钟间隔限制，马上核对。 */
+    public void recheck(String owner) {
+        touched.remove(owner);
+        touch(owner);
+    }
+
     private void attempt(PremiumRole role) {
         Long next = retryAt.get(role.premiumId());
         if (next != null && clock.getAsLong() < next) return;
@@ -125,6 +131,7 @@ public final class PremiumRenames {
                     attempt(role);
                     pause();
                 });
+                failures = 0;
             } catch (RuntimeException | LinkageError error) {
                 failures++;
                 warn("正版名巡检有一批没有完成，下一轮再查", error);

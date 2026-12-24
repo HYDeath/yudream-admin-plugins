@@ -261,16 +261,21 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         repository.save(owner, record);
         if (!lock.isEmpty()) repository.deleteLock(uuid);
         registerPremium(owner, uuid, name, premium);
+        recheckRename(owner);
         return record;
     }
 
     /**
      * 停用时登录库里的角色名。正版改名后还没同步完就被停用的角色，开通记录和皮肤站仍是旧名，而旧名可能已归别人，
-     * 所以重新开通以停用快照为准。
+     * 所以重新开通以停用快照为准；没有快照或快照里没有名字时用 fallback。
      */
     private static String lockedName(Map<String, Object> lock, String fallback) {
-        String name = String.valueOf(lock.get("name"));
-        return name.matches("[A-Za-z0-9_]{3,16}") ? name : fallback;
+        return lock.get("name") instanceof String name && name.matches("[A-Za-z0-9_]{3,16}") ? name : fallback;
+    }
+
+    /** 重新开通后马上核对一次改名，皮肤站等处不用等下一轮巡检。 */
+    private void recheckRename(String owner) {
+        if (renames != null) renames.recheck(owner);
     }
 
     /** 正版身份已属于其他官网账号时拒绝开通，避免登录库和身份关联各归一人；身份服务查不到时照常开通。 */
@@ -401,6 +406,9 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (lock.isPresent() || lockedAlt(owner, uuid)) requireBackInGroup(owner);
         synchronized (gameIdLock(owner)) {
         String name = lockedName(lock.orElse(Map.of()), profile.name());
+        // 群里绑定角色时按皮肤站名字来：改名后皮肤站可能还是旧名，本人已开通的角色（含主号）不用再建一次
+        if (gamePassword == null && lock.isEmpty() && profiles().configured() && profiles().roles(owner).stream()
+                .anyMatch(role -> uuid.equalsIgnoreCase(role.uuid().replace("-", "")) && !name.equalsIgnoreCase(role.name()))) return;
         requireGameIdSlot(owner, uuid, name);
         if (lock.isPresent() && gamePassword != null) {
             // 已停用小号重新开通：恢复停用前的正版 / 皮肤库关联
@@ -409,6 +417,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                     String.valueOf(lock.get().getOrDefault("skinId", "")));
             repository.deleteLock(uuid);
             registerPremium(owner, uuid, name, premium);
+            recheckRename(owner);
             return;
         }
         profiles()
@@ -519,7 +528,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
             doc.put("id", snapshot.uuid());
             doc.put("owner", snapshot.owner());
             doc.put("table", snapshot.table());
-            doc.put("name", String.valueOf(snapshot.name()));
+            doc.put("name", snapshot.name() == null ? "" : snapshot.name());
             doc.put("premiumId", snapshot.premiumId() == null ? "" : snapshot.premiumId());
             doc.put("skinId", snapshot.skinId() == null ? "" : snapshot.skinId());
             doc.put("reason", reason);

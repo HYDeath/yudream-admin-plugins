@@ -120,8 +120,13 @@ class PremiumRenameDbIT {
             });
     final FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{FrameworkServices.class}, (proxy, method, args) -> users);
+    /** QQ 侧绑定（UUID 或 name:… → 角色名）。 */
+    final Map<String, String> bound = new LinkedHashMap<>();
     final online.yudream.base.plugin.registrationprovision.api.QqGroupMembership membership =
-            owner -> online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP;
+            new online.yudream.base.plugin.registrationprovision.api.QqGroupMembership() {
+                @Override public Status status(String owner) { return Status.IN_GROUP; }
+                @Override public Map<String, String> boundRoles(String owner) { return bound; }
+            };
     final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
                 case "service" -> switch ((String) a[0]) {
@@ -500,9 +505,86 @@ class PremiumRenameDbIT {
         assertEquals("ItRnOld", login(UB));
         assertEquals(PB, premiumId(UB));
 
-        renames.sweep();
+        // 重新开通时已顺手核对，皮肤站和身份显示名不用等巡检
         assertNamed(UA, PA, "ItRnNew");
         assertNamed(UALT, PALT, "ItRnAltNew");
+    }
+
+    /** 停用快照丢失、或快照里没有名字：按原来的名字重新开通，不能写成别的名字。 */
+    @Test
+    void reopeningWithoutASnapshotNameKeepsTheKnownName() throws Exception {
+        premium(A, UA, PA, "ItRnMain", true);
+        premium(A, UALT, PALT, "ItRnAlt", false);
+        service.revokeGameLogin(A, UA);
+        service.revokeGameLogin(A, UALT);
+        repository.deleteLock(UA);
+        var lock = new LinkedHashMap<>(repository.findLock(UALT).orElseThrow());
+        lock.remove("name");
+        repository.saveLock(UALT, lock);
+        service.completePrimary(A, "ItRnMain", "new-pass-1234", "");
+        service.ensureAlt(A, "ItRnAlt", "new-pass-5678");
+        assertEquals("ItRnMain", login(UA));
+        assertEquals("ItRnMain", mapped(UA));
+        assertEquals("ItRnMain", recordName(A));
+        assertEquals("ItRnAlt", login(UALT));
+        assertEquals("ItRnAlt", mapped(UALT));
+    }
+
+    /** 第一次开通小号：QQ 侧只按名字记过这个小号，不能重复算名额。 */
+    @Test
+    void firstAltAlreadyBoundByNameIsNotCountedTwice() throws Exception {
+        premium(A, UA, PA, "ItRnMain", true);
+        skins.put(UALT, "ItRnAlt");
+        bound.put("name:itrnalt", "ItRnAlt");
+        service.ensureAlt(A, "ItRnAlt", "new-pass-5678");
+        assertEquals("ItRnAlt", login(UALT));
+        assertEquals("ItRnAlt", mapped(UALT));
+    }
+
+    /** 皮肤站还是旧名时在群里绑定主号：主号已经开通，不当成小号再建一次。 */
+    @Test
+    void bindingTheMainRoleByItsOldSkinNameStillWorks() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        skins.put(OFF, "ItRnNew");
+        mojang.names.put(PA, "ItRnNew");
+        proxyJoin(UA, "ItRnNew");
+        renames.healDrifted();
+        assertEquals("ItRnOld", skins.get(UA));
+        assertEquals("ItRnNew", recordName(A));
+        service.ensureAlt(A, "ItRnOld", null);
+        assertEquals("ItRnNew", login(UA));
+        assertNull(q("SELECT 1 FROM website_alt_profiles WHERE owner_id='" + A + "'"));
+    }
+
+    /** 官方接口时好时坏：失败次数不累计，列表后面的角色也要查到。 */
+    @Test
+    void scatteredMojangFailuresDoNotStopTheSweep() throws Exception {
+        premium(A, UA, PA, "ItRnLeft", true);
+        premium(B, UB, PB, "ItRnRight", true);
+        mojang.names.put(PA, "ItRnRight");
+        mojang.names.put(PB, "ItRnLeft");
+        var flaky = new YgLoginProfiles(repository::slotFreed) {
+            @Override
+            public List<PremiumRole> premiumRoles() {
+                var all = new java.util.ArrayList<PremiumRole>();
+                for (int i = 0; i < 50; i++) all.add(new PremiumRole(OTHER, "f".repeat(30) + "%02d".formatted(i), "e".repeat(30) + "%02d".formatted(i), "ItPad" + i, "ItPad" + i, false));
+                all.addAll(super.premiumRoles());
+                return all;
+            }
+        };
+        int[] calls = {0};
+        var unsteady = new OfficialNames() {
+            @Override public Optional<String> nameOf(String uuid) { return mojang.nameOf(uuid); }
+            @Override public Map<String, Owner> ownersOf(Collection<String> names) {
+                // 第 1、3、5 批失败，其余成功
+                if (names.size() > 1 && names.stream().anyMatch(name -> name.startsWith("ItPad")) && calls[0]++ % 2 == 0) throw new IllegalStateException("测试：429");
+                return mojang.ownersOf(names);
+            }
+        };
+        new PremiumRenames(context, repository, flaky, unsteady, service::followPrimaryName, Runnable::run, () -> now[0]).sweep();
+        assertTrue(calls[0] >= 5);
+        assertNamed(UA, PA, "ItRnRight");
+        assertNamed(UB, PB, "ItRnLeft");
     }
 
     @Test
