@@ -168,6 +168,7 @@ class SavedLoginTest {
     @Test void abandonedTemporarySessionsArePurged() {
         var qr = service.startQr(USER, true, false); time.at += 4000; service.pollQr(USER, (String) qr.get("ticket")); assertTrue(vault.rows.containsKey("pending-" + USER));
         service.purge(); assertTrue(service.scanActive(USER), "没过期的不动"); time.at += 31 * 60_000; service.purge(); assertFalse(vault.rows.containsKey("pending-" + USER)); assertTrue(docs.findAll("temporary", 1, 10).isEmpty());
+        time.at += 70_000; service.startQr(USER, true, true); service.purge(); assertTrue(vault.rows.containsKey("pending-" + USER)); time.at += 180_001; service.purge(); assertFalse(vault.rows.containsKey("pending-" + USER), "没扫的二维码也清掉");
     }
     @Test void shortOutagesWhilePollingKeepTheQrCodeAlive() {
         time.at += 70_000; String ticket = (String) service.startQr(USER, true, true).get("ticket");

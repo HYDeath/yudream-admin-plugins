@@ -118,6 +118,7 @@ public final class TripleService implements BilibiliTripleApi {
         BiliGateway.Qr qr = gateway.generateQr();
         String ticket = UUID.randomUUID().toString();
         vault.save(userId, new Pending(ticket, qr.key(), qr.url(), qr.cookie(), qr.expiresAt(), clock.millis() + settings.number("pollIntervalSeconds") * 1000L, null, 0, keep));
+        docs.save(TEMPORARY, userId, Map.of("userId", userId, "until", qr.expiresAt()));
         docs.delete("proofs", userId);
         return Map.of("ticket", ticket, "url", qr.url(), "expiresAt", qr.expiresAt(), "pollIntervalSeconds", settings.number("pollIntervalSeconds"),
                 "remember", keep, "notice", remember && !keep ? "官网暂时不能保存登录，这次只能核验一次，请告诉管理员" : "");
@@ -343,7 +344,7 @@ public final class TripleService implements BilibiliTripleApi {
                 "avatar", entry.map(value -> media.avatarSoon(value.face())).orElse(""));
     }
     private static final String TEMPORARY = "temporary";
-    /** 每天一次：删掉过期的保存登录，以及过期后没人再来碰的临时授权。 */
+    /** 每天一次：删掉过期的保存登录，以及过期后没人再来碰的二维码和临时授权。 */
     public void purge() {
         logins.purge();
         for (var row : docs.findAll(TEMPORARY, 1, 500)) if (number(row, "until") <= clock.millis()) {

@@ -187,8 +187,9 @@ public final class GameRewardService {
         out.put("kits", kits.list());
         var api = triple().filter(BilibiliTripleApi::enabled);
         var videos = api.map(BilibiliTripleApi::promoVideos).orElse(List.of());
+        var names = role.map(found -> uuids(found.owner(), uuid)).orElse(List.of());
         out.put("videos", videos.stream().map(video -> {
-            String state = role.map(found -> videoState(found.owner(), video.bvid(), uuid)).orElse("");
+            String state = role.map(found -> videoState(found.owner(), video.bvid(), names)).orElse("");
             return Map.of("bvid", video.bvid(), "title", video.title(), "claimed", DELIVERED.equals(state), "state", state);
         }).toList());
         out.put("scanned", role.isPresent() && api.map(service -> service.scanActive(role.get().owner())).orElse(false));
@@ -199,10 +200,10 @@ public final class GameRewardService {
     }
 
     /** OPEN 还在发，REVIEW 等核对，DELIVERED 领过（含旧站和小号领过的），空的是还没领。 */
-    private String videoState(String owner, String bvid, String uuid) {
+    private String videoState(String owner, String bvid, List<String> uuids) {
         String own = repository.grant(GameKits.TRIPLE + ":" + bvid + ":" + owner).map(grant -> String.valueOf(grant.get("status"))).orElse("");
         if (OPEN.equals(own) || REVIEW.equals(own)) return own;
-        return repository.taken(keys(GameKits.TRIPLE, bvid, owner, "", uuids(owner, uuid))) ? DELIVERED : "";
+        return repository.taken(keys(GameKits.TRIPLE, bvid, owner, "", uuids)) ? DELIVERED : "";
     }
 
     public Map<String, Object> startScan(String playerUuid) { return requireTriple().startScan(owner(playerUuid)); }
