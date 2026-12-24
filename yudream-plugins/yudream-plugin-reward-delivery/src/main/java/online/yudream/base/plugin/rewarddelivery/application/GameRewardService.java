@@ -211,7 +211,7 @@ public final class GameRewardService {
     // ---- 投票提醒 ----
     /** open 是正在进行的投票，用来广播新投票；pending 是这些玩家还没投的。 */
     public Map<String, Object> polls(List<String> players) {
-        var api = context.service("polls", PollsApi.class);
+        var api = polls();
         if (api.isEmpty()) return Map.of("open", List.of(), "pending", Map.of());
         var open = api.get().open();
         Map<String, Object> pending = new LinkedHashMap<>();
@@ -375,7 +375,13 @@ public final class GameRewardService {
         return context.service("registration-provision", WebsiteRoles.class).orElseThrow(() -> new IllegalStateException("官网角色服务暂不可用，请稍后再试"));
     }
 
-    private Optional<InvitationApi> invitation() { return context.service("invitation", InvitationApi.class); }
+    /** 邀请、投票插件没装或比本插件晚启用时，连接口类都找不到；这时只停这两项，三连和新手礼包照常发。 */
+    private Optional<InvitationApi> invitation() {
+        try { return context.service("invitation", InvitationApi.class); } catch (NoClassDefFoundError missing) { return Optional.empty(); }
+    }
+    private Optional<PollsApi> polls() {
+        try { return context.service("polls", PollsApi.class); } catch (NoClassDefFoundError missing) { return Optional.empty(); }
+    }
     private Optional<BilibiliTripleApi> triple() { return context.service("bilibili-triple", BilibiliTripleApi.class); }
     private BilibiliTripleApi requireTriple() { return triple().filter(BilibiliTripleApi::enabled).orElseThrow(() -> new IllegalStateException("三连尚未开放")); }
 
