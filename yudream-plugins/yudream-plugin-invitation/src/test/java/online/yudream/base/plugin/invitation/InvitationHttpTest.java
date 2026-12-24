@@ -1,7 +1,6 @@
 package online.yudream.base.plugin.invitation;
 
 import online.yudream.base.plugin.invitation.api.InvitationApi;
-import online.yudream.base.plugin.rewarddelivery.api.RewardDeliveryApi;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -19,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /** 全部从 HTTP 端点进入：插件按真实 onEnable 装配，只替换宿主存储、用户与依赖插件。 */
 class InvitationHttpTest {
     private static final long DAY = 86_400_000L;
+    private static final long HOUR = 3_600_000L;
     private final FakeHost host = new FakeHost();
     private final FakeHost.Site site = host.start();
 
@@ -294,59 +294,110 @@ class InvitationHttpTest {
         assertEquals(409, site.bind(3, "davecode").status(), "已有关系同样视为锁定");
     }
 
-    @Test
-    void 达标只发一次奖励且事件编号不变() {
+    private void invited() {
         host.player(1, "Alice");
-        host.user(2, "Bob");
+        host.player(2, "Bob");
         site.put(1, "/me/code", "alicecode");
-        site.bind(2, "alicecode");
-        site.report(2, DAY - 1);
-        assertEquals(0, host.rewards.size());
-        site.report(2, DAY);
-        site.report(2, DAY + 5);
-        assertEquals(1, host.rewards.size());
-        RewardDeliveryApi.RewardEvent event = host.rewards.getFirst();
-        assertEquals("invite:each:2", event.eventId());
-        assertEquals("1", event.userId());
-        assertEquals("CNY", event.assetCode());
-        assertEquals(0, event.amount().compareTo(new java.math.BigDecimal("1000")));
+        assertEquals(200, site.bind(2, "alicecode").status());
+    }
+
+    private InvitationApi.Relation relation() { return site.api().relations("1").getFirst(); }
+
+    @Test
+    void 只计算填码之后的在线时长() {
+        invited();
+        site.report(2, 500 * HOUR);
+        assertEquals(0, relation().playMs(), "填码之前玩的不算");
+        site.report(2, 500 * HOUR + DAY - 1);
+        assertFalse(relation().qualified());
+        assertTrue(site.api().recentlyQualified(0).isEmpty());
+        site.report(2, 500 * HOUR + DAY);
+        assertTrue(relation().qualified());
+        assertEquals(DAY, relation().playMs());
+        assertEquals("Bob", relation().inviteeName());
+        assertEquals(List.of("1"), site.api().recentlyQualified(0));
         assertEquals(1, site.get(1, "/me/summary").data().get("qualifiedCount"));
+        long at = relation().qualifiedAt();
+        site.report(2, 900 * HOUR);
+        assertEquals(DAY, relation().playMs(), "达标后不再累计");
+        assertEquals(at, relation().qualifiedAt());
+        assertTrue(site.api().recentlyQualified(System.currentTimeMillis() + 1000).isEmpty(), "过期的不再提醒");
     }
 
     @Test
-    void 重复关系达标也只奖励生效的邀请人() {
+    void 各服各角色分开累计且统计清零不倒扣() {
+        invited();
+        site.api().reportOnline("2", "s1", HOUR);
+        site.api().reportOnline("2", "s2", 90 * HOUR);
+        site.api().reportOnline("2", "s1", 3 * HOUR);
+        site.api().reportOnline("2", "s2", 91 * HOUR);
+        assertEquals(3 * HOUR, relation().playMs());
+        site.api().reportOnline("2", "s1", 0);
+        assertEquals(3 * HOUR, relation().playMs());
+        site.api().reportOnline("2", "s1", HOUR);
+        assertEquals(4 * HOUR, relation().playMs());
+    }
+
+    @Test
+    void 没有邀请人的玩家上报时不写任何数据() {
+        host.player(3, "Carol");
+        site.report(3, HOUR);
+        site.report(3, 99 * HOUR);
+        assertTrue(host.rows("invitation_relations").isEmpty());
+        assertThrows(RuntimeException.class, () -> site.api().reportOnline("3", "坏来源", 1));
+        assertThrows(RuntimeException.class, () -> site.api().reportOnline("3", "s1", -1));
+    }
+
+    @Test
+    void 重复关系只算生效的邀请人() {
         host.player(1, "Alice");
         host.player(2, "Bob");
         host.legacy("1", "3", 100, "PENDING");
         host.legacy("2", "3", 50, "PENDING");
-        site.report(3, 2 * DAY);
-        site.report(3, 3 * DAY);
-        assertEquals(List.of("2"), host.rewards.stream().map(RewardDeliveryApi.RewardEvent::userId).toList());
+        site.report(3, 0);
+        site.report(3, DAY);
+        assertEquals(List.of("2"), site.api().recentlyQualified(0));
+        assertTrue(site.api().relations("1").isEmpty());
+        assertTrue(site.api().relations("2").getFirst().legacy(), "旧站的关系要标明，奖励插件据此不再重发");
     }
 
     @Test
-    void 奖励服务失败后下次上报补发() {
-        host.player(1, "Alice");
-        host.user(2, "Bob");
-        site.put(1, "/me/code", "alicecode");
-        site.bind(2, "alicecode");
-        host.rewardFails = true;
-        site.report(2, DAY);
-        host.rewardFails = false;
-        site.report(2, DAY);
-        site.report(2, DAY);
-        assertEquals(1, host.rewards.size());
-    }
-
-    @Test
-    void 并发上报只发一次() throws Exception {
-        host.player(1, "Alice");
-        host.user(2, "Bob");
-        site.put(1, "/me/code", "alicecode");
-        site.bind(2, "alicecode");
+    void 并发上报不会多算时长() throws Exception {
+        invited();
+        site.report(2, 0);
         FakeHost.Site second = host.start();
-        race(16, i -> (i % 2 == 0 ? site : second).report(2, DAY).status());
-        assertEquals(1, host.rewards.size());
+        race(16, i -> { (i % 2 == 0 ? site : second).report(2, 5 * HOUR); return 0; });
+        assertEquals(5 * HOUR, relation().playMs());
+    }
+
+    @Test
+    void 入驻超过三天不能补填但已绑定的不受影响() {
+        host.player(1, "Alice");
+        site.put(1, "/me/code", "alicecode");
+        host.player(2, "Bob");
+        host.joined.put("2", System.currentTimeMillis() - 3 * DAY - 60_000);
+        FakeHost.Reply late = site.bind(2, "alicecode");
+        assertEquals(409, late.status());
+        assertTrue(String.valueOf(late.body().get("message")).contains("超过 3 天"));
+        assertEquals(false, site.get(2, "/me/invitation").data().get("canBind"));
+        host.player(3, "Carol");
+        host.joined.put("3", System.currentTimeMillis() - 2 * DAY);
+        assertEquals(true, site.get(3, "/me/invitation").data().get("canBind"));
+        assertEquals(200, site.bind(3, "alicecode").status());
+        host.joined.put("3", System.currentTimeMillis() - 30 * DAY);
+        assertEquals(200, site.bind(3, "alicecode").status(), "重复提交同一个邀请人仍然成功");
+        host.user(4, "Dave");
+        assertEquals(200, site.bind(4, "alicecode").status(), "正在注册、还没开通的不限");
+    }
+
+    @Test
+    void 邀请码和邀请人可供游戏内查询() {
+        invited();
+        host.user(5, "Newbie");
+        assertEquals("alicecode", site.api().code("1"));
+        assertEquals("", site.api().code("5"));
+        assertEquals("Alice", site.api().inviterName("2"));
+        assertEquals("", site.api().inviterName("1"));
     }
 
     private static String text(FakeHost.Reply reply, String key) {

@@ -68,16 +68,6 @@ public final class InvitationController {
         return guard(service::duplicates);
     }
 
-    @PluginHttpEndpoint(method = "POST", path = "/admin/report-playtime/{userId}", permission = InvitationPlugin.MANAGE_PERMISSION)
-    public PluginHttpResponse report(PluginHttpRequest request) {
-        return guard(() -> {
-            JsonNode playMs = body(request).path("playMs");
-            if (!playMs.asText("").matches("[0-9]{1,18}")) throw new InvitationException(400, "playMs 无效");
-            service.reportPlaytime(request.path().substring(request.path().lastIndexOf('/') + 1), playMs.asLong());
-            return Map.of("accepted", true);
-        });
-    }
-
     private static PluginHttpResponse guard(Supplier<Map<String, Object>> action) {
         try {
             return PluginHttpResponse.ok(action.get());

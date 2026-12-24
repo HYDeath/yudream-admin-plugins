@@ -53,7 +53,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class PollsPlugin implements YuDreamPlugin {
     public static final String CODE = "polls";
-    public static final String VERSION = "0.1.3";
+    public static final String VERSION = "0.1.4";
     public static final String USE_PERMISSION = "plugin:polls:use";
     public static final String MANAGE_PERMISSION = "plugin:polls:manage";
 
@@ -73,6 +73,7 @@ public final class PollsPlugin implements YuDreamPlugin {
         ProposalService proposalService = new ProposalService(proposalRepository, pollService, settings,
                 eligibility, riskGuard);
 
+        context.exposeService(online.yudream.base.plugin.polls.api.PollsApi.class, pollService);
         context.registerHttpController(new PollsMeController(pollService, proposalService, settings,
                 userLabels, json));
         context.registerHttpController(new PollsAdminController(pollService, proposalService, settings,

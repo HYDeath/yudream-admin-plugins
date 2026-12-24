@@ -1,6 +1,8 @@
 package online.yudream.base.plugin.rewarddelivery.application;
 
 import online.yudream.base.plugin.bilibilitriple.api.BilibiliTripleApi;
+import online.yudream.base.plugin.invitation.api.InvitationApi;
+import online.yudream.base.plugin.polls.api.PollsApi;
 import online.yudream.base.plugin.registrationprovision.api.WebsiteRoles;
 import online.yudream.base.plugin.rewarddelivery.infrastructure.GameRewardRepository;
 import online.yudream.base.plugin.spi.core.PluginContext;
@@ -11,11 +13,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * 三连与新手奖励的唯一账本。规则照旧官网：每个宣传视频每人一次，按官网账号、B 站 UID、游戏 UUID 任一命中即算领过；
- * 新手礼包每个主号一次。
+ * 新手礼包每个主号一次。邀请奖励只发给邀请人的主号：每位达标好友一份，达到人数再发里程碑。
  *
  * <p>一份奖励只有三种去向：OPEN（交给了某一台服，正在发或等待补发）、DELIVERED（发完）、REVIEW（说不清有没有发出去，等管理员）。
  * OPEN 的奖励只会再次交给同一台服的同一个角色，编号 claim 不变，由游戏端按 claim 判断哪些步骤已做过；
@@ -60,6 +63,7 @@ public final class GameRewardService {
             }
             if (role.get().primary()) open(out, GameKits.NEWBIE, GameKits.NEWBIE, "", owner, uuid, role.get().name(), uuids, instance, server);
             for (var done : completions) open(out, GameKits.TRIPLE, done.bvid(), done.mid(), owner, uuid, role.get().name(), uuids, instance, server);
+            if (role.get().primary()) for (var due : invites(owner, uuids)) open(out, GameKits.INVITE, due.subject(), "", due.kit(), owner, uuid, role.get().name(), uuids, instance, server);
             return Map.of("enabled", true, "registered", true, "grants", out, "notice", notice, "message", out.isEmpty() ? why(owner, !completions.isEmpty()) : "");
         }
     }
@@ -99,8 +103,11 @@ public final class GameRewardService {
 
     private void open(List<Map<String, Object>> out, String type, String subject, String mid, String owner, String uuid, String name,
                       List<String> uuids, String instance, String server) {
+        open(out, type, subject, mid, kits.view(type), owner, uuid, name, uuids, instance, server);
+    }
+    private void open(List<Map<String, Object>> out, String type, String subject, String mid, Map<String, Object> kit, String owner, String uuid, String name,
+                      List<String> uuids, String instance, String server) {
         if (repository.taken(keys(type, subject, owner, mid, uuids))) return;
-        var kit = kits.view(type);
         if (GameKits.empty(kit)) return;
         Map<String, Object> grant = new LinkedHashMap<>();
         grant.put("id", type + ":" + subject + ":" + owner);
@@ -126,6 +133,101 @@ public final class GameRewardService {
         out.add(view(grant));
     }
 
+    // ---- 邀请奖励 ----
+    static final int INVITE_EACH = 1000;
+    record Milestone(int level, int vault, int points) {}
+    /** 金额照旧官网。 */
+    static final List<Milestone> MILESTONES = List.of(new Milestone(3, 1000, 0), new Milestone(5, 5000, 0), new Milestone(10, 10000, 100),
+            new Milestone(15, 15000, 150), new Milestone(20, 20000, 200));
+    private record Due(String subject, Map<String, Object> kit) {}
+    /** 达标人数：新站达标的好友，加上旧站发过奖、但在新站没对上账号的好友。 */
+    private static Set<String> counted(List<InvitationApi.Relation> relations, List<Map<String, Object>> mine) {
+        var out = new LinkedHashSet<String>();
+        mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).map(grant -> String.valueOf(grant.get("subject"))).filter(subject -> subject.startsWith("each:")).forEach(out::add);
+        relations.stream().filter(InvitationApi.Relation::qualified).forEach(relation -> out.add("each:" + relation.inviteeUserId()));
+        return out;
+    }
+    /** 这位邀请人现在该发、还没有记录的邀请奖励。 */
+    private List<Due> invites(String owner, List<String> uuids) {
+        var api = invitation();
+        if (api.isEmpty()) return List.of();
+        var relations = api.get().relations(owner);
+        var mine = repository.grantsOf(owner);
+        int count = counted(relations, mine).size();
+        if (count == 0) return List.of();
+        var known = mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).map(grant -> String.valueOf(grant.get("subject"))).collect(java.util.stream.Collectors.toSet());
+        var out = new ArrayList<Due>();
+        // 旧站导入的关系，每人奖励在旧站都发过了，只计入人数
+        for (var relation : relations) if (relation.qualified() && !relation.legacy())
+            due(out, known, "each:" + relation.inviteeUserId(), GameKits.invite("邀请 " + relation.inviteeName(), INVITE_EACH, 0), owner, uuids);
+        for (var level : MILESTONES) if (count >= level.level())
+            due(out, known, "ms:" + level.level(), GameKits.invite("邀请满 " + level.level() + " 人", level.vault(), level.points()), owner, uuids);
+        return out;
+    }
+    private void due(List<Due> out, Set<String> known, String subject, Map<String, Object> kit, String owner, List<String> uuids) {
+        if (!known.contains(subject) && !repository.taken(keys(GameKits.INVITE, subject, owner, "", uuids))) out.add(new Due(subject, kit));
+    }
+    /**
+     * 游戏服定时上报在线玩家的累计时长，只用来判断被邀请人有没有达标；只看主号。
+     * 达标后邀请人会出现在 {@link #ready()} 里，由游戏服马上发奖。
+     */
+    public Map<String, Object> playtime(String instance, Map<?, ?> players) {
+        if (!instance.matches("[0-9a-f-]{36}")) throw new IllegalArgumentException("游戏服编号无效");
+        if (players.size() > 1000) throw new IllegalArgumentException("一次上报的玩家过多");
+        var api = invitation();
+        if (api.isEmpty()) return Map.of("accepted", 0);
+        int accepted = 0;
+        for (var entry : players.entrySet()) {
+            if (!(entry.getValue() instanceof Number total) || total.longValue() < 0) continue;
+            try {
+                var role = role(uuid(String.valueOf(entry.getKey()))).filter(WebsiteRoles.RoleLogin::primary);
+                if (role.isEmpty()) continue;
+                api.get().reportOnline(role.get().owner(), instance, total.longValue());
+                accepted++;
+            } catch (IllegalArgumentException invalid) { /* 单个玩家的数据不对，不影响其他人 */ }
+        }
+        return Map.of("accepted", accepted);
+    }
+    /** 游戏内 /yq 菜单。 */
+    public Map<String, Object> invitePanel(String playerUuid) {
+        var role = role(uuid(playerUuid));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("registered", role.isPresent());
+        if (role.isEmpty()) return out;
+        String owner = role.get().owner();
+        var api = invitation().orElseThrow(() -> new IllegalStateException("邀请功能暂不可用，请稍后再试"));
+        var relations = api.relations(owner);
+        var mine = repository.grantsOf(owner);
+        var states = new java.util.HashMap<String, String>();
+        mine.stream().filter(grant -> GameKits.INVITE.equals(grant.get("type"))).forEach(grant -> states.put(String.valueOf(grant.get("subject")), String.valueOf(grant.get("status"))));
+        int count = counted(relations, mine).size();
+        out.put("primary", role.get().primary());
+        out.put("enabled", access.enabled());
+        out.put("code", api.code(owner));
+        out.put("inviter", api.inviterName(owner));
+        out.put("qualifyHours", api.qualifyMs() / 3_600_000);
+        out.put("qualified", count);
+        out.put("invitees", relations.stream().sorted(java.util.Comparator.comparingLong(InvitationApi.Relation::boundAt).reversed()).limit(36).map(relation -> Map.of(
+                "name", relation.inviteeName(), "boundAt", relation.boundAt(), "qualified", relation.qualified(), "minutes", relation.playMs() / 60_000,
+                "state", relation.legacy() ? LEGACY : states.getOrDefault("each:" + relation.inviteeUserId(), ""))).toList());
+        out.put("milestones", MILESTONES.stream().map(level -> Map.of("level", level.level(), "vault", level.vault(), "points", level.points(),
+                "reached", count >= level.level(), "state", states.getOrDefault("ms:" + level.level(), ""))).toList());
+        out.put("each", INVITE_EACH);
+        return out;
+    }
+    // ---- 投票提醒 ----
+    /** open 是正在进行的投票，用来广播新投票；pending 是这些玩家还没投的。 */
+    public Map<String, Object> polls(List<String> players) {
+        var api = context.service("polls", PollsApi.class);
+        if (api.isEmpty()) return Map.of("open", List.of(), "pending", Map.of());
+        var open = api.get().open();
+        Map<String, Object> pending = new LinkedHashMap<>();
+        if (!open.isEmpty()) for (String player : players.subList(0, Math.min(players.size(), 50))) {
+            var titles = role(uuid(player)).map(role -> api.get().pending(role.owner()).stream().map(PollsApi.OpenPoll::title).toList()).orElse(List.of());
+            if (!titles.isEmpty()) pending.put(player, titles);
+        }
+        return Map.of("open", open.stream().map(poll -> Map.of("id", poll.id(), "title", poll.title())).toList(), "pending", pending);
+    }
     static List<String> keys(String type, String subject, String owner, String mid, List<String> uuids) {
         String prefix = type + ":" + subject + ":";
         var keys = new LinkedHashSet<String>();
@@ -170,6 +272,13 @@ public final class GameRewardService {
             var uuids = roles().roleLogins(done.userId()).stream().filter(role -> !role.locked()).map(role -> compact(role.uuid())).toList();
             if (!repository.taken(keys(GameKits.TRIPLE, done.bvid(), done.userId(), done.mid(), uuids))) out.addAll(uuids);
         }
+        // 刚有好友达标的邀请人：只发给主号
+        invitation().map(api -> api.recentlyQualified(System.currentTimeMillis() - READY_WINDOW)).orElse(List.of()).forEach(owner -> {
+            var logins = roles().roleLogins(owner);
+            var uuids = logins.stream().map(role -> compact(role.uuid())).toList();
+            if (logins.stream().anyMatch(role -> role.primary() && !role.locked()) && !invites(owner, uuids).isEmpty())
+                logins.stream().filter(role -> role.primary() && !role.locked()).forEach(role -> out.add(compact(role.uuid())));
+        });
         // 刚发现登录失效、还没提醒过的也叫一声，游戏服随后调用 sync 会拿到提醒
         triple().map(api -> api.recentlyExpired(System.currentTimeMillis() - READY_WINDOW)).orElse(Map.of()).forEach((owner, at) -> {
             if (noticed.getOrDefault(owner, 0L) < at) roles().roleLogins(owner).stream().filter(role -> !role.locked()).forEach(role -> out.add(compact(role.uuid())));
@@ -273,6 +382,7 @@ public final class GameRewardService {
         return context.service("registration-provision", WebsiteRoles.class).orElseThrow(() -> new IllegalStateException("官网角色服务暂不可用，请稍后再试"));
     }
 
+    private Optional<InvitationApi> invitation() { return context.service("invitation", InvitationApi.class); }
     private Optional<BilibiliTripleApi> triple() { return context.service("bilibili-triple", BilibiliTripleApi.class); }
     private BilibiliTripleApi requireTriple() { return triple().filter(BilibiliTripleApi::enabled).orElseThrow(() -> new IllegalStateException("三连尚未开放")); }
 

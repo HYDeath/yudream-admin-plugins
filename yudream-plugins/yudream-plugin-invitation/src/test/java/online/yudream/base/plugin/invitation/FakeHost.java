@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import online.yudream.base.plugin.accountrisk.api.AccountRiskApi;
 import online.yudream.base.plugin.invitation.bootstrap.InvitationPlugin;
 import online.yudream.base.plugin.registrationprovision.api.WebsiteRoles;
-import online.yudream.base.plugin.rewarddelivery.api.RewardDeliveryApi;
+import online.yudream.base.plugin.invitation.api.InvitationApi;
 import online.yudream.base.plugin.spi.annotation.PluginHttpEndpoint;
 import online.yudream.base.plugin.spi.core.PluginContext;
 import online.yudream.base.plugin.spi.http.PluginHttpRequest;
@@ -24,14 +24,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /** 宿主替身：内存文档库（每次读写都让出线程以放大竞争）、用户、主号名、风控与奖励服务。 */
 final class FakeHost {
     private static final ObjectMapper JSON = new ObjectMapper();
     final Map<String, String> risk = new ConcurrentHashMap<>();
-    final List<RewardDeliveryApi.RewardEvent> rewards = new CopyOnWriteArrayList<>();
-    volatile boolean rewardFails;
+    /** 入驻时间；没有的视为还没开通。 */
+    final Map<String, Long> joined = new ConcurrentHashMap<>();
     private final Map<String, PluginUserProfile> users = new ConcurrentHashMap<>();
     private final Map<String, String> primaries = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Map<String, Object>>> data = new ConcurrentHashMap<>();
@@ -55,7 +54,7 @@ final class FakeHost {
     void legacy(String inviter, String invitee, long createdAt, String status) {
         String id = inviter + ":" + invitee;
         table("invitation_relations").put(id, new LinkedHashMap<>(Map.of("id", id, "inviterUserId", inviter, "inviteeUserId", invitee,
-                "status", status, "playMs", 0L, "createdAt", createdAt)));
+                "status", status, "playMs", 0L, "createdAt", createdAt, "source", "legacy")));
     }
 
     /** 把一份文档里所有时间字段往前拨，相当于过去了 millis。 */
@@ -107,37 +106,34 @@ final class FakeHost {
         });
         var roles = proxy(WebsiteRoles.class, (p, m, a) -> {
             if (m.getName().equals("primaryName")) return primaries.getOrDefault(String.valueOf(a[0]), "");
+            if (m.getName().equals("joinedAt")) return joined.getOrDefault(String.valueOf(a[0]), 0L);
             throw new UnsupportedOperationException(m.getName());
         });
         var riskApi = proxy(AccountRiskApi.class, (p, m, a) ->
                 new AccountRiskApi.Decision(String.valueOf(a[0]), risk.getOrDefault(String.valueOf(a[0]), "OK"), 0, List.of(), 0));
-        RewardDeliveryApi rewardApi = event -> {
-            if (rewardFails) throw new IllegalStateException("奖励服务不可用");
-            rewards.add(event); // 故意不去重：邀请插件自身就不能重复提交
-            return Map.of();
-        };
         var controllers = new ArrayList<Object>();
+        var api = new InvitationApi[1];
         var context = proxy(PluginContext.class, (p, m, a) -> switch (m.getName()) {
             case "documents" -> store;
             case "framework" -> framework;
             case "dependencyAvailable" -> true;
             case "registerHttpController" -> { controllers.add(a[0]); yield null; }
-            case "exposeService" -> null;
-            case "service" -> a[1] == WebsiteRoles.class ? Optional.of(roles) : a[1] == AccountRiskApi.class ? Optional.of(riskApi)
-                    : a[1] == RewardDeliveryApi.class ? Optional.of(rewardApi) : Optional.empty();
+            case "exposeService" -> { api[0] = (InvitationApi) a[1]; yield null; }
+            case "service" -> a[1] == WebsiteRoles.class ? Optional.of(roles) : a[1] == AccountRiskApi.class ? Optional.of(riskApi) : Optional.empty();
             default -> throw new UnsupportedOperationException(m.getName());
         });
         new InvitationPlugin().onEnable(context);
-        return new Site(controllers);
+        return new Site(controllers, api[0]);
     }
 
-    record Site(List<Object> controllers) {
+    record Site(List<Object> controllers, InvitationApi api) {
         Reply get(Integer user, String path) { return call("GET", user, path, Map.of(), null); }
         Reply put(Integer user, String path, String code) { return call("PUT", user, path, Map.of(), Map.of("code", code)); }
         Reply post(Integer user, String path, Object body) { return call("POST", user, path, Map.of(), body); }
         Reply lookup(Integer user, String code) { return call("GET", user, "/me/code-lookup", Map.of("code", List.of(code)), null); }
         Reply bind(Integer user, String code) { return post(user, "/me/inviter", Map.of("code", code)); }
-        Reply report(int user, long playMs) { return post(9, "/admin/report-playtime/" + user, Map.of("playMs", playMs)); }
+        /** 游戏服上报累计在线时长。 */
+        void report(int user, long totalMs) { api.reportOnline(String.valueOf(user), "s1", totalMs); }
 
         Reply lookupFrom(String address, Integer user, String code) {
             return call("GET", user, "/me/code-lookup", Map.of("code", List.of(code)), null, Map.of("x-real-ip", List.of(address)));

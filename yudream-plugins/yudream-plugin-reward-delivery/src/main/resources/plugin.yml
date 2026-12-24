@@ -1,12 +1,14 @@
 name: reward-delivery
 displayName: 奖励发放
-description: 统一处理邀请、注册、三连和活动奖励事件，提供幂等结算、待发审计和三连/新手礼包的游戏内自动发放。
+description: 统一处理邀请、注册、三连和活动奖励事件，提供幂等结算、待发审计和三连、新手、邀请奖励的游戏内自动发放。
 icon: i-ri:gift-line
 main: online.yudream.base.plugin.rewarddelivery.bootstrap.RewardDeliveryPlugin
-version: 0.2.0
+version: 0.3.0
 menu:
   category: trade
 softdepend:
   - yudream-wallet
   - bilibili-triple
   - registration-provision
+  - invitation
+  - polls

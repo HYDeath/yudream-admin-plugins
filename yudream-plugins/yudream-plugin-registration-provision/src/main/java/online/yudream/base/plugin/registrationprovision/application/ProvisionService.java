@@ -388,6 +388,13 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
     }
 
     @Override
+    public long joinedAt(String owner) {
+        // 退群锁号期间也要能查到，所以只看有没有开通过
+        return repository.find(required(owner)).filter(row -> "PROVISIONED".equals(row.get("status")))
+                .map(row -> number(row.get("startedAt"))).orElse(0L);
+    }
+
+    @Override
     public synchronized void ensureAlt(String owner, String playerName, String gamePassword) {
         owner = required(owner);
         authorizedReview(owner, true);

@@ -2,6 +2,10 @@ package online.yudream.base.plugin.registrationprovision.api;
 
 public interface WebsiteRoles {
     String primaryName(String owner);
+    /** 只读：主号开通（入驻）的时间，毫秒；还没开通或未知时为 0。 */
+    default long joinedAt(String owner) {
+        return 0;
+    }
     void ensureAlt(String owner, String playerName, String gamePassword);
 
     /**

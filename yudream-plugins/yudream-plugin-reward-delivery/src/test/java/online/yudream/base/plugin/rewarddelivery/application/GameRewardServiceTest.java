@@ -2,6 +2,8 @@ package online.yudream.base.plugin.rewarddelivery.application;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import online.yudream.base.plugin.bilibilitriple.api.BilibiliTripleApi;
+import online.yudream.base.plugin.invitation.api.InvitationApi;
+import online.yudream.base.plugin.polls.api.PollsApi;
 import online.yudream.base.plugin.registrationprovision.api.WebsiteRoles;
 import online.yudream.base.plugin.rewarddelivery.infrastructure.GameRewardRepository;
 import online.yudream.base.plugin.rewarddelivery.interfaces.GameRewardController;
@@ -23,6 +25,7 @@ import java.util.concurrent.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 同一份奖励只能成功一次：重复点击、两个服同时请求、断线重来、旧记录已领过。 */
+@SuppressWarnings("unchecked")
 class GameRewardServiceTest {
     static final String TOKEN = "test-token-test-token-test-token-0001", MAIN = "a".repeat(32), ALT = "b".repeat(32), OTHER = "c".repeat(32);
     static final String S1 = UUID.randomUUID().toString(), S2 = UUID.randomUUID().toString();
@@ -55,6 +58,31 @@ class GameRewardServiceTest {
         }
     }
 
+    final List<InvitationApi.Relation> relations = new CopyOnWriteArrayList<>(); final List<String> reported = new CopyOnWriteArrayList<>(), qualifiedNow = new CopyOnWriteArrayList<>();
+    final InvitationApi invitation = new InvitationApi() {
+        public void reportOnline(String invitee, String source, long total) { if (total == 13) throw new IllegalArgumentException("x"); reported.add(invitee + "@" + source.substring(0, 2) + "=" + total); }
+        public Map<String, Object> summary(String userId) { return Map.of(); }
+        public List<Relation> relations(String userId) { return relations.stream().filter(row -> row.inviterUserId().equals(userId)).toList(); }
+        public List<String> recentlyQualified(long since) { return List.copyOf(qualifiedNow); }
+        public String code(String userId) { return "code" + userId; }
+        public String inviterName(String userId) { return "43".equals(userId) ? "Main" : ""; }
+        public long qualifyMs() { return 86_400_000L; }
+    };
+    boolean pollsOn = true; final Map<String, List<PollsApi.OpenPoll>> unvoted = new ConcurrentHashMap<>(); final List<PollsApi.OpenPoll> openPolls = new CopyOnWriteArrayList<>();
+    final PollsApi polls = new PollsApi() {
+        public List<OpenPoll> open() { return openPolls; }
+        public List<OpenPoll> pending(String userId) { return unvoted.getOrDefault(userId, List.of()); }
+    };
+    void friend(String inviter, int invitee, boolean qualified, boolean legacy) {
+        relations.add(new InvitationApi.Relation(inviter, String.valueOf(invitee), "F" + invitee, qualified ? "QUALIFIED" : "PENDING", qualified ? 86_400_000L : 3_600_000L, 1000L + invitee, 0, legacy));
+    }
+    static List<Object> subjects(List<Map<String, Object>> grants) { return grants.stream().map(grant -> grant.get("subject")).toList(); }
+    static Object vault(Map<String, Object> grant) { return ((Map<?, ?>) grant.get("kit")).get("vault_amount"); }
+    void legacyInvite(String id, String owner, String uuid, String subject) {
+        store.save("game_grants", id, new LinkedHashMap<>(Map.of("status", "LEGACY", "type", "invite", "subject", subject, "owner", owner,
+                "keys", owner.isEmpty() ? List.of("invite:" + subject + ":p:" + uuid) : List.of("invite:" + subject + ":o:" + owner), "revision", 0L)));
+    }
+
     @SuppressWarnings("unchecked") static <T> T proxy(Class<T> type, java.lang.reflect.InvocationHandler handler) { return (T) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, handler); }
 
     @BeforeEach void setup() throws Exception {
@@ -78,7 +106,8 @@ class GameRewardServiceTest {
         };
         PluginContext context = proxy(PluginContext.class, (p, m, a) -> {
             if (!m.getName().equals("service")) throw new UnsupportedOperationException(m.getName());
-            return a[1] == WebsiteRoles.class ? Optional.of(website) : a[1] == BilibiliTripleApi.class ? Optional.of(triple) : Optional.empty();
+            return a[1] == WebsiteRoles.class ? Optional.of(website) : a[1] == BilibiliTripleApi.class ? Optional.of(triple)
+                    : a[1] == InvitationApi.class ? Optional.of(invitation) : a[1] == PollsApi.class && pollsOn ? Optional.of(polls) : Optional.empty();
         });
         enable(true);
         access = new BridgeAccess(dir.resolve("reward-delivery.properties"));
@@ -248,6 +277,84 @@ class GameRewardServiceTest {
         kits.save(Map.of("kit_key", "triple", "vault_amount", 5));
         assertEquals(1, sync(ALT, S1).size(), "条件恢复后照常补发");
         assertFalse(new BridgeAccess(dir.resolve("missing")).enabled());
+    }
+
+    @Test void inviterIsPaidOncePerQualifiedFriendOnTheMainRoleOnly() {
+        friend("42", 101, true, false); friend("42", 102, false, false);
+        assertTrue(sync(ALT, S1).isEmpty(), "小号进服不发，留给主号");
+        var grants = sync(MAIN, S1);
+        assertEquals(List.of("each:101"), subjects(grants));
+        assertEquals(1000, vault(grants.getFirst())); assertEquals(List.of("vault"), grants.getFirst().get("steps"));
+        assertEquals("邀请 F101", ((Map<?, ?>) grants.getFirst().get("kit")).get("title"));
+        assertEquals("DELIVERED", report(grants.getFirst(), S1, List.of("vault"), "DELIVERED"));
+        assertTrue(sync(MAIN, S1).isEmpty()); assertTrue(sync(MAIN, S2).isEmpty(), "换一台服也不再发");
+        assertTrue(sync(OTHER, S1).isEmpty());
+    }
+    @Test void milestonesFollowTheOldAmounts() {
+        for (int i = 1; i <= 10; i++) friend("42", 100 + i, true, false);
+        var grants = sync(MAIN, S1);
+        assertEquals(13, grants.size());
+        assertEquals(List.of("ms:3", "ms:5", "ms:10"), subjects(grants).subList(10, 13));
+        assertEquals(List.of(1000, 5000, 10000), grants.subList(10, 13).stream().map(GameRewardServiceTest::vault).toList());
+        assertEquals(List.of("vault", "cmd:0"), grants.getLast().get("steps"));
+        assertEquals(List.of(Map.of("command", "points give {player} 100", "note", "100 星枢玉")), ((Map<?, ?>) grants.getLast().get("kit")).get("commands"));
+        grants.forEach(grant -> report(grant, S1, GameKits.steps((Map<String, Object>) grant.get("kit")), "DELIVERED"));
+        assertTrue(sync(MAIN, S1).isEmpty());
+        friend("42", 111, true, false); assertEquals(List.of("each:111"), subjects(sync(MAIN, S1)));
+    }
+    @Test void oldSiteInvitesCountTowardsMilestonesButAreNeverPaidAgain() {
+        // 旧站：三位好友都发过，其中一位在新站没对上账号；满 3 人的里程碑也领过
+        friend("42", 101, true, true); friend("42", 102, true, true);
+        legacyInvite("l1", "42", MAIN, "each:101"); legacyInvite("l2", "42", MAIN, "each:102"); legacyInvite("l3", "42", MAIN, "each:name:gone"); legacyInvite("l4", "42", MAIN, "ms:3");
+        assertTrue(sync(MAIN, S1).isEmpty());
+        assertEquals(3, service.invitePanel(MAIN).get("qualified"));
+        friend("42", 103, true, false); friend("42", 104, true, false);
+        assertEquals(List.of("each:103", "each:104", "ms:5"), subjects(sync(MAIN, S1)));
+    }
+    @Test void anOldRecordWithoutAnAccountStillBlocksByGameRole() {
+        for (int i = 1; i <= 3; i++) friend("42", 100 + i, true, true);
+        legacyInvite("l9", "", MAIN, "ms:3");
+        assertTrue(sync(MAIN, S1).isEmpty());
+    }
+    @Test void concurrentRequestsOpenOneInviteReward() throws Exception {
+        friend("42", 101, true, false);
+        var claims = ConcurrentHashMap.<Object>newKeySet();
+        try (var pool = Executors.newFixedThreadPool(16)) {
+            var jobs = new ArrayList<Callable<Void>>();
+            for (int i = 0; i < 48; i++) jobs.add(() -> { sync(MAIN, S1).forEach(grant -> claims.add(grant.get("claim"))); return null; });
+            for (var job : pool.invokeAll(jobs)) job.get();
+        }
+        assertEquals(1, claims.size());
+    }
+    @Test void inviterOnlineIsCalledWhenAFriendQualifies() {
+        friend("42", 101, true, false); qualifiedNow.add("42"); qualifiedNow.add("43");
+        assertEquals(List.of(MAIN), service.ready(), "只叫主号，没有东西可发的不叫");
+        sync(MAIN, S1); assertTrue(service.ready().isEmpty());
+    }
+    @Test void playtimeIsForwardedForMainRolesOnly() {
+        Map<String, Object> players = new LinkedHashMap<>(Map.of(MAIN, 5L, ALT, 6L, "f".repeat(32), 7L, OTHER, 13L)); players.put("bad", 1L); players.put("a", "x");
+        assertEquals(1, service.playtime(S1, players).get("accepted"));
+        assertEquals(List.of("42@" + S1.substring(0, 2) + "=5"), reported);
+        assertThrows(IllegalArgumentException.class, () -> service.playtime("x", Map.of()));
+    }
+    @Test void invitePanelShowsProgress() {
+        friend("42", 101, true, false); friend("42", 102, false, false); friend("42", 103, true, true);
+        sync(MAIN, S1);
+        var panel = service.invitePanel(ALT);
+        assertEquals(false, panel.get("primary")); assertEquals("code42", panel.get("code")); assertEquals(24L, panel.get("qualifyHours")); assertEquals(2, panel.get("qualified"));
+        var friends = (List<Map<String, Object>>) panel.get("invitees");
+        assertEquals(List.of("F103", "F102", "F101"), friends.stream().map(row -> row.get("name")).toList());
+        assertEquals(List.of("LEGACY", "", "OPEN"), friends.stream().map(row -> row.get("state")).toList());
+        assertEquals(60L, friends.get(1).get("minutes"));
+        assertEquals("Main", service.invitePanel(OTHER).get("inviter"));
+        assertEquals(Map.of("registered", false), service.invitePanel("f".repeat(32)));
+    }
+    @Test void pollReminderListsOnlyWhatThePlayerHasNotVoted() {
+        assertEquals(Map.of("open", List.of(), "pending", Map.of()), service.polls(List.of(MAIN)));
+        var poll = new PollsApi.OpenPoll("p1", "玩什么", 0, 0); openPolls.add(poll); unvoted.put("42", List.of(poll));
+        assertEquals(Map.of("open", List.of(Map.of("id", "p1", "title", "玩什么")), "pending", Map.of(MAIN, List.of("玩什么"))), service.polls(List.of(MAIN, OTHER, "f".repeat(32))));
+        assertEquals(Map.of(), service.polls(List.of()).get("pending"));
+        pollsOn = false; assertEquals(List.of(), service.polls(List.of(MAIN)).get("open"));
     }
 
     @Test void readyListsOnlyUnpaidPlayers() {

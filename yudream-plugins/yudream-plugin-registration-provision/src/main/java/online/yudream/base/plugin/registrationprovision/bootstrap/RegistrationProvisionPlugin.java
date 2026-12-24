@@ -19,7 +19,7 @@ import online.yudream.base.plugin.spi.core.YuDreamPlugin;
 })
 public final class RegistrationProvisionPlugin implements YuDreamPlugin {
     public static final String CODE = "registration-provision";
-    public static final String VERSION = "0.3.24";
+    public static final String VERSION = "0.3.25";
     public static final String USE_PERMISSION = "plugin:registration-provision:use";
     public static final String MANAGE_PERMISSION = "plugin:registration-provision:manage";
 

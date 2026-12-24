@@ -10,7 +10,7 @@ import java.util.Map;
 
 /** 礼包内容：尘枢珠、控制台指令、物品。字段名与旧官网和游戏内礼包编辑器一致。 */
 public final class GameKits {
-    public static final String NEWBIE = "newbie", TRIPLE = "triple";
+    public static final String NEWBIE = "newbie", TRIPLE = "triple", INVITE = "invite";
     private static final Map<String, String> TITLES = Map.of(NEWBIE, "新手礼包", TRIPLE, "三连礼包");
     private final GameRewardRepository repository;
 
@@ -72,6 +72,11 @@ public final class GameKits {
         return view(key);
     }
 
+    /** 邀请奖励的内容固定，不走礼包编辑器。 */
+    static Map<String, Object> invite(String title, int vault, int points) {
+        return Map.of("kit_key", INVITE, "title", title, "vault_amount", vault, "items", List.of(),
+                "commands", points > 0 ? List.of(Map.of("command", "points give {player} " + points, "note", points + " 星枢玉")) : List.of());
+    }
     static List<?> list(Object value) { return value instanceof List<?> list ? list : List.of(); }
     static long number(Object value) { return value instanceof Number number ? number.longValue() : 0; }
     private static String text(Object value) { return value == null ? "" : String.valueOf(value).trim(); }

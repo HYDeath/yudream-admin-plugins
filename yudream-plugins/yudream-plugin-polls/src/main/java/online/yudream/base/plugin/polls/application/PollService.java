@@ -28,7 +28,7 @@ import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
  * 主记录的 version 乐观锁（计数缓存必须基于最新版本落库）。多实例部署时票根仍不会重复，
  * 计数缓存可能短暂落后，读取时以票根重算的值为准。</p>
  */
-public final class PollService {
+public final class PollService implements online.yudream.base.plugin.polls.api.PollsApi {
     private final PollRepository polls;
     private final BallotRepository ballots;
     private final SettingsService settings;
@@ -124,6 +124,24 @@ public final class PollService {
         result.put("eligible", true);
         result.put("reason", "");
         return result;
+    }
+
+    // === 游戏内提醒 ===
+
+    @Override
+    public List<OpenPoll> open() {
+        if (!settings.enabled()) return List.of();
+        long now = System.currentTimeMillis();
+        return polls.listAll().stream().filter(poll -> poll.acceptingVotes(now))
+                .sorted(Comparator.comparingLong(Poll::createdAt).reversed())
+                .map(poll -> new OpenPoll(poll.id(), poll.title(), poll.startAt(), poll.endAt())).toList();
+    }
+
+    @Override
+    public List<OpenPoll> pending(String userId) {
+        if (userId == null || userId.isBlank()) return List.of();
+        return open().stream().filter(poll -> ballots.findByVoter(poll.id(), userId).isEmpty()
+                && eligibilityDecision(poll.id(), userId).eligible()).toList();
     }
 
     // === 提交投票 ===

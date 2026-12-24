@@ -35,6 +35,16 @@ public final class GameRewardController {
     @PluginHttpEndpoint(method = "POST", path = "/bridge/ready", wrapResult = false)
     public PluginHttpResponse ready(PluginHttpRequest request) { return bridge(request, body -> Map.of("players", service.ready())); }
 
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/playtime", wrapResult = false)
+    public PluginHttpResponse playtime(PluginHttpRequest request) {
+        return bridge(request, body -> service.playtime(text(body, "instance"), body.get("players") instanceof Map<?, ?> players ? players : Map.of()));
+    }
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/invite", wrapResult = false)
+    public PluginHttpResponse invite(PluginHttpRequest request) { return bridge(request, body -> service.invitePanel(text(body, "uuid"))); }
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/polls", wrapResult = false)
+    public PluginHttpResponse polls(PluginHttpRequest request) {
+        return bridge(request, body -> service.polls(body.get("players") instanceof List<?> players ? players.stream().map(String::valueOf).toList() : List.of()));
+    }
     @PluginHttpEndpoint(method = "POST", path = "/bridge/menu", wrapResult = false)
     public PluginHttpResponse menu(PluginHttpRequest request) { return bridge(request, body -> service.menu(text(body, "uuid"))); }
 

@@ -4,11 +4,9 @@ import online.yudream.base.plugin.accountrisk.api.AccountRiskApi;
 import online.yudream.base.plugin.invitation.api.InvitationApi;
 import online.yudream.base.plugin.invitation.infrastructure.InvitationRepository;
 import online.yudream.base.plugin.registrationprovision.api.WebsiteRoles;
-import online.yudream.base.plugin.rewarddelivery.api.RewardDeliveryApi;
 import online.yudream.base.plugin.spi.core.PluginContext;
 import online.yudream.base.plugin.spi.system.user.PluginUserProfile;
 
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -26,6 +24,8 @@ public final class InvitationService implements InvitationApi {
     /** 冷却期与旧码保留期相等：下次能改时上一个旧码正好释放，每人同时最多占用两个码。 */
     static final long CHANGE_COOLDOWN = Duration.ofDays(30).toMillis();
     static final long OLD_CODE_GRACE = CHANGE_COOLDOWN;
+    /** 入驻超过这个时间就不能再补填邀请码，沿用旧官网的规则。 */
+    static final long BIND_WINDOW = Duration.ofDays(3).toMillis();
     private static final int LIST_PAGE = 20;
     private static final String QUALIFIED = "QUALIFIED";
 
@@ -40,6 +40,8 @@ public final class InvitationService implements InvitationApi {
     private final InvitationRepository repository;
     private final AttemptLimiter userAttempts = new AttemptLimiter(10);
     private final AttemptLimiter addressAttempts = new AttemptLimiter(30);
+    /** 邀请人 -> 最近一次有好友达标的时间。 */
+    private final Map<String, Long> fresh = new java.util.concurrent.ConcurrentHashMap<>();
 
     public InvitationService(PluginContext context, InvitationRepository repository) {
         this.context = context;
@@ -70,6 +72,8 @@ public final class InvitationService implements InvitationApi {
         }
         out.put("cooldownDays", Duration.ofMillis(CHANGE_COOLDOWN).toDays());
         out.put("qualifyHours", Duration.ofMillis(QUALIFY_MS).toHours());
+        out.put("canBind", !late(owner));
+        out.put("bindDays", Duration.ofMillis(BIND_WINDOW).toDays());
         effectiveRelation(owner).ifPresent(row -> out.put("inviter",
                 Map.of("name", displayName(String.valueOf(row.get("inviterUserId"))), "boundAt", num(row.get("createdAt")))));
 
@@ -183,6 +187,7 @@ public final class InvitationService implements InvitationApi {
                 if (inviter.equals(locked.get().get("inviterUserId"))) return result;
                 throw new InvitationException(409, "你已经绑定过邀请人，不能更改");
             }
+            if (late(invitee)) throw new InvitationException(409, "入驻已超过 " + Duration.ofMillis(BIND_WINDOW).toDays() + " 天，不能再补填邀请码");
             if (invitedUnder(invitee, inviter))
                 throw new InvitationException(409, "对方是由你邀请来的，不能互相邀请");
             context.service("account-risk", AccountRiskApi.class)
@@ -225,12 +230,18 @@ public final class InvitationService implements InvitationApi {
         return false;
     }
 
+    /** 还没开通游戏账号的（正在注册）不算超时。 */
+    private boolean late(String userId) {
+        long joined = roles().joinedAt(userId);
+        return joined > 0 && System.currentTimeMillis() - joined > BIND_WINDOW;
+    }
+
     private void limit(String user, String address) {
         if (!userAttempts.allow(user) || !address.isBlank() && !addressAttempts.allow(address))
             throw new InvitationException(429, "操作太频繁，请 1 分钟后再试");
     }
 
-    // ---- 关系、达标与奖励 ----
+    // ---- 关系与达标 ----
 
     /** 旧数据里同一被邀请人可能有多条：已达标（已发奖）的优先，其次最早的一条生效。 */
     private static final Comparator<Map<String, Object>> EFFECTIVE_FIRST =
@@ -243,41 +254,52 @@ public final class InvitationService implements InvitationApi {
     }
 
     @Override
-    public void reportPlaytime(String inviteeUserId, long playMs) {
+    public void reportOnline(String inviteeUserId, String source, long totalMs) {
         String invitee = id(inviteeUserId);
+        if (source == null || !source.matches("[A-Za-z0-9:_-]{1,100}") || totalMs < 0) throw new InvitationException(400, "在线时长数据无效");
+        // 绝大多数玩家没有待达标的关系，先不加锁看一眼
+        if (effectiveRelation(invitee).filter(row -> !qualified(row)).isEmpty()) return;
         synchronized (LOCK) {
-            var found = effectiveRelation(invitee);
+            var found = effectiveRelation(invitee).filter(row -> !qualified(row));
             if (found.isEmpty()) return;
             Map<String, Object> relation = new LinkedHashMap<>(found.get());
-            long total = Math.max(num(relation.get("playMs")), Math.max(0, playMs));
-            relation.put("playMs", total);
-            if (!qualified(relation) && total >= QUALIFY_MS) {
+            Map<String, Object> marks = new LinkedHashMap<>();
+            if (relation.get("marks") instanceof Map<?, ?> saved) saved.forEach((key, value) -> marks.put(String.valueOf(key), value));
+            Object before = marks.put(source, totalMs);
+            // 第一次上报只记起点，填码之前玩的不算；统计被清零时重新记起点
+            long gained = before == null ? 0 : Math.max(0, totalMs - num(before));
+            if (before != null && gained == 0 && num(before) == totalMs) return;
+            relation.put("marks", marks);
+            relation.put("playMs", num(relation.get("playMs")) + gained);
+            if (num(relation.get("playMs")) >= QUALIFY_MS) {
                 relation.put("status", QUALIFIED);
                 relation.put("qualifiedAt", System.currentTimeMillis());
-                relation.put("rewardPending", true);
             }
-            // 先记录达标再发奖；发奖失败时保留 rewardPending，下次上报补发。事件编号固定，重复提交由奖励插件去重。
             repository.saveRelation(relation);
-            if (Boolean.TRUE.equals(relation.get("rewardPending")) && submitReward(relation)) {
-                relation.put("rewardPending", false);
-                repository.saveRelation(relation);
-            }
+            if (qualified(relation)) fresh.put(String.valueOf(relation.get("inviterUserId")), System.currentTimeMillis());
         }
     }
 
-    private boolean submitReward(Map<String, Object> relation) {
-        String invitee = String.valueOf(relation.get("inviteeUserId"));
-        try {
-            var rewards = context.service("reward-delivery", RewardDeliveryApi.class);
-            if (rewards.isEmpty()) return false;
-            rewards.get().submit(new RewardDeliveryApi.RewardEvent("invite:each:" + invitee, "invitation",
-                    String.valueOf(relation.get("inviterUserId")), "CNY", BigDecimal.valueOf(1000), "invite-each",
-                    Map.of("inviteeUserId", invitee)));
-            return true;
-        } catch (RuntimeException error) {
-            System.getLogger("invitation").log(System.Logger.Level.WARNING, "邀请奖励提交失败，等待下次上报重试: invitee=" + invitee, error);
-            return false;
-        }
+    @Override
+    public List<String> recentlyQualified(long since) {
+        fresh.values().removeIf(at -> at < since);
+        return List.copyOf(fresh.keySet());
+    }
+
+    @Override
+    public long qualifyMs() {
+        return QUALIFY_MS;
+    }
+
+    @Override
+    public String code(String userId) {
+        String owner = id(userId);
+        return active(owner) && !roles().primaryName(owner).isBlank() ? String.valueOf(playerWithCode(owner).get("code")) : "";
+    }
+
+    @Override
+    public String inviterName(String userId) {
+        return effectiveRelation(id(userId)).map(row -> displayName(String.valueOf(row.get("inviterUserId")))).orElse("");
     }
 
     @Override
@@ -290,9 +312,13 @@ public final class InvitationService implements InvitationApi {
 
     @Override
     public List<Relation> relations(String userId) {
-        return repository.relationsByInviter(id(userId)).stream().map(row -> new Relation(
-                String.valueOf(row.get("inviterUserId")), String.valueOf(row.get("inviteeUserId")),
-                String.valueOf(row.getOrDefault("status", "PENDING")), num(row.get("playMs")), num(row.get("qualifiedAt")))).toList();
+        String inviter = id(userId);
+        return repository.relationsByInviter(inviter).stream()
+                // 旧数据里同一被邀请人可能还有别的邀请人，只有生效的那条算数
+                .filter(row -> effectiveRelation(String.valueOf(row.get("inviteeUserId"))).filter(top -> row.get("id").equals(top.get("id"))).isPresent())
+                .map(row -> new Relation(inviter, String.valueOf(row.get("inviteeUserId")), displayName(String.valueOf(row.get("inviteeUserId"))),
+                        String.valueOf(row.getOrDefault("status", "PENDING")), num(row.get("playMs")), num(row.get("createdAt")), num(row.get("qualifiedAt")),
+                        "legacy".equals(row.get("source")))).toList();
     }
 
     /** 只读：列出拥有多个邀请人的被邀请人，供人工核对，不修改数据。 */
