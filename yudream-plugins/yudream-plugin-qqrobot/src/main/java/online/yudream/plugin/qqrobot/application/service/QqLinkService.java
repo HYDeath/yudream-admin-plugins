@@ -318,9 +318,26 @@ public final class QqLinkService {
         return union != null && !union.isBlank() && recognizeAs(identity, nickname, () -> unionOwner(union), "union", sentAt);
     }
 
+    /** 还没认出、或验证码关联后还在等待，并且所在群允许关联、本人没有解除过：值得再认一次。 */
+    public synchronized boolean recognizable(PluginMessagingIdentity identity) {
+        if (identity == null || !"official".equals(identity.protocol()) || !groups.acceptsCode(identity.groupOpenid())
+                || number(member(identity).get("undoneAt")) > 0) return false;
+        return owner(identity).isEmpty() || Boolean.TRUE.equals(member(identity).get("hostPending"));
+    }
+
+    /** 已用验证码关联，但还在「不是我，解除」的等待时间内，群里的指令暂时不能用。 */
+    public synchronized boolean waiting(PluginMessagingIdentity identity) {
+        return identity != null && "official".equals(identity.protocol()) && owner(identity).isPresent()
+                && Boolean.TRUE.equals(member(identity).get("hostPending"));
+    }
+
     /** 由 {@link QqWitness} 证明了 QQ 号的成员：迁移来的老玩家里恰好一个官网账号登记着这个 QQ 时关联，规则同 {@link #recognize}。 */
     public synchronized boolean recognizeQq(PluginMessagingIdentity identity, String nickname, String qq, long sentAt) {
-        return recognizeAs(identity, nickname, () -> legacy.owner(qq), "witness", sentAt);
+        return recognizeAs(identity, nickname, () -> {
+            // 已经用验证码指明了账号时，只要该账号登记的就是这个 QQ 即可，不要求这个 QQ 只有一个账号
+            var chosen = owner(identity).filter(current -> legacy.registered(current, qq));
+            return chosen.isPresent() ? chosen : legacy.owner(qq);
+        }, "witness", sentAt);
     }
 
     /** 已经证明是同一个 QQ，不需要「不是我，解除」的等待时间：立刻写进宿主，群里的指令马上可用。验证码关联过、还在等待的也一并生效。 */

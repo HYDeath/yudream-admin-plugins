@@ -35,6 +35,11 @@ public final class LegacyMembers {
         return rows.size() == 1 ? Optional.of(Long.valueOf(String.valueOf(rows.getFirst().get("owner")))) : Optional.empty();
     }
 
+    /** 这个官网账号登记的是不是这个 QQ 号；同一个 QQ 登记了多个账号时，也能逐个核对。 */
+    boolean registered(Long owner, String qq) {
+        return qq != null && documents.findById(COLLECTION, owner.toString()).filter(row -> qq.equals(String.valueOf(row.get("qq")))).isPresent();
+    }
+
     /** 同步脚本发现解绑时把该行标为待踢；逐个处理，处理失败的留到下一轮。 */
     void drain(Consumer<Long> kick) {
         for (var row : documents.findByField(COLLECTION, "kick", true, 1, 200)) {

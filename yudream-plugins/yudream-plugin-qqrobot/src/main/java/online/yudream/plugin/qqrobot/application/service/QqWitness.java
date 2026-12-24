@@ -19,7 +19,7 @@ import java.util.function.Supplier;
 
 /**
  * 旧机器人旁证：官方机器人只给 member_openid，同群的 NapCat 看得到 QQ 号。服务器上的 onebotd 把群里 @ 官方机器人的消息记成
- * 「时间 QQ号 文字指纹」，写进宿主配置目录，只留最近一分钟，不含原文。
+ * 「时间 QQ号 文字指纹」，写进宿主配置目录，只留最近一分钟，不含原文。直接发的指令也记，触发词由 {@link #share} 给它。
  *
  * <p>两边时间相差不超过 1 秒、文字相同，并且前后 10 秒内只有一个 QQ、一个群成员说过这句话，才认为是同一个人；
  * 只要有第二个人说过同样的话就放弃，宁可认不出，也不认错。</p>
@@ -33,6 +33,8 @@ public final class QqWitness {
     private record Asked(long at, String member, String print) { }
 
     private final Supplier<String> file;
+    private Path triggers;
+    private String shared = "";
     private final Clock clock;
     private final Deque<Asked> asked = new ArrayDeque<>();
 
@@ -44,6 +46,22 @@ public final class QqWitness {
                 return "";
             }
         }, clock);
+        triggers = path.resolveSibling("qq-triggers.txt");
+    }
+
+    /** 把指令触发词写给旁证程序；内容没变就不写，写不进去也不影响机器人。 */
+    synchronized void share(java.util.Collection<String> words) {
+        String text = words.stream().map(QqWitness::plain).filter(word -> !word.isEmpty()).distinct().sorted()
+                .collect(java.util.stream.Collectors.joining("\n"));
+        if (triggers == null || text.isEmpty() || text.equals(shared)) return;
+        try {
+            Path next = triggers.resolveSibling(triggers.getFileName() + ".tmp");
+            Files.writeString(next, text + "\n");
+            Files.move(next, triggers, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            shared = text;
+        } catch (IOException error) {
+            System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "指令触发词没有写出: {0}", error.getClass().getSimpleName());
+        }
     }
 
     QqWitness(Supplier<String> file, Clock clock) {
@@ -106,16 +124,21 @@ public final class QqWitness {
 
     /** 只留文字和数字再取指纹：两边对 @、表情、空格和标点的写法不同。没有文字时为空，不参与核对。与 onebotd.py 保持一致。 */
     static String fingerprint(String content) {
-        if (content == null) return "";
-        String text = Normalizer.normalize(content, Normalizer.Form.NFKC).replaceAll("<[^<>]{1,300}>", " ");
-        var kept = new StringBuilder();
-        text.codePoints().filter(Character::isLetterOrDigit).forEach(kept::appendCodePoint);
+        String kept = plain(content);
         if (kept.isEmpty()) return "";
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(kept.toString().getBytes(StandardCharsets.UTF_8))).substring(0, 32);
+                    .digest(kept.getBytes(StandardCharsets.UTF_8))).substring(0, 32);
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException(error);
         }
+    }
+
+    private static String plain(String content) {
+        if (content == null) return "";
+        var kept = new StringBuilder();
+        Normalizer.normalize(content, Normalizer.Form.NFKC).replaceAll("<[^<>]{1,300}>", " ")
+                .codePoints().filter(Character::isLetterOrDigit).forEach(kept::appendCodePoint);
+        return kept.toString();
     }
 }

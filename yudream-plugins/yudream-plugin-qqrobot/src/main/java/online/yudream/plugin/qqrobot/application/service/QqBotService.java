@@ -54,6 +54,7 @@ public class QqBotService {
     private WebsiteGameBinding websiteBinding;
     private QqLinkService links;
     private QqWitness witness;
+    private volatile long triggersSharedAt;
     private GroupLeaveService leaves;
     private GroupMembershipCheck membership;
     private java.util.function.BiFunction<String, String, List<online.yudream.plugin.qqrobot.bridge.BridgeHub.KickDispatch>> kicker;
@@ -146,6 +147,54 @@ public class QqBotService {
      * 由宿主按 Milky / 官方协议降级。</p>
      */
     public void onEvent(PluginEvent event) {
+        if (!recognizeFirst(event)) process(event);
+    }
+
+    /**
+     * 不 @ 机器人、直接发指令的群友，宿主不会先认人：在单独的线程里等旁证，认出或超时后再照常处理。
+     *
+     * @return true 表示稍后会处理这条消息
+     */
+    private boolean recognizeFirst(PluginEvent event) {
+        if (event == null || witness == null || links == null || !"message_receive".equals(event.type())
+                || !settings.botSettings().enabled()) return false;
+        try {
+            shareTriggers();
+            var member = groupIdentity(event);
+            if (member == null || BotMention.mentioned(event) || !QqLinkService.candidates(event.content()).isEmpty()
+                    || !settings.group(groupIdOf(event)).enabled()
+                    || new CommandMatcher(settings.commandSettings()).match(event.content(), "group") == null
+                    || !links.recognizable(member)) return false;
+        } catch (RuntimeException error) {
+            unrecognizedFailed(error);
+            return false;
+        }
+        Thread.startVirtualThread(() -> {
+            try {
+                onUnrecognized(event);
+            } catch (RuntimeException error) {
+                unrecognizedFailed(error);
+            }
+            process(event);
+        });
+        return true;
+    }
+
+    private static void unrecognizedFailed(RuntimeException error) {
+        System.getLogger("qqrobot").log(System.Logger.Level.WARNING, "群成员认人未完成: {0}", error.getClass().getSimpleName());
+    }
+
+    /** 旁证程序只记 @ 机器人的消息和指令，触发词由这里给它，每分钟最多核对一次。 */
+    private void shareTriggers() {
+        long now = System.currentTimeMillis();
+        if (witness == null || now - triggersSharedAt < 60_000) return;
+        triggersSharedAt = now;
+        witness.share(settings.commandSettings().normalized().commands().stream()
+                .filter(command -> command.enabled() && command.supports("group"))
+                .flatMap(command -> command.triggers().stream()).toList());
+    }
+
+    private void process(PluginEvent event) {
         if (event == null) {
             return;
         }
@@ -216,7 +265,7 @@ public class QqBotService {
         if (member != null && links != null) {
             var linked = links.onGroupMessage(member, nicknameOf(event), content, timeOf(event), BotMention.mentioned(event));
             if (linked.isPresent()) {
-                send(event, new PluginMessageContent(PluginMessageContent.Type.TEXT, linked.get(), null, referrer(event)));
+                replyLinked(event, member, linked.get());
                 return;
             }
         }
@@ -757,8 +806,7 @@ public class QqBotService {
         String how = "union";
         boolean linked = links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), at);
         if (!linked && witness != null) {
-            String number = settings.configuredGroup(groupIdOf(event)).map(group -> group.shownNumber()).orElse("");
-            var qq = witness.await(number, member.identity(), event.content(), at);
+            var qq = witness.await(numberOf(event), member.identity(), event.content(), at);
             how = qq.isPresent() ? "witness" : "none";
             linked = qq.isPresent() && links.recognizeQq(member, nicknameOf(event), qq.get(), at);
         }
@@ -767,6 +815,34 @@ public class QqBotService {
 
     public void attachWitness(QqWitness witness) {
         this.witness = witness;
+        shareTriggers();
+    }
+
+    /** 验证码关联后，旁证也证明是登记的那个 QQ 时马上可用；证明不了的说清楚要等多久。 */
+    private void replyLinked(PluginEvent event, PluginMessagingIdentity member, String text) {
+        if (!links.waiting(member)) {
+            send(event, new PluginMessageContent(PluginMessageContent.Type.TEXT, text, null, referrer(event)));
+            return;
+        }
+        Runnable reply = () -> {
+            boolean proven = false;
+            try {
+                long at = timeOf(event);
+                proven = links.recognize(member, nicknameOf(event), UnionProbeService.unionOf(event), at)
+                        || witness != null && witness.await(numberOf(event), member.identity(), event.content(), at)
+                        .filter(qq -> links.recognizeQq(member, nicknameOf(event), qq, at)).isPresent();
+            } catch (RuntimeException error) {
+                unrecognizedFailed(error);
+            }
+            send(event, new PluginMessageContent(PluginMessageContent.Type.TEXT,
+                    text + (proven ? "\n群里的指令现在就能用。" : "\n背包、查询现在就能用；为防冒用，其他指令 24 小时后可用。"), null, referrer(event)));
+        };
+        if (witness == null) reply.run();
+        else Thread.startVirtualThread(reply);
+    }
+
+    private String numberOf(PluginEvent event) {
+        return settings.configuredGroup(groupIdOf(event)).map(group -> group.shownNumber()).orElse("");
     }
 
     private String unknownPlayer(PluginMessagingIdentity identity) {
