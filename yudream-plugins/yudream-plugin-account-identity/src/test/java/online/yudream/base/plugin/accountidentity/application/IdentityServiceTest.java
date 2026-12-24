@@ -25,6 +25,7 @@ class IdentityServiceTest {
         private boolean casEnabled;
         private boolean failUsedSave;
         private int casCalls;
+        private int saves;
 
         @Override
         public synchronized Map<String, Object> save(String collection, String id, Map<String, Object> document) {
@@ -33,6 +34,7 @@ class IdentityServiceTest {
                 failUsedSave = false;
                 throw new IllegalStateException("simulated claim write failure");
             }
+            saves++;
             Map<String, Object> copy = new LinkedHashMap<>(document);
             copy.put("id", id);
             values.put(collection + ":" + id, copy);
@@ -330,6 +332,74 @@ class IdentityServiceTest {
     void invalidOfficialUuidIsRejected() {
         IdentityService service = service(new Documents());
         assertThrows(IllegalArgumentException.class, () -> service.upsertOfficial("1001", "not-a-uuid", "Notch", "x"));
+    }
+
+    // ---- 正版改名 renameOfficial ----
+
+    @Test
+    void renameOfficialUpdatesLabelAndTimeOfOwnActiveLink() {
+        Documents documents = new Documents();
+        MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
+        IdentityService service = new IdentityService(new IdentityRepository(documents), clock);
+        service.upsertOfficial("1001", OFFICIAL, "OldName", "yudream-skin");
+        var before = documents.only(IdentityRepository.LINKS);
+        clock.advance(Duration.ofSeconds(30));
+
+        service.renameOfficial("1001", "01234567-89AB-CDEF-0123-456789ABCDEF", "NewName");
+
+        var after = documents.only(IdentityRepository.LINKS);
+        assertEquals("NewName", after.get("label"));
+        assertEquals(clock.instant().toEpochMilli(), after.get("updatedAt"));
+        var expected = new LinkedHashMap<>(before);
+        expected.put("label", "NewName");
+        expected.put("updatedAt", after.get("updatedAt"));
+        assertEquals(expected, after, "其余字段不变");
+    }
+
+    @Test
+    void renameOfficialLeavesReleasedRevokedForeignAndMissingLinksAlone() {
+        Documents released = new Documents();
+        IdentityService service = service(released);
+        service.upsertOfficial("1001", OFFICIAL, "OldName", "yudream-skin");
+        service.releaseOfficial("1001", OFFICIAL);
+        assertRenameWritesNothing(released, service, "1001");
+
+        Documents revoked = new Documents();
+        service = service(revoked);
+        var link = service.upsertOfficial("1001", OFFICIAL, "OldName", "yudream-skin");
+        service.adminUnlink(link.id(), "admin", "测试撤销");
+        assertRenameWritesNothing(revoked, service, "1001");
+
+        Documents foreign = new Documents();
+        service = service(foreign);
+        service.upsertOfficial("1001", OFFICIAL, "OldName", "yudream-skin");
+        assertRenameWritesNothing(foreign, service, "2002");
+
+        Documents missing = new Documents();
+        service = service(missing);
+        service.renameOfficial("1001", OFFICIAL, "NewName");
+        assertEquals(0, missing.saves);
+        assertTrue(service.resolveOfficial(OFFICIAL).isEmpty());
+    }
+
+    @Test
+    void renameOfficialWithSameNameDoesNotWrite() {
+        Documents documents = new Documents();
+        IdentityService service = service(documents);
+        service.upsertOfficial("1001", OFFICIAL, "Notch", "yudream-skin");
+        int saves = documents.saves;
+
+        service.renameOfficial("1001", OFFICIAL, "Notch");
+
+        assertEquals(saves, documents.saves);
+    }
+
+    private static void assertRenameWritesNothing(Documents documents, IdentityService service, String userId) {
+        var before = documents.only(IdentityRepository.LINKS);
+        int saves = documents.saves;
+        service.renameOfficial(userId, OFFICIAL, "NewName");
+        assertEquals(saves, documents.saves);
+        assertEquals(before, documents.only(IdentityRepository.LINKS));
     }
 
     private static IdentityService service(Documents documents) {

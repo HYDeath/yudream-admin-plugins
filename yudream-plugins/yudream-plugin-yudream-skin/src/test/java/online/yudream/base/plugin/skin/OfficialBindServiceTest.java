@@ -95,6 +95,7 @@ class OfficialBindServiceTest {
     private Map<String, byte[]> vault;
     private MicrosoftIdentityChain.OfficialProfile launcherProfile;
     private RuntimeException launcherProfileError;
+    private String publicName;
 
     private OfficialBindService service() {
         store = new InMemoryDocuments();
@@ -124,6 +125,11 @@ class OfficialBindServiceTest {
             @Override
             protected MicrosoftIdentityChain chain(String clientId) {
                 return chain;
+            }
+
+            @Override
+            protected Optional<String> publicProfileName(String officialUuid) {
+                return Optional.ofNullable(publicName);
             }
 
             @Override
@@ -508,6 +514,79 @@ class OfficialBindServiceTest {
             release.countDown();
             executor.shutdownNow();
         }
+    }
+
+    // ---- 改名核对（refreshFromPublicProfile 与 refreshLinked）----
+
+    /** 只实现 refreshLinked 的扩展，记录被询问过的 UUID。 */
+    private static online.yudream.base.plugin.skin.api.PluginOfficialProfileSync linkedSync(
+            List<String> asked, Optional<Map<String, Object>> result) {
+        return new online.yudream.base.plugin.skin.api.PluginOfficialProfileSync() {
+            @Override
+            public Optional<String> renameConflict(OfficialProfileChange change) {
+                return Optional.empty();
+            }
+
+            @Override
+            public void apply(OfficialProfileChange change) {
+            }
+
+            @Override
+            public Optional<Map<String, Object>> refreshLinked(String officialUuid) {
+                asked.add(officialUuid);
+                return result;
+            }
+        };
+    }
+
+    @Test
+    void refreshWithoutBindReturnsFirstLinkedResultEvenWhenDisabled() {
+        OfficialBindService service = service();
+        List<String> first = new java.util.ArrayList<>();
+        List<String> second = new java.util.ArrayList<>();
+        List<String> third = new java.util.ArrayList<>();
+        Map<String, Object> linked = Map.of("officialUuid", OFFICIAL_UUID, "name", "NewName", "renamed", true);
+        service.bindProfileSyncs(() -> List.of(linkedSync(first, Optional.empty()),
+                linkedSync(second, Optional.of(linked)),
+                linkedSync(third, Optional.of(Map.of("name", "Other")))));
+
+        // 带连字符的大写 UUID 归一化后再询问
+        assertEquals(linked, service.refreshFromPublicProfile("2536A169-D63D-54B3-B19C-1EE02D1FDFC5"));
+        assertEquals(List.of(OFFICIAL_UUID), first);
+        assertEquals(List.of(OFFICIAL_UUID), second);
+        assertTrue(third.isEmpty());
+    }
+
+    @Test
+    void refreshWithoutLinkedResultKeepsOldErrors() {
+        OfficialBindService service = service();
+        List<String> asked = new java.util.ArrayList<>();
+        service.bindProfileSyncs(() -> List.of(linkedSync(asked, Optional.empty())));
+
+        var disabled = assertThrows(IllegalArgumentException.class,
+                () -> service.refreshFromPublicProfile(OFFICIAL_UUID));
+        assertEquals("正版绑定未开放", disabled.getMessage());
+
+        service.saveSettings(true, "client-123");
+        var unbound = assertThrows(IllegalArgumentException.class,
+                () -> service.refreshFromPublicProfile(OFFICIAL_UUID));
+        assertEquals("该正版角色未绑定站点账号", unbound.getMessage());
+        assertEquals(2, asked.size());
+    }
+
+    @Test
+    void refreshWithActiveBindDoesNotConsultRefreshLinked() {
+        OfficialBindService service = service();
+        bindOAuth(service);
+        List<String> asked = new java.util.ArrayList<>();
+        service.bindProfileSyncs(() -> List.of(linkedSync(asked, Optional.of(Map.of("name", "Linked")))));
+        publicName = "NewName";
+
+        Map<String, Object> body = service.refreshFromPublicProfile(OFFICIAL_UUID);
+
+        assertEquals("NewName", body.get("name"));
+        assertEquals(true, body.get("renamed"));
+        assertTrue(asked.isEmpty());
     }
 
     // ---- 启动器推送通道（launcher-session）----
