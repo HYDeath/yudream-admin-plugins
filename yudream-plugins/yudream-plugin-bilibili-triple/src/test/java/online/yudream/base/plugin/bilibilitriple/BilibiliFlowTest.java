@@ -289,7 +289,8 @@ class BilibiliFlowTest {
     }
     @Test void gameScanUsesTheSameTemporarySession() {
         assertFalse(service.scanActive("42"));
-        String ticket = (String) service.startScan("42").get("ticket"); time.at += 4000;
+        var scan = service.startScan("42"); String ticket = (String) scan.get("ticket"); time.at += 4000;
+        assertEquals(10, scan.get("checkAfterSeconds"), "游戏端按这个时间等过冷却再检测");
         assertEquals("success", service.pollScan("42", ticket).get("status"));
         assertTrue(service.scanActive("42"));
         assertEquals("100001", service.account("42").orElseThrow().mid());

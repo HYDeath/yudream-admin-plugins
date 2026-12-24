@@ -255,7 +255,12 @@ public final class TripleService implements BilibiliTripleApi {
         return uids.ofUser(userId).stream().max(Comparator.comparingLong(UidRegistry.Entry::lastAt)).map(entry -> new Profile(entry.mid(), entry.name(), "", entry.conflict()));
     }
     @Override public boolean scanActive(String userId) { return candidate(userId).isPresent() || bindings.find(userId).isPresent(); }
-    @Override public Map<String,Object> startScan(String userId) { return startQr(userId, true); }
+    /** 扫码和检测共用一个冷却：告诉游戏端扫码开始后要等几秒才能检测。 */
+    @Override public Map<String,Object> startScan(String userId) {
+        var out = new LinkedHashMap<>(startQr(userId, true));
+        out.put("checkAfterSeconds", settings.cooldownSeconds());
+        return out;
+    }
     @Override public Map<String,Object> pollScan(String userId, String ticket) { return pollQr(userId, ticket); }
     @Override public Map<String,Object> verify(String userId) { return check(userId); }
 
