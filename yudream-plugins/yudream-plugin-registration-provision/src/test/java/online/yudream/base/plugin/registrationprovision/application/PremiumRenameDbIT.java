@@ -79,8 +79,16 @@ class PremiumRenameDbIT {
     final PluginSkinService skin = (PluginSkinService) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginSkinService.class}, (p, m, a) -> switch (m.getName()) {
                 case "followOfficialNames" -> followSkins((Map<String, String>) a[0]);
+                case "findProfileByUuid" -> skinRoles().filter(role -> role.uuid().equals(a[0])).findFirst();
+                case "findProfileByName" -> skinRoles().filter(role -> role.name().equalsIgnoreCase((String) a[0])).findFirst();
+                case "isOfficialProfile" -> false;
                 default -> throw new UnsupportedOperationException(m.getName());
             });
+
+    java.util.stream.Stream<online.yudream.base.plugin.skin.api.PluginSkinProfile> skinRoles() {
+        return skins.entrySet().stream().map(e -> new online.yudream.base.plugin.skin.api.PluginSkinProfile(e.getKey(), e.getValue(),
+                List.of(UA, UALT).contains(e.getKey()) ? A : List.of(UB, PB).contains(e.getKey()) ? B : OTHER, null, null, 0L));
+    }
 
     /** 新名是别的角色的就不改；同一批里互相让名可以一次改完。 */
     Set<String> followSkins(Map<String, String> names) {
@@ -112,6 +120,8 @@ class PremiumRenameDbIT {
             });
     final FrameworkServices framework = (FrameworkServices) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{FrameworkServices.class}, (proxy, method, args) -> users);
+    final online.yudream.base.plugin.registrationprovision.api.QqGroupMembership membership =
+            owner -> online.yudream.base.plugin.registrationprovision.api.QqGroupMembership.Status.IN_GROUP;
     final PluginContext context = (PluginContext) Proxy.newProxyInstance(getClass().getClassLoader(),
             new Class<?>[]{PluginContext.class}, (p, m, a) -> switch (m.getName()) {
                 case "service" -> switch ((String) a[0]) {
@@ -120,7 +130,7 @@ class PremiumRenameDbIT {
                     case "account-identity" -> Optional.of(identities);
                     default -> Optional.empty();
                 };
-                case "services" -> List.of();
+                case "services" -> List.of(membership);
                 case "dependencyAvailable" -> true;
                 case "framework" -> framework;
                 default -> throw new UnsupportedOperationException(m.getName());
@@ -149,7 +159,7 @@ class PremiumRenameDbIT {
     }
 
     void clean() throws Exception {
-        exec("DELETE FROM user_profiles WHERE uniqueId IN ('" + String.join("','", UA, UB, UALT, OFF) + "')");
+        exec("DELETE FROM user_profiles WHERE uniqueId IN ('" + String.join("','", UA, UB, UALT, OFF, PA, PB, PALT) + "')");
         for (String table : List.of("website_primary_profiles", "website_alt_profiles")) {
             exec("DELETE FROM " + table + " WHERE owner_id IN ('" + String.join("','", A, B, OTHER) + "')");
         }
@@ -461,5 +471,106 @@ class PremiumRenameDbIT {
         assertEquals("ItRnOld", skins.get(UA));
         assertEquals("ItRnNew", skins.get(OFF));
         assertNotNull(service.gameRoles(A).get(0).notice());
+    }
+
+    /** 改名进服后还没同步就退群停用，旧名随后归了别的正版玩家：回归时按停用时的新名开通，不与别人冲突。 */
+    @Test
+    void lockedBeforeSyncReopensUnderTheNewName() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        premium(A, UALT, PALT, "ItRnAltOld", false);
+        proxyJoin(UA, "ItRnNew");
+        proxyJoin(UALT, "ItRnAltNew");
+        mojang.names.put(PA, "ItRnNew");
+        mojang.names.put(PALT, "ItRnAltNew");
+        service.revokeGameLogin(A, UA);
+        service.revokeGameLogin(A, UALT);
+        premium(B, UB, PB, "ItRnOld", true);
+        skins.put(UB, "ItRnOther");
+        assertEquals(List.of("ItRnAltNew"), profiles.lockedAlts(A).stream().map(YgLoginProfiles.LockedAlt::name).toList());
+
+        service.completePrimary(A, "ItRnOld", "new-pass-1234", "");
+        assertEquals("ItRnNew", login(UA));
+        assertEquals("ItRnNew", mapped(UA));
+        assertEquals("ItRnNew", recordName(A));
+        assertEquals(PA, premiumId(UA));
+        service.ensureAlt(A, "ItRnAltNew", "new-pass-5678");
+        assertEquals("ItRnAltNew", login(UALT));
+        assertEquals("ItRnAltNew", mapped(UALT));
+        assertEquals(PALT, premiumId(UALT));
+        assertEquals("ItRnOld", login(UB));
+        assertEquals(PB, premiumId(UB));
+
+        renames.sweep();
+        assertNamed(UA, PA, "ItRnNew");
+        assertNamed(UALT, PALT, "ItRnAltNew");
+    }
+
+    @Test
+    void unbindingWaitsUntilTheRenameIsSynced() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        proxyJoin(UA, "ItRnNew");
+        mojang.names.put(PA, "ItRnNew");
+        assertThrows(IllegalStateException.class, () -> profiles.releaseOfficial(A, PA));
+        assertEquals(PA, premiumId(UA));
+        renames.healDrifted();
+        assertEquals(YgLoginProfiles.Release.PREMIUM_CLEARED, profiles.releaseOfficial(A, PA));
+        assertEquals(List.of("ItRnNew"), roles(A));
+    }
+
+    /** 两个官方接口都还是旧缓存：不能把代理刚验证过的新名改回去。 */
+    @Test
+    void bothMojangAnswersStaleKeepTheJoinedName() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        proxyJoin(UA, "ItRnNew");
+        renames.healDrifted();
+        assertEquals("ItRnNew", login(UA));
+        assertEquals("ItRnOld", mapped(UA));
+        assertEquals(List.of("ItRnNew"), roles(A));
+        mojang.names.put(PA, "ItRnNew");
+        now[0] += 6 * MINUTE;
+        renames.healDrifted();
+        assertNamed(UA, PA, "ItRnNew");
+    }
+
+    /** 还没进服时由通知触发的主动改名：皮肤站里别人的同名角色还没开通，不能先占掉登录名。 */
+    @Test
+    void refreshDoesNotClaimANameUsedOnTheSkinSite() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        skins.put(OFF, "ItRnNew");
+        mojang.names.put(PA, "ItRnNew");
+        var body = renames.refresh(PA).orElseThrow();
+        assertEquals(false, body.get("renamed"));
+        assertNotNull(body.get("conflict"));
+        assertNamed(UA, PA, "ItRnOld");
+        assertEquals(1, service.renameNotices().size());
+        // 登录名没被占，玩家自己用新名进服不受影响，下一次核对就不再提示
+        assertNull(service.gameRoles(A).getFirst().notice());
+        assertEquals(List.of("ItRnOld"), roles(A));
+    }
+
+    /** 退群停用与改名事务互相等待时，数据库让停用失败重来：必须自动重试，不能让已退群的角色还能进服。 */
+    @Test
+    void lockRetriesAfterDeadlock() throws Exception {
+        premium(A, UA, PA, "ItRnOld", true);
+        premium(B, UB, PB, "ItRnOther", true);
+        db.setAutoCommit(false);
+        try {
+            // 多改几行，让数据库选停用那一方作为牺牲者
+            for (int i = 0; i < 20; i++) exec("UPDATE user_profiles SET hashedPassword='SHA256$x$" + i + "' WHERE uniqueId IN ('" + UA + "','" + UB + "')");
+            var attempts = new java.util.concurrent.atomic.AtomicInteger();
+            var result = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                    profiles.lockGameLogin(null, UA, true, snapshot -> attempts.incrementAndGet()));
+            Thread.sleep(700);
+            q("SELECT player_name FROM website_primary_profiles WHERE profile_uuid='" + UA + "' FOR UPDATE");
+            assertFalse(result.isDone());
+            db.rollback();
+            assertEquals(YgLoginProfiles.Revoke.REVOKED, result.get(10, java.util.concurrent.TimeUnit.SECONDS).result());
+            assertEquals(1, attempts.get());
+        } finally {
+            db.rollback();
+            db.setAutoCommit(true);
+        }
+        assertTrue(mapped(UA).startsWith("!"));
+        assertNull(premiumId(UA));
     }
 }

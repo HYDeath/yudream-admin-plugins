@@ -169,7 +169,7 @@ public final class PremiumRenames {
     private record Result(String name, String officialName, String conflict) {}
 
     private synchronized Result settle(PremiumRole role, boolean force) {
-        String now = currentName(role.premiumId(), role.name())
+        String now = currentName(role)
                 .orElseThrow(() -> new IllegalStateException("官方档案中没有该正版账号"));
         if (!role.drifted() && now.equals(role.name())) {
             align(List.of(role));
@@ -186,7 +186,8 @@ public final class PremiumRenames {
         while (!wanted.isEmpty() && names.size() < MAX_CHAIN) {
             for (var holder : profiles.nameHolders(wanted.poll())) {
                 if (holder.premiumId().isEmpty() || names.containsKey(holder.premiumId())) continue;
-                currentName(holder.premiumId(), holder.name()).ifPresent(name -> {
+                currentName(profiles.premiumRole(holder.premiumId()).orElseGet(() -> new PremiumRole("", holder.uuid(),
+                        holder.premiumId(), holder.name(), holder.name(), false))).ifPresent(name -> {
                     names.put(holder.premiumId(), name);
                     wanted.add(name);
                 });
@@ -194,6 +195,11 @@ public final class PremiumRenames {
         }
         if (names.values().stream().map(name -> name.toLowerCase(Locale.ROOT)).distinct().count() < names.size()) {
             throw new IllegalStateException("官方档案还在更新，同一个名字暂时对应两个账号");
+        }
+        if (!role.drifted() && skinHeldByOther(now, names.keySet())) {
+            notice(role, now, "你的正版名已改为「" + now + "」，但皮肤站里这个名字已是其他玩家的角色，官网暂时仍按「" + role.name()
+                    + "」显示，角色和存档都还在。请联系管理员处理。");
+            return new Result(role.name(), now, "正版新角色名「" + now + "」已被其他玩家的皮肤站角色占用，暂不改名");
         }
         var follow = profiles.followOfficialNames(names);
         for (PremiumRole blocked : follow.blocked()) {
@@ -218,11 +224,25 @@ public final class PremiumRenames {
      * 官方当前名。按 UUID 查到的名字可能是官方的旧缓存，而登录库里的名字刚由代理按正版验证写入：
      * 两者不同时再按名字反查一次，登录库里的名字确实属于这个 UUID 就以它为准，免得改回旧名。
      */
-    private Optional<String> currentName(String premiumId, String loginName) {
-        Optional<String> now = official.nameOf(premiumId);
+    private Optional<String> currentName(PremiumRole role) {
+        String loginName = role.name();
+        Optional<String> now = official.nameOf(role.premiumId());
         if (now.isEmpty() || loginName == null || now.get().equals(loginName) || !loginName.matches("[A-Za-z0-9_]{1,16}")) return now;
         var owner = official.ownersOf(List.of(loginName)).get(loginName.toLowerCase(Locale.ROOT));
-        return owner != null && owner.uuid().equals(premiumId) ? Optional.of(owner.name()) : now;
+        if (owner != null && owner.uuid().equals(role.premiumId())) return Optional.of(owner.name());
+        if (owner == null && role.drifted() && now.get().equals(role.mappedName())) {
+            throw new IllegalStateException("官方档案还没更新到新名字「" + loginName + "」");
+        }
+        return now;
+    }
+
+    /** 主动改名会先占用登录名，皮肤站里别人的同名角色就再也开不了，所以先看一眼；玩家已用新名进服的不受此限。 */
+    private boolean skinHeldByOther(String name, Set<String> premiumIds) {
+        var holder = context.service("yudream-skin", PluginSkinService.class)
+                .orElseThrow(() -> new IllegalStateException("皮肤服务暂不可用")).findProfileByName(name);
+        if (holder.isEmpty()) return false;
+        String uuid = holder.get().uuid().replace("-", "").toLowerCase(Locale.ROOT);
+        return premiumIds.stream().map(profiles::premiumRole).flatMap(Optional::stream).noneMatch(moving -> moving.uuid().equals(uuid));
     }
 
     /** 登录库之外的各处跟上（每处都可重复执行，失败只记日志，下一轮巡检再补）。roles 的名字须已向官方核对过。 */

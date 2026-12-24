@@ -638,7 +638,15 @@ public class YuDreamSkinAppService implements PluginSkinService {
         if (!newName.equals(player.name())) {
             assertReleasable(player);
         }
-        return repository.savePlayer(player.withName(newName));
+        // 与新建角色、正版改名同步共用一把锁再核对一次，避免两个角色同时改成同一个名字
+        synchronized (gameIdSlots) {
+            if (repository.findPlayersByName(newName).stream().anyMatch(existing -> !existing.uuid().equals(player.uuid()))) {
+                throw new IllegalArgumentException("角色名已存在");
+            }
+            SkinPlayer current = repository.findPlayerByUuid(player.uuid()).filter(latest -> latest.name().equals(player.name()))
+                    .orElseThrow(() -> new IllegalStateException("角色名刚刚有变化，请刷新后重试"));
+            return repository.savePlayer(current.withName(newName));
+        }
     }
 
     public SkinPlayer renameOwnPlayer(String playerName, String ownerId, RenamePlayerCmd cmd) {
@@ -1254,6 +1262,9 @@ public class YuDreamSkinAppService implements PluginSkinService {
                 repository.findPlayerByUuid(uuid).filter(player -> !name.equals(player.name()))
                         .ifPresent(player -> moving.put(plainUuid(player.uuid()), name));
             });
+            if (moving.values().stream().map(name -> name.toLowerCase(java.util.Locale.ROOT)).distinct().count() < moving.size()) {
+                throw new IllegalArgumentException("同一批里有重复的正版角色名");
+            }
             // 占用者也在本批改成别的名字，才算让出；它自己改不成时占用仍然成立，所以核对到不再变化为止
             boolean settled;
             do {

@@ -298,6 +298,17 @@ public class YgLoginProfiles {
     private Locked lock(String owner, String profileUuid, boolean includePrimary, java.util.function.Consumer<Snapshot> beforeCommit) {
         String uuid = plain(profileUuid);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("游戏档案 UUID 无效");
+        for (int left = 2; ; left--) {
+            try {
+                return lockOnce(owner, uuid, includePrimary, beforeCommit);
+            } catch (IllegalStateException error) {
+                // 与正版改名等事务互相等待时，数据库会让其中一个失败重来（1213）；退群停用不能因此漏掉。快照按 UUID 保存，可以重复
+                if (left == 0 || !(error.getCause() instanceof SQLException sql) || sql.getErrorCode() != 1213) throw error;
+            }
+        }
+    }
+
+    private Locked lockOnce(String owner, String uuid, boolean includePrimary, java.util.function.Consumer<Snapshot> beforeCommit) {
         try (Connection db = connect()) {
             db.setTransactionIsolation(Connection.TRANSACTION_SERIALIZABLE);
             db.setAutoCommit(false);
@@ -456,7 +467,7 @@ public class YgLoginProfiles {
             db.setAutoCommit(false);
             try {
                 String gameId, premium;
-                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId,p.hashedPassword,p.lastSeen " + OWNED + " WHERE p.lastNickname=? FOR UPDATE")) {
+                try (var q = db.prepareStatement("SELECT p.uniqueId,p.premiumId,p.hashedPassword,p.lastSeen " + OWNED + " WHERE m.player_name=? FOR UPDATE")) {
                     q.setString(1, owner);
                     q.setString(2, owner);
                     q.setString(3, name);
@@ -500,6 +511,15 @@ public class YgLoginProfiles {
         if (mapped.isEmpty() || !mapped.get().owner().equals(owner)) return Release.FOREIGN;
         if (isRevoked(mapped.get().playerName())) return Release.DISABLED; // 小号已解绑停用：已锁定，保持「!」不被正版恢复
         if (!gameId.equals(official)) {
+            try (var q = db.prepareStatement("SELECT lastNickname FROM user_profiles WHERE REPLACE(LOWER(uniqueId),'-','')=? FOR UPDATE")) {
+                q.setString(1, gameId);
+                try (var rows = q.executeQuery()) {
+                    // 清掉 premiumId 后就不再跟随改名：名字还没同步完时先不解除，否则两边名字不同，角色会从官网消失
+                    if (rows.next() && !isInactive(mapped.get().playerName()) && !mapped.get().playerName().equals(rows.getString(1))) {
+                        throw new IllegalStateException("正版改名「" + rows.getString(1) + "」正在同步，请几分钟后再解绑");
+                    }
+                }
+            }
             try (var update = db.prepareStatement("UPDATE user_profiles SET premiumId=NULL WHERE REPLACE(LOWER(uniqueId),'-','')=?")) {
                 update.setString(1, gameId);
                 if (update.executeUpdate() != 1) throw new IllegalStateException("游戏档案已变化，请稍后重试");

@@ -236,12 +236,14 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
      */
     private Map<String, Object> reopenPrimary(String owner, String playerName, String gamePassword, String claimed,
                                               Map<String, Object> existing) {
-        String name = String.valueOf(existing.get("profileName"));
-        if (!name.equals(playerName)) throw new IllegalStateException("游戏登录已停用的主号只能用原游戏 ID「" + name + "」重新开通");
+        String recorded = String.valueOf(existing.get("profileName"));
         String uuid = String.valueOf(existing.get("profileUuid")).replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        var lock = repository.findLock(uuid).orElse(Map.of());
+        String name = lockedName(lock, recorded);
+        if (!name.equals(playerName) && !recorded.equals(playerName))
+            throw new IllegalStateException("游戏登录已停用的主号只能用原游戏 ID「" + name + "」重新开通");
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
         requireBackInGroup(owner);
-        var lock = repository.findLock(uuid).orElse(Map.of());
         String premium = String.valueOf(lock.getOrDefault("premiumId", ""));
         if (!claimed.isEmpty() && !claimed.equals(premium)) throw new IllegalStateException("正版身份与停用前不一致，请联系管理员");
         var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
@@ -250,6 +252,7 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
                 String.valueOf(lock.getOrDefault("skinId", "")));
         var record = new LinkedHashMap<>(existing);
         record.put("gameLoginReady", true);
+        record.put("profileName", name);
         record.remove("gameLoginLocked");
         record.remove("lockReason");
         record.remove("lockedAt");
@@ -259,6 +262,15 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         if (!lock.isEmpty()) repository.deleteLock(uuid);
         registerPremium(owner, uuid, name, premium);
         return record;
+    }
+
+    /**
+     * 停用时登录库里的角色名。正版改名后还没同步完就被停用的角色，开通记录和皮肤站仍是旧名，而旧名可能已归别人，
+     * 所以重新开通以停用快照为准。
+     */
+    private static String lockedName(Map<String, Object> lock, String fallback) {
+        String name = String.valueOf(lock.get("name"));
+        return name.matches("[A-Za-z0-9_]{3,16}") ? name : fallback;
     }
 
     /** 正版身份已属于其他官网账号时拒绝开通，避免登录库和身份关联各归一人；身份服务查不到时照常开通。 */
@@ -351,6 +363,14 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
         }
     }
 
+    /** 本人已停用小号里登录名是 name 的那个；改名没同步完时皮肤站还是旧名，按皮肤站名字会找不到或找错。 */
+    private java.util.Optional<String> lockedAltNamed(String owner, String name) {
+        var profiles = profiles();
+        if (!profiles.configured()) return java.util.Optional.empty();
+        return profiles.lockedAlts(owner).stream().filter(alt -> name.equalsIgnoreCase(alt.name()))
+                .map(online.yudream.base.plugin.registrationprovision.infrastructure.YgLoginProfiles.LockedAlt::uuid).findFirst();
+    }
+
     private boolean lockedAlt(String owner, String uuid) {
         var profiles = profiles();
         return profiles.configured() && profiles.lockedAlts(owner).stream().anyMatch(alt -> uuid.equalsIgnoreCase(alt.uuid()));
@@ -372,21 +392,23 @@ public final class ProvisionService implements online.yudream.base.plugin.regist
             throw new IllegalArgumentException("游戏名需要 3 到 16 位英文字母、数字或下划线");
         if (playerName.equalsIgnoreCase(primaryName(owner))) throw new IllegalStateException("主号已经开通");
         var skin = context.service("yudream-skin", PluginSkinService.class).orElseThrow();
-        var profile = skin.findProfileByName(playerName).orElseThrow(() -> new IllegalStateException("请先创建官网角色"));
+        var profile = lockedAltNamed(owner, playerName).flatMap(skin::findProfileByUuid).or(() -> skin.findProfileByName(playerName))
+                .orElseThrow(() -> new IllegalStateException("请先创建官网角色"));
         if (!owner.equals(profile.ownerId())) throw new IllegalStateException("请选择本人官网角色");
         String uuid = profile.uuid().replace("-", "").toLowerCase(java.util.Locale.ROOT);
         if (!uuid.matches("[0-9a-f]{32}")) throw new IllegalStateException("角色 UUID 无效");
         var lock = repository.findLock(uuid);
         if (lock.isPresent() || lockedAlt(owner, uuid)) requireBackInGroup(owner);
         synchronized (gameIdLock(owner)) {
-        requireGameIdSlot(owner, uuid, profile.name());
+        String name = lockedName(lock.orElse(Map.of()), profile.name());
+        requireGameIdSlot(owner, uuid, name);
         if (lock.isPresent() && gamePassword != null) {
             // 已停用小号重新开通：恢复停用前的正版 / 皮肤库关联
             String premium = official(skin, uuid) ? uuid : String.valueOf(lock.get().getOrDefault("premiumId", ""));
-            profiles().reopen(owner, uuid, profile.name(), gamePassword, true, premium,
+            profiles().reopen(owner, uuid, name, gamePassword, true, premium,
                     String.valueOf(lock.get().getOrDefault("skinId", "")));
             repository.deleteLock(uuid);
-            registerPremium(owner, uuid, profile.name(), premium);
+            registerPremium(owner, uuid, name, premium);
             return;
         }
         profiles()
