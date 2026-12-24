@@ -51,6 +51,11 @@ public final class PremiumRenames {
     /** 改了名还没进服的角色（官方 UUID → 官方当前名），一天内巡检不再重复查询。 */
     private final Map<String, Seen> waiting = new ConcurrentHashMap<>();
     private final Map<String, Long> touched = new ConcurrentHashMap<>();
+    /** 官方限流时一轮查不完，下一轮从这个官方 UUID 接着查，免得名单后面的人一直轮不到。 */
+    private volatile String sweepFrom = "";
+    /** 巡检两次请求的间隔、被拒绝后的等待；测试改为 0。 */
+    long paceMillis = 2_000L;
+    long backoffMillis = 60_000L;
 
     public PremiumRenames(PluginContext context, ProvisionRepository repository, YgLoginProfiles profiles,
                           OfficialNames official, PrimaryNames primaryNames, Executor background, LongSupplier clock) {
@@ -112,32 +117,46 @@ public final class PremiumRenames {
      */
     public void sweep() {
         if (!profiles.configured()) return;
-        var roles = profiles.premiumRoles().stream().filter(role -> !role.drifted()).toList();
+        var roles = new java.util.ArrayList<>(profiles.premiumRoles().stream().filter(role -> !role.drifted())
+                .sorted(java.util.Comparator.comparing(PremiumRole::premiumId)).toList());
+        String first = sweepFrom;
+        java.util.Collections.rotate(roles, -(int) roles.stream().filter(role -> role.premiumId().compareTo(first) < 0).count());
+        int from = 0;
         int failures = 0;
-        for (int from = 0; from < roles.size() && failures < 3 && !Thread.currentThread().isInterrupted(); from += OfficialNames.BATCH) {
-            var batch = roles.subList(from, Math.min(roles.size(), from + OfficialNames.BATCH));
+        boolean progressed = false;
+        while (from < roles.size() && !Thread.currentThread().isInterrupted()) {
             try {
-                var owners = official.ownersOf(batch.stream().map(PremiumRole::name)
-                        .filter(name -> name.matches("[A-Za-z0-9_]{1,16}")).distinct().toList());
-                var current = batch.stream().filter(role -> new OfficialNames.Owner(role.premiumId(), role.name())
-                        .equals(owners.get(role.name().toLowerCase(Locale.ROOT)))).toList();
-                synchronized (this) {
-                    // 查询官方期间可能已被改名或停用，只对齐到现在仍是这个名字的
-                    var unchanged = Set.copyOf(profiles.premiumRoles());
-                    align(current.stream().filter(unchanged::contains).toList());
-                }
-                current.forEach(role -> waiting.remove(role.premiumId()));
-                batch.stream().filter(role -> !current.contains(role)).filter(this::worthAsking).forEach(role -> {
-                    attempt(role);
-                    pause();
-                });
+                sweepBatch(roles.subList(from, Math.min(roles.size(), from + OfficialNames.BATCH)));
+                from += OfficialNames.BATCH;
                 failures = 0;
+                progressed = true;
+                pause(paceMillis);
             } catch (RuntimeException | LinkageError error) {
-                failures++;
-                warn("正版名巡检有一批没有完成，下一轮再查", error);
+                warn("正版名巡检有一批没有完成，稍后重试", error);
+                if (++failures == 3) break;
+                pause(backoffMillis);
             }
-            pause();
         }
+        // 本轮一开始就过不去的那一批先跳过，不能每轮都卡在它这里
+        int next = from >= roles.size() || progressed ? from : from + OfficialNames.BATCH;
+        sweepFrom = next < roles.size() ? roles.get(next).premiumId() : "";
+    }
+
+    private void sweepBatch(List<PremiumRole> batch) {
+        var owners = official.ownersOf(batch.stream().map(PremiumRole::name)
+                .filter(name -> name.matches("[A-Za-z0-9_]{1,16}")).distinct().toList());
+        var current = batch.stream().filter(role -> new OfficialNames.Owner(role.premiumId(), role.name())
+                .equals(owners.get(role.name().toLowerCase(Locale.ROOT)))).toList();
+        synchronized (this) {
+            // 查询官方期间可能已被改名或停用，只对齐到现在仍是这个名字的
+            var unchanged = Set.copyOf(profiles.premiumRoles());
+            align(current.stream().filter(unchanged::contains).toList());
+        }
+        current.forEach(role -> waiting.remove(role.premiumId()));
+        batch.stream().filter(role -> !current.contains(role)).filter(this::worthAsking).forEach(role -> {
+            pause(paceMillis);
+            attempt(role);
+        });
     }
 
     /** 已知改了名、只是还没进服，而且新名没有被人占着的，一天内不再查。 */
@@ -150,9 +169,9 @@ public final class PremiumRenames {
         return profiles.nameHolders(name).stream().anyMatch(holder -> !holder.uuid().equals(uuid));
     }
 
-    private void pause() {
+    private static void pause(long millis) {
         try {
-            Thread.sleep(300);
+            Thread.sleep(millis);
         } catch (InterruptedException stopping) {
             Thread.currentThread().interrupt();
         }

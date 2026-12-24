@@ -155,6 +155,7 @@ class PremiumRenameDbIT {
         clean();
         service = new ProvisionService(context, repository, new ProvisionSettings(store), name -> false, name -> Optional.empty());
         renames = new PremiumRenames(context, repository, profiles, mojang, service::followPrimaryName, Runnable::run, () -> now[0]);
+        renames.paceMillis = renames.backoffMillis = 0;
         service.attachRenames(renames);
     }
 
@@ -581,7 +582,9 @@ class PremiumRenameDbIT {
                 return mojang.ownersOf(names);
             }
         };
-        new PremiumRenames(context, repository, flaky, unsteady, service::followPrimaryName, Runnable::run, () -> now[0]).sweep();
+        var sweeper = new PremiumRenames(context, repository, flaky, unsteady, service::followPrimaryName, Runnable::run, () -> now[0]);
+        sweeper.paceMillis = sweeper.backoffMillis = 0;
+        sweeper.sweep();
         assertTrue(calls[0] >= 5);
         assertNamed(UA, PA, "ItRnRight");
         assertNamed(UB, PB, "ItRnLeft");
