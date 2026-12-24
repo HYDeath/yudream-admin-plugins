@@ -31,6 +31,7 @@ class GameRewardServiceTest {
     final Store store = new Store();
     final Map<String, WebsiteRoles.RoleLogin> roles = new ConcurrentHashMap<>();
     final List<BilibiliTripleApi.Completion> done = new CopyOnWriteArrayList<>();
+    final List<String> asked = new CopyOnWriteArrayList<>(); final Map<String, Long> expired = new ConcurrentHashMap<>(); boolean known; BilibiliTripleApi.SavedLogin login; String autoState = "";
     GameRewardRepository repository; GameKits kits; BridgeAccess access; GameRewardService service;
 
     /** 与 Mongo 实现一致：数组字段按元素匹配；每次读写让出线程以放大竞争。 */
@@ -69,6 +70,11 @@ class GameRewardServiceTest {
             public List<Completion> completions(String userId) { return done.stream().filter(row -> row.userId().equals(userId)).toList(); }
             public List<Completion> recentCompletions(long since) { return done.stream().filter(row -> row.verifiedAt() >= since).toList(); }
             public List<PromoVideo> promoVideos() { return List.of(new PromoVideo(V1, "一"), new PromoVideo(V2, "二")); }
+            public Optional<Profile> account(String userId) { return known ? Optional.of(new Profile("1001", "甲", "", false)) : Optional.empty(); }
+            public Optional<SavedLogin> savedLogin(String userId) { return Optional.ofNullable(login); }
+            public String autoCheck(String userId, List<String> bvids) { asked.add(userId + bvids); return autoState; }
+            public Map<String, Long> recentlyExpired(long since) { return expired; }
+            public void forgetLogin(String userId) { asked.add("forget " + userId); }
         };
         PluginContext context = proxy(PluginContext.class, (p, m, a) -> {
             if (!m.getName().equals("service")) throw new UnsupportedOperationException(m.getName());
@@ -90,6 +96,33 @@ class GameRewardServiceTest {
     String report(Map<String, Object> grant, String server, List<String> steps, String status) {
         return (String) service.report((String) grant.get("id"), (String) grant.get("claim"), server, steps, status, "").get("status");
     }
+
+    String notice(String uuid) { return (String) service.sync(uuid, S1, "测试服").get("notice"); }
+
+    @Test void joiningChecksOnlyVideosNobodyInThisIdentityHasClaimed() {
+        sync(MAIN, S1); assertEquals(List.of("42[" + V1 + ", " + V2 + "]"), asked); asked.clear();
+        complete("42", "1001", V1); sync(MAIN, S1); assertEquals(List.of("42[" + V1 + ", " + V2 + "]"), asked); asked.clear();
+        sync(MAIN, S1); assertEquals(List.of("42[" + V2 + "]"), asked, "正在发或已发过的视频不再查"); asked.clear();
+        // 旧站导入的记录只有 B 站 UID 对得上，也算领过
+        store.save("game_grants", "legacy:1", new LinkedHashMap<>(Map.of("status", "LEGACY", "owner", "", "keys", List.of("triple:" + V2 + ":b:1001"), "revision", 0L)));
+        login = new BilibiliTripleApi.SavedLogin("1001", "甲", true); sync(MAIN, S1); assertTrue(asked.isEmpty(), "全领过了就不请求 B 站");
+    }
+    @Test void nothingIsCheckedWhileRewardsAreOffOrTheKitIsEmpty() throws Exception {
+        enable(false); sync(MAIN, S1); enable(true); kits.save(Map.of("kit_key", "triple", "vault_amount", 0)); sync(MAIN, S1);
+        assertTrue(asked.isEmpty());
+    }
+    @Test void expiredLoginIsAnnouncedOnceToOnlinePlayersAndAgainLater() {
+        assertEquals("", notice(MAIN));
+        autoState = "rescan"; expired.put("42", System.currentTimeMillis() + 5);
+        assertEquals(Set.of(MAIN, ALT), Set.copyOf(service.ready()));
+        assertTrue(notice(MAIN).contains("/gw bind")); assertEquals("", notice(MAIN), "换服、重连不刷屏");
+        expired.put("42", System.currentTimeMillis() - 1000); assertTrue(service.ready().isEmpty(), "提醒过就不再催");
+    }
+    @Test void onlyFormerBilibiliUsersAreAskedToScanAgain() {
+        autoState = "none"; assertEquals("", notice(MAIN)); known = true; assertTrue(notice(MAIN).contains("重新扫一次码")); assertEquals("", notice(ALT));
+    }
+    @Test void playersAreToldWhenTheSiteCannotCheck() { autoState = "unavailable"; assertTrue(notice(MAIN).contains("恢复后会补发")); assertEquals("", notice(MAIN)); }
+    @Test void unbindingInGameForgetsTheLogin() { service.forget(ALT); assertEquals(List.of("forget 42"), asked); assertThrows(RuntimeException.class, () -> service.forget("f".repeat(32))); }
 
     @Test void eachVideoIsPaidOncePerPerson() {
         complete("42", "1001", V1); complete("42", "1001", V2);

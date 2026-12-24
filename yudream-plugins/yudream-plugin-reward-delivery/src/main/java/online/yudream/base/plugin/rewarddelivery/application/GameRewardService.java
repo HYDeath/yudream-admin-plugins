@@ -31,6 +31,8 @@ public final class GameRewardService {
     private final GameRewardRepository repository;
     private final GameKits kits;
     private final BridgeAccess access;
+    /** 上次提醒玩家扫码的时间，免得换服、重连时反复刷屏；重启后重新算。 */
+    private final Map<String, Long> noticed = new java.util.concurrent.ConcurrentHashMap<>();
 
     public GameRewardService(PluginContext context, GameRewardRepository repository, GameKits kits, BridgeAccess access) {
         this.context = context; this.repository = repository; this.kits = kits; this.access = access;
@@ -46,6 +48,7 @@ public final class GameRewardService {
         String owner = role.get().owner();
         List<String> uuids = uuids(owner, uuid);
         var completions = triple().map(api -> api.completions(owner)).orElse(List.of());
+        String notice = triple().map(api -> autoCheck(api, owner, uuids)).orElse("");
         synchronized (LOCK) {
             var out = new ArrayList<Map<String, Object>>();
             for (var grant : repository.grantsOf(owner)) {
@@ -57,8 +60,30 @@ public final class GameRewardService {
             }
             if (role.get().primary()) open(out, GameKits.NEWBIE, GameKits.NEWBIE, "", owner, uuid, role.get().name(), uuids, instance, server);
             for (var done : completions) open(out, GameKits.TRIPLE, done.bvid(), done.mid(), owner, uuid, role.get().name(), uuids, instance, server);
-            return Map.of("enabled", true, "registered", true, "grants", out);
+            return Map.of("enabled", true, "registered", true, "grants", out, "notice", notice);
         }
+    }
+
+    /** 还有没领的宣传视频时，请三连插件排队自动检测；检测不了就返回给玩家看的原因，不能悄悄不发。 */
+    private String autoCheck(BilibiliTripleApi api, String owner, List<String> uuids) {
+        if (!api.enabled() || GameKits.empty(kits.view(GameKits.TRIPLE))) return "";
+        String mid = api.savedLogin(owner).map(BilibiliTripleApi.SavedLogin::mid).orElse("");
+        var open = api.promoVideos().stream().map(BilibiliTripleApi.PromoVideo::bvid)
+                .filter(bvid -> !repository.taken(keys(GameKits.TRIPLE, bvid, owner, mid, uuids))).toList();
+        if (open.isEmpty()) return "";
+        return switch (api.autoCheck(owner, open)) {
+            case "rescan" -> remind(owner, 10, "你的 B 站登录已失效，三连不能自动检测了。输入 /gw bind 重新扫一次码就能恢复。");
+            case "unavailable" -> remind(owner, 24 * 60, "官网暂时不能自动检测三连，已完成的奖励不会丢，恢复后会补发。");
+            // 旧站的登录没有搬过来：以前核验过 B 站的玩家要重新扫一次
+            case "none" -> api.account(owner).isEmpty() ? "" : remind(owner, 24 * 60, "三连自动检测需要重新扫一次码：输入 /gw bind。扫过以后，新视频会在进服时自动检测并发奖。");
+            default -> "";
+        };
+    }
+    private String remind(String owner, long minutes, String text) {
+        long now = System.currentTimeMillis();
+        boolean[] first = {false};
+        noticed.compute(owner, (key, last) -> { if (last != null && now - last < minutes * 60_000L) return last; first[0] = true; return now; });
+        return first[0] ? text : "";
     }
 
     private void open(List<Map<String, Object>> out, String type, String subject, String mid, String owner, String uuid, String name,
@@ -134,6 +159,10 @@ public final class GameRewardService {
             var uuids = roles().roleLogins(done.userId()).stream().filter(role -> !role.locked()).map(role -> compact(role.uuid())).toList();
             if (!repository.taken(keys(GameKits.TRIPLE, done.bvid(), done.userId(), done.mid(), uuids))) out.addAll(uuids);
         }
+        // 刚发现登录失效、还没提醒过的也叫一声，游戏服随后调用 sync 会拿到提醒
+        triple().map(api -> api.recentlyExpired(System.currentTimeMillis() - READY_WINDOW)).orElse(Map.of()).forEach((owner, at) -> {
+            if (noticed.getOrDefault(owner, 0L) < at) roles().roleLogins(owner).stream().filter(role -> !role.locked()).forEach(role -> out.add(compact(role.uuid())));
+        });
         return List.copyOf(out);
     }
 
@@ -152,13 +181,17 @@ public final class GameRewardService {
         out.put("scanned", role.isPresent() && api.map(service -> service.scanActive(role.get().owner())).orElse(false));
         role.flatMap(found -> api.flatMap(service -> service.account(found.owner())))
                 .ifPresent(account -> out.put("binding", Map.of("bilibili_uid", account.mid(), "bilibili_name", account.name())));
+        out.put("login", role.flatMap(found -> api.flatMap(service -> service.savedLogin(found.owner()))).map(login -> login.usable() ? "saved" : "expired").orElse(""));
         return out;
     }
 
     public Map<String, Object> startScan(String playerUuid) { return requireTriple().startScan(owner(playerUuid)); }
     public Map<String, Object> pollScan(String playerUuid, String ticket) { return requireTriple().pollScan(owner(playerUuid), ticket); }
 
-    /** 用玩家的临时扫码授权核验三连。完成记录由三连插件保存，随后游戏服调用 sync 领取。 */
+    /** 玩家在游戏里解绑：删除官网保存的 B 站登录。 */
+    public Map<String, Object> forget(String playerUuid) { requireTriple().forgetLogin(owner(playerUuid)); return Map.of("forgotten", true); }
+
+    /** 用玩家的扫码授权核验三连。完成记录由三连插件保存，随后游戏服调用 sync 领取。 */
     public Map<String, Object> check(String playerUuid) {
         String owner = owner(playerUuid);
         var api = requireTriple();

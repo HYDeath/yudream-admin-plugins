@@ -4,8 +4,10 @@ import java.util.List;
 
 /** External protocol port; credentials never leave the server. */
 public interface BiliGateway extends AutoCloseable {
-    record Qr(String url, String key, String cookie, long expiresAt) { }
-    record Session(String mid, String name, String sessdata, String biliJct, String buvid3) { }
+    record Qr(String url, String key, String cookie, long expiresAt) { @Override public String toString() { return "Qr[隐藏]"; } }
+    /** 只读检测所需的最少内容。不含 bili_jct：那是代替用户点赞、投币才需要的，检测用不到。 */
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    record Session(String mid, String name, String sessdata, String buvid3) { @Override public String toString() { return "Session[mid=" + mid + "]"; } }
     record Login(String status, String message, Session session, String face) {
         public Login(String status, String message, Session session) { this(status, message, session, ""); }
     }
@@ -26,5 +28,7 @@ public interface BiliGateway extends AutoCloseable {
     default Face face(Session session) { return new Face("", ""); }
     record Face(String name, String face) { }
     List<Video> checkTriples(Session session, List<String> bvids, int coinsRequired);
+    /** 自动检测用：只要结论，有一项没做到就不再查下一项，少打扰 B 站。 */
+    default boolean completed(Session session, String bvid, int coinsRequired) { return checkTriples(session, List.of(bvid), coinsRequired).getFirst().completed(); }
     @Override default void close() { }
 }

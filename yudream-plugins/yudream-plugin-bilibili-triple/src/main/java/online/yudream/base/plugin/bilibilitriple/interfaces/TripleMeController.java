@@ -20,7 +20,7 @@ public final class TripleMeController {
     @PluginHttpEndpoint(method="POST", path="/me/comment/check", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse commentCheck(PluginHttpRequest request) { return HttpSupport.guard(() -> service.checkComment(HttpSupport.user(request))); }
     @PluginHttpEndpoint(method="POST", path="/me/qr/start", permission=BilibiliTriplePlugin.USE_PERMISSION)
-    public PluginHttpResponse start(PluginHttpRequest request) { return HttpSupport.guard(() -> service.startQr(HttpSupport.user(request), Boolean.TRUE.equals(HttpSupport.body(request).get("consent")))); }
+    public PluginHttpResponse start(PluginHttpRequest request) { return HttpSupport.guard(() -> service.startQr(HttpSupport.user(request), Boolean.TRUE.equals(HttpSupport.body(request).get("consent")), Boolean.TRUE.equals(HttpSupport.body(request).get("remember")))); }
     @PluginHttpEndpoint(method="POST", path="/me/qr/poll", permission=BilibiliTriplePlugin.USE_PERMISSION)
     public PluginHttpResponse poll(PluginHttpRequest request) { return HttpSupport.guard(() -> service.pollQr(HttpSupport.user(request), String.valueOf(HttpSupport.body(request).getOrDefault("ticket", "")))); }
     @PluginHttpEndpoint(method="POST", path="/me/binding/confirm", permission=BilibiliTriplePlugin.USE_PERMISSION)

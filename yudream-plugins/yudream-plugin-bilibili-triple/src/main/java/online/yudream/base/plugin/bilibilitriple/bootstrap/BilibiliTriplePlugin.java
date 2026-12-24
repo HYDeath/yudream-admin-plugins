@@ -32,8 +32,12 @@ public final class BilibiliTriplePlugin implements YuDreamPlugin {
         BindingRepository bindings = new BindingRepository(context.documents(), context.secrets(), mapper);
         MediaCache media = new MediaCache(context.documents(), client, clock);
         context.onDispose(media);
+        LoginStore logins = new LoginStore(context.documents(), context.secrets(), mapper, clock);
         TripleService service = new TripleService(context.documents(), settings, client, bindings, new SessionVault(context.secrets(), mapper), clock,
-                new UidRegistry(context.documents()), media);
+                new UidRegistry(context.documents()), media, logins);
+        service.auto().start();
+        context.onDispose(service.auto());
+        if (!logins.keyProblem().isEmpty()) System.getLogger(CODE).log(System.Logger.Level.WARNING, logins.keyProblem());
         var filled = service.backfill();
         System.getLogger(CODE).log(System.Logger.Level.INFO, "B 站 UID 登记：共 {0} 个，本次补录 {1} 个，冲突 {2} 个", filled.get("total"), filled.get("added"), filled.get("conflicts"));
         context.exposeService(BilibiliTripleApi.class, service);

@@ -31,9 +31,11 @@ public final class SettingsService {
                 Map.entry("windowMax", 3), Map.entry("pollIntervalSeconds", 3),
                 Map.entry("upstreamGapMillis", 1200), Map.entry("riskBaseSeconds", 1800),
                 Map.entry("riskMaxSeconds", 21600), Map.entry("sessionMinutes", 30),
-                Map.entry("proofMinutes", 5));
+                Map.entry("proofMinutes", 5), Map.entry("autoCheckEnabled", true),
+                Map.entry("autoCheckHours", 4), Map.entry("autoCheckGapSeconds", 5));
     }
     public boolean enabled() { return (boolean) values.get("enabled"); }
+    public boolean autoCheck() { return enabled() && !bvids().isEmpty() && (boolean) values.get("autoCheckEnabled"); }
     public int coinsRequired() { return number("coinsRequired"); }
     public int cooldownSeconds() { return number("clickCooldownSeconds"); }
     public int windowMax() { return number("windowMax"); }
@@ -52,7 +54,7 @@ public final class SettingsService {
     }
     public static boolean validBvid(String value) { return value != null && value.matches("BV1[0-9A-Za-z]{9}"); }
     private Object normalize(String key, Object value) {
-        if (key.equals("enabled") || key.equals("commentEnabled")) {
+        if (List.of("enabled", "commentEnabled", "autoCheckEnabled").contains(key)) {
             if (!(value instanceof Boolean)) throw new IllegalArgumentException("功能开关必须为布尔值");
             return value;
         }
@@ -74,9 +76,11 @@ public final class SettingsService {
             case "riskBaseSeconds", "riskMaxSeconds" -> 86400;
             case "sessionMinutes" -> 60;
             case "proofMinutes" -> 10;
+            case "autoCheckHours" -> 168;
+            case "autoCheckGapSeconds" -> 60;
             default -> throw new IllegalArgumentException("未知配置项：" + key);
         };
-        int min = switch (key) { case "pollIntervalSeconds" -> 2; case "upstreamGapMillis" -> 300; case "riskBaseSeconds", "riskMaxSeconds" -> 60; default -> 1; };
+        int min = switch (key) { case "pollIntervalSeconds", "autoCheckGapSeconds" -> 2; case "upstreamGapMillis" -> 300; case "riskBaseSeconds", "riskMaxSeconds" -> 60; default -> 1; };
         if (!(value instanceof Number n) || n.doubleValue() != n.intValue() || n.intValue() < min || n.intValue() > max) throw new IllegalArgumentException("配置项 " + key + " 必须在 " + min + "~" + max + " 之间");
         return n.intValue();
     }

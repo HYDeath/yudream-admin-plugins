@@ -25,16 +25,19 @@ public final class BindingRepository {
             throw new IllegalStateException("该 B站账号无法用于当前账户，请联系管理员核对归属");
         }
     }
-    public Session session(Binding binding) {
+    /** 旧版本随正式绑定保存的会话；现在绑定只记归属，凭证统一由 {@link LoginStore} 保管。 */
+    public Optional<Session> session(Binding binding) {
+        if (binding.secretRef().isBlank()) return Optional.empty();
+        try { return secrets.get(binding.secretRef()).isEmpty() ? Optional.empty() : Optional.of(read(binding)); }
+        catch (IllegalStateException | IllegalArgumentException e) { return Optional.empty(); }
+    }
+    /** 删除旧版本随绑定保存的会话，归属记录不变。 */
+    public void dropSession(String userId) { find(userId).map(Binding::secretRef).filter(ref -> !ref.isBlank()).ifPresent(secrets::delete); }
+    private Session read(Binding binding) {
         try { return mapper.readValue(secrets.get(binding.secretRef()).orElseThrow(() -> new IllegalStateException("绑定会话不存在，请重新扫码")), Session.class); }
         catch (java.io.IOException e) { throw new IllegalStateException("无法读取绑定会话"); }
     }
     public synchronized Binding confirm(String userId, Session session, long now) {
-        String ref = "binding-" + UUID.randomUUID();
-        try { secrets.put(ref, mapper.writeValueAsBytes(session)); }
-        catch (java.io.IOException e) { throw new IllegalStateException("无法保存绑定凭据"); }
-        boolean committed = false;
-        try {
             for (int attempt = 0; attempt < 8; attempt++) {
                 Map<String,Object> state = docs.findById(COLLECTION, "global").orElseThrow();
                 List<Binding> entries = new ArrayList<>(read(state));
@@ -42,18 +45,16 @@ public final class BindingRepository {
                 if (mine.isPresent() && !mine.get().mid().equals(session.mid())) throw new IllegalStateException("当前账号已正式绑定其他 B站账号，请联系管理员");
                 if (entries.stream().anyMatch(b -> b.mid().equals(session.mid()) && !b.userId().equals(userId))) throw new IllegalStateException("该 B站账号无法绑定，请联系管理员核对归属");
                 if (mine.isEmpty() && entries.size() >= 5000) throw new IllegalStateException("绑定存储容量已达上限，请联系管理员");
-                Binding binding = new Binding(userId, session.mid(), session.name(), ref, mine.map(Binding::boundAt).orElse(now));
+                Binding binding = new Binding(userId, session.mid(), session.name(), "", mine.map(Binding::boundAt).orElse(now));
                 entries.removeIf(b -> b.userId().equals(userId));
                 entries.add(binding);
                 long revision = ((Number) state.get("revision")).longValue();
                 if (docs.updateIfFieldAtMost(COLLECTION, "global", "revision", revision, document(entries, revision + 1))) {
-                    committed = true;
-                    mine.ifPresent(old -> secrets.delete(old.secretRef()));
+                    mine.map(Binding::secretRef).filter(ref -> !ref.isBlank()).ifPresent(secrets::delete);
                     return binding;
                 }
             }
             throw new IllegalStateException("绑定数据正在变更，请重试");
-        } finally { if (!committed) secrets.delete(ref); }
     }
     public synchronized void unbind(String userId) {
         for (int attempt = 0; attempt < 8; attempt++) {
@@ -62,7 +63,7 @@ public final class BindingRepository {
             Binding existing = entries.stream().filter(b -> b.userId().equals(userId)).findFirst().orElseThrow(() -> new IllegalArgumentException("绑定不存在"));
             entries.remove(existing);
             long revision = ((Number) state.get("revision")).longValue();
-            if (docs.updateIfFieldAtMost(COLLECTION, "global", "revision", revision, document(entries, revision + 1))) { secrets.delete(existing.secretRef()); return; }
+            if (docs.updateIfFieldAtMost(COLLECTION, "global", "revision", revision, document(entries, revision + 1))) { if (!existing.secretRef().isBlank()) secrets.delete(existing.secretRef()); return; }
         }
         throw new IllegalStateException("绑定数据正在变更，请重试");
     }

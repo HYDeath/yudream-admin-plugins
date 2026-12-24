@@ -104,16 +104,15 @@ public final class BilibiliClient implements BiliGateway {
         String loginUrl = reply.data().path("url").asText("");
         String all = mergeCookies(reply.cookies(), cookie);
         String sess = cookieOrQuery(all, loginUrl, "SESSDATA");
-        String jct = cookieOrQuery(all, loginUrl, "bili_jct");
         String buvid = cookieOrQuery(all, loginUrl, "buvid3");
-        if (sess.isBlank() || jct.isBlank()) throw failure("B站未返回有效会话，请重新扫码");
-        Session temporary = new Session("", "", sess, jct, buvid);
+        if (sess.isBlank()) throw failure("B站未返回有效会话，请重新扫码");
+        Session temporary = new Session("", "", sess, buvid);
         // Always verify the identity with nav; a browser-supplied UID is never accepted.
         JsonNode nav = get(API + "/x/web-interface/nav", Map.of(), sessionCookie(temporary)).data();
         if (!nav.path("isLogin").asBoolean(false)) throw BiliFailure.expired();
         String mid = required(nav, "mid");
         if (!mid.matches("[1-9][0-9]{0,19}")) throw failure("B站返回的用户身份无效");
-        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, jct, buvid), nav.path("face").asText(""));
+        return new Login("success", "扫码已确认，请核对账号", new Session(mid, nav.path("uname").asText(""), sess, buvid), nav.path("face").asText(""));
     }
     @Override public Face face(Session session) {
         try {
@@ -145,6 +144,14 @@ public final class BilibiliClient implements BiliGateway {
             results.add(video);
         }
         return List.copyOf(results);
+    }
+    @Override public boolean completed(Session session, String bvid, int coinsRequired) {
+        if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
+        String cookie = sessionCookie(session);
+        // 投币最少人做，先查它
+        return get(API + "/x/web-interface/archive/coins", Map.of("bvid", bvid), cookie).data().path("multiply").asInt(0) >= coinsRequired
+                && get(API + "/x/web-interface/archive/has/like", Map.of("bvid", bvid), cookie).data().asInt(0) == 1
+                && get(API + "/x/v2/fav/video/favoured", Map.of("aid", CommentQuery.aid(bvid)), cookie).data().path("favoured").asBoolean(false);
     }
     @Override public Info info(String bvid) {
         if (!SettingsService.validBvid(bvid)) throw new IllegalArgumentException("BVID 格式不正确");
@@ -215,7 +222,7 @@ public final class BilibiliClient implements BiliGateway {
         } catch (IllegalArgumentException ignored) { }
         return "";
     }
-    private static String sessionCookie(Session session) { return mergeCookies("SESSDATA=" + session.sessdata(), "bili_jct=" + session.biliJct(), "buvid3=" + session.buvid3()); }
+    private static String sessionCookie(Session session) { return mergeCookies("SESSDATA=" + session.sessdata(), "buvid3=" + session.buvid3()); }
     private static String required(JsonNode node, String key) { String value = node.path(key).asText(""); if (value.isBlank()) throw failure("B站响应缺少必要字段"); return value; }
     private static String encode(String value) { return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20").replace("%7E", "~"); }
     private static BiliFailure failure(String message) { return new BiliFailure("upstream", 502, message, 0); }

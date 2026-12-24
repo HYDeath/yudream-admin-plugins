@@ -44,6 +44,9 @@ public final class GameRewardController {
     @PluginHttpEndpoint(method = "POST", path = "/bridge/scan/poll", wrapResult = false)
     public PluginHttpResponse poll(PluginHttpRequest request) { return bridge(request, body -> service.pollScan(text(body, "uuid"), text(body, "ticket"))); }
 
+    @PluginHttpEndpoint(method = "POST", path = "/bridge/scan/forget", wrapResult = false)
+    public PluginHttpResponse forget(PluginHttpRequest request) { return bridge(request, body -> service.forget(text(body, "uuid"))); }
+
     @PluginHttpEndpoint(method = "POST", path = "/bridge/check", wrapResult = false)
     public PluginHttpResponse check(PluginHttpRequest request) { return bridge(request, body -> service.check(text(body, "uuid"))); }
 
