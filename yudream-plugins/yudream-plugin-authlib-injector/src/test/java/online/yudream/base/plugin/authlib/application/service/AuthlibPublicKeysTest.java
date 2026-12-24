@@ -3,6 +3,7 @@ package online.yudream.base.plugin.authlib.application.service;
 import online.yudream.base.plugin.authlib.api.PluginFederationGateway;
 import online.yudream.base.plugin.authlib.infrastructure.repository.AuthlibRepository;
 import online.yudream.base.plugin.authlib.infrastructure.service.AuthlibCryptoService;
+import online.yudream.base.plugin.spi.core.PluginContext;
 import online.yudream.base.plugin.spi.system.storage.PluginDocumentStore;
 import org.junit.jupiter.api.Test;
 
@@ -56,6 +57,22 @@ class AuthlibPublicKeysTest {
         public void delete(String collection, String id) {
             store.remove(collection + "/" + id);
         }
+    }
+
+    /** 站点设置全空的宿主：返回 Optional 的给空值，其余接口照样套一层。 */
+    private static <T> T emptySettings(Class<T> type) {
+        return type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type}, (proxy, method, args) ->
+                method.getReturnType() == Optional.class ? Optional.empty()
+                        : method.getReturnType().isInterface() ? emptySettings(method.getReturnType()) : null));
+    }
+
+    /** 开着时，没装 authlib-injector 的子服会以「公钥签名无效」踢掉皮肤库玩家。 */
+    @Test
+    void tellsClientsNotToUseSiteSignedChatKeys() {
+        AuthlibRepository repository = new AuthlibRepository(new InMemoryDocuments());
+        Map<?, ?> body = (Map<?, ?>) new AuthlibAppService(emptySettings(PluginContext.class), repository,
+                new AuthlibCryptoService(repository), null).metadata("https://a.example/api", null);
+        assertEquals(false, ((Map<?, ?>) body.get("meta")).get("feature.enable_profile_key"));
     }
 
     @Test

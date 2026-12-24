@@ -35,7 +35,7 @@ import java.util.UUID;
 
 public class AuthlibAppService implements PluginAuthService {
 
-    public static final String IMPLEMENTATION_VERSION = "1.6.3";
+    public static final String IMPLEMENTATION_VERSION = "1.6.4";
     private static final String SKIN_PLUGIN_CODE = "yudream-skin";
     private static final long SESSION_TTL = Duration.ofDays(7).toMillis();
     /** 标准 online-mode join/hasJoined 窗口：serverHash 绑定本次握手，60 秒后不再有效。 */
@@ -78,7 +78,9 @@ public class AuthlibAppService implements PluginAuthService {
         meta.put("feature.legacy_skin_api", false);
         meta.put("feature.no_mojang_namespace", false);
         meta.put("feature.enable_mojang_anti_features", false);
-        meta.put("feature.enable_profile_key", true);
+        // 关：客户端就不带官网签的聊天密钥。开着时，没装 authlib-injector 的子服会以「公钥签名无效」踢人，
+        // 而装上它又会让部分反作弊插件自行停用（2026-12-25 用真客户端对照过）
+        meta.put("feature.enable_profile_key", false);
         meta.put("feature.enable_public_key_fetching", true);
         meta.put("feature.username_check", false);
         body.put("meta", meta);
