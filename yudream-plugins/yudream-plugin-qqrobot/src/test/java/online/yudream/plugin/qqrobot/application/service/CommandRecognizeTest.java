@@ -23,7 +23,7 @@ class CommandRecognizeTest extends GroupLeaveFixture {
         group.put("joinNumber", "809808");
         settings.saveGroup(GroupSettings.fromDocument(group));
         legacy("77", "20077");
-        bot.attachWitness(new QqWitness(dir.resolve("qq-witness.txt"), clock));
+        bot.attachWitness(new QqWitness(dir.resolve("qq-witness.txt")));
     }
 
     void legacy(String owner, String qq) { store.save(LegacyMembers.COLLECTION, owner, new HashMap<>(Map.of("owner", owner, "qq", qq, "bound", true, "kick", false))); }
@@ -40,7 +40,7 @@ class CommandRecognizeTest extends GroupLeaveFixture {
         clock.advance(5_000);
         int before = sent.size();
         bot.onEvent(event);
-        for (int i = 0; i < 100 && sent.size() == before; i++) Thread.sleep(20);
+        for (int i = 0; i < 200 && sent.size() == before; i++) Thread.sleep(20);
     }
 
     @Test

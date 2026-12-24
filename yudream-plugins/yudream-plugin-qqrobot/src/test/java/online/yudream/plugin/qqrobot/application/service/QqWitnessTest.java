@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 class QqWitnessTest extends GroupLeaveFixture {
     static final long T = 1_800_000_000L;
     final StringBuilder file = new StringBuilder("group 809\nsince " + (T - 600) + "\n");
-    final QqWitness witness = new QqWitness(file::toString, java.time.Clock.systemUTC());
+    final QqWitness witness = new QqWitness(file::toString);
 
     void seen(long at, String qq, String text) { file.append(at).append(' ').append(qq).append(' ').append(QqWitness.fingerprint(text)).append('\n'); }
     Optional<String> find(String member, String text) { return witness.find("809", member, text, T * 1000); }
@@ -47,10 +47,26 @@ class QqWitnessTest extends GroupLeaveFixture {
         seen(T, "20077", "签到");
         assertTrue(witness.find("810", "m1", "签到", T * 1000).isEmpty());
         assertTrue(witness.find("", "m1", "签到", T * 1000).isEmpty());
-        assertTrue(new QqWitness(() -> file.toString().replace("since " + (T - 600), "since " + (T - 5)), java.time.Clock.systemUTC())
+        assertTrue(new QqWitness(() -> file.toString().replace("since " + (T - 600), "since " + (T - 5)))
                 .find("809", "m1", "签到", T * 1000).isEmpty());
-        assertTrue(new QqWitness(() -> "", java.time.Clock.systemUTC()).find("809", "m1", "签到", T * 1000).isEmpty());
-        assertTrue(new QqWitness(() -> "bad\n1 2\nx y z\n", java.time.Clock.systemUTC()).find("809", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(new QqWitness(() -> "").find("809", "m1", "签到", T * 1000).isEmpty());
+        assertTrue(new QqWitness(() -> "bad\n1 2\nx y z\n").find("809", "m1", "签到", T * 1000).isEmpty());
+    }
+
+    /** 服务器时钟比 QQ 慢或快 30 秒时，消息时间就和本机差 30 秒；都要在宿主的 3.5 秒等待时间内认出来。 */
+    @Test
+    void aWrongServerClockDoesNotDelayRecognition() throws Exception {
+        try (var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var runs = new ArrayList<java.util.concurrent.Future<?>>();
+            for (int skew : new int[]{-30, 0, 30}) runs.add(pool.submit(() -> {
+                long sent = System.currentTimeMillis() + skew * 1000L, line = System.nanoTime() + 700_000_000L; // 旧机器人那边晚 0.7 秒才写出来
+                var late = new QqWitness(() -> "group 809\nsince " + (sent / 1000 - 600) + "\n"
+                        + (System.nanoTime() < line ? "" : sent / 1000 + " 20077 " + QqWitness.fingerprint("在线人数") + "\n"));
+                assertTimeoutPreemptively(java.time.Duration.ofMillis(3_300), () ->
+                        assertEquals(Optional.of("20077"), late.await("809", "m1", " 在线人数", sent)), "时钟相差 " + skew + " 秒");
+            }));
+            for (var run : runs) run.get();
+        }
     }
 
     @Test

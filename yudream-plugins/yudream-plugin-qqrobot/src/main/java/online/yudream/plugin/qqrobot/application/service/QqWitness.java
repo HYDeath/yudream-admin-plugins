@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
-import java.time.Clock;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -25,7 +24,7 @@ import java.util.function.Supplier;
  * 只要有第二个人说过同样的话就放弃，宁可认不出，也不认错。</p>
  */
 public final class QqWitness {
-    /** 消息发出后至少等这么久再判断，让两边都收齐。 */
+    /** 收到消息后至少等这么久再判断，让两边都收齐。 */
     static final long SETTLE = 1_500, WAIT = 2_500, STEP = 250;
     static final long NEAR_SECONDS = 1, CROWD_SECONDS = 10;
 
@@ -35,17 +34,16 @@ public final class QqWitness {
     private final Supplier<String> file;
     private Path triggers;
     private String shared = "";
-    private final Clock clock;
     private final Deque<Asked> asked = new ArrayDeque<>();
 
-    public QqWitness(Path path, Clock clock) {
+    public QqWitness(Path path) {
         this(() -> {
             try {
                 return Files.exists(path) ? Files.readString(path) : "";
             } catch (IOException error) {
                 return "";
             }
-        }, clock);
+        });
         triggers = path.resolveSibling("qq-triggers.txt");
     }
 
@@ -64,16 +62,19 @@ public final class QqWitness {
         }
     }
 
-    QqWitness(Supplier<String> file, Clock clock) {
+    QqWitness(Supplier<String> file) {
         this.file = file;
-        this.clock = clock;
     }
 
-    /** 等两边都收齐后再查，最多等到消息发出后 {@link #WAIT} 毫秒。 */
+    /**
+     * 等两边都收齐后再查，最多等到收到消息后 {@link #WAIT} 毫秒。
+     * 用计时器从收到消息时算起，不能拿本机时间减消息时间：服务器时钟慢 30 秒时会多等 30 秒，机器人早已回复「没认出」。
+     */
     public Optional<String> await(String groupNumber, String member, String content, long sentAt) {
         remember(member, content, sentAt);
+        long received = System.nanoTime();
         while (true) {
-            long age = clock.millis() - sentAt;
+            long age = (System.nanoTime() - received) / 1_000_000;
             if (age >= SETTLE) {
                 var found = find(groupNumber, member, content, sentAt);
                 if (found.isPresent() || age >= WAIT) return found;
