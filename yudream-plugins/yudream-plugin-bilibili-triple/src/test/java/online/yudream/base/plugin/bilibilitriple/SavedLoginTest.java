@@ -39,13 +39,13 @@ class SavedLoginTest {
     final Vault vault = new Vault(key(1)); final ObjectMapper json = new ObjectMapper();
     final SettingsService settings = new SettingsService(docs, new online.yudream.base.plugin.bilibilitriple.infrastructure.JsonSupport(json));
     final List<String> asked = new CopyOnWriteArrayList<>(); final Set<String> completed = new HashSet<>(Set.of(V1));
-    String mid = "100001", sess = SESS; RuntimeException upstream; Runnable during = () -> { };
+    String mid = "100001", sess = SESS; RuntimeException upstream; Runnable during = () -> { }, checking = () -> { };
     final BiliGateway gateway = new BiliGateway() {
         public List<Comment> recentComments(String bvid, long from) { return List.of(); }
         public Qr generateQr() { return new Qr("https://passport.bilibili.com/x", "SECRETQRKEY", "SECRETQRCOOKIE", time.millis() + 180000); }
         public Login pollQr(String key, String cookie) { return new Login("success", "ok", new Session(mid, "昵称" + mid, sess, BUVID), ""); }
         public boolean completed(Session session, String bvid, int coins) { asked.add(session.mid() + ":" + bvid); assertEquals(sess, session.sessdata()); during.run(); if (upstream != null) throw upstream; return completed.contains(bvid); }
-        public List<Video> checkTriples(Session session, List<String> bvids, int coins) { if (upstream != null) throw upstream; return bvids.stream().map(v -> new Video(v, true, 1, true, completed.contains(v))).toList(); }
+        public List<Video> checkTriples(Session session, List<String> bvids, int coins) { checking.run(); if (upstream != null) throw upstream; return bvids.stream().map(v -> new Video(v, true, 1, true, completed.contains(v))).toList(); }
     };
     final UidRegistry uids = new UidRegistry(docs); final MediaCache media = new MediaCache(docs, gateway, time);
     LoginStore logins; TripleService service;
@@ -145,6 +145,15 @@ class SavedLoginTest {
         assertTrue(uids.owns(USER, "100001"), "归属记录保留，防止换号重复领");
         scan(USER); auto(V1, V2); during = () -> service.reset(USER); service.auto().runNext();
         assertFalse(stored(USER)); assertTrue(service.completions(USER).isEmpty()); assertTrue(logins.find(USER).isEmpty()); assertEquals(1, asked.size());
+    }
+    @Test void unbindingDoesNotWaitForAnotherPlayersCheck() throws Exception {
+        scan(USER); var entered = new CountDownLatch(1); var release = new CountDownLatch(1); mid = "200002"; scan("77"); time.at += 11_000;
+        checking = () -> { entered.countDown(); try { release.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); } };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            pool.submit(() -> service.check("77")); entered.await(); var unbind = pool.submit(() -> service.reset(USER));
+            long end = System.nanoTime() + 5_000_000_000L; while (stored(USER) && System.nanoTime() < end) Thread.sleep(5);
+            boolean gone = !stored(USER); release.countDown(); unbind.get(); assertTrue(gone);
+        }
     }
     @Test void switchingAccountReplacesTheOldCredential() throws Exception {
         scan(USER); String before = logins.find(USER).orElseThrow().id(); mid = "300003"; scan(USER);

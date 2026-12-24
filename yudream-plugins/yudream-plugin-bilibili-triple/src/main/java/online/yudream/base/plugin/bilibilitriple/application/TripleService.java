@@ -222,7 +222,12 @@ public final class TripleService implements BilibiliTripleApi {
                 .map(p -> new Evidence(userId, String.valueOf(p.get("mid")), String.valueOf(p.get("bvid")), number(p, "verifiedAt"), number(p, "expiresAt")));
     }
     /** 解绑：临时授权、保存的登录、旧版本随绑定留下的会话全部删除；UID 归属记录保留，用来防止重复领取。 */
-    public synchronized void reset(String userId) { vault.delete(userId); logins.forget(userId); bindings.dropSession(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
+    public void reset(String userId) {
+        // 别人的核验可能正占着锁查 B 站：先删凭证，再排队收尾
+        logins.forget(userId); vault.delete(userId);
+        finishReset(userId);
+    }
+    private synchronized void finishReset(String userId) { vault.delete(userId); logins.forget(userId); bindings.dropSession(userId); docs.delete("comments", userId); docs.delete("proofs", userId); }
     public synchronized void adminUnbind(String userId, String reviewer, String reason) {
         if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("请填写解绑原因（最多 500 字）");
         if (bindings.find(userId).isEmpty()) throw new IllegalArgumentException("绑定不存在");
