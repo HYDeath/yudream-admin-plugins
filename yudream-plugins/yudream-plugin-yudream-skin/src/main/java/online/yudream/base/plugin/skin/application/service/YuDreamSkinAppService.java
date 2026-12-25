@@ -1340,6 +1340,19 @@ public class YuDreamSkinAppService implements PluginSkinService {
     }
 
     @Override
+    public Optional<PluginSkinTexture> findGameSkin(String playerName) {
+        if (!hasText(playerName)) {
+            return Optional.empty();
+        }
+        return repository.findPlayerByName(playerName.trim()).map(player -> {
+            Object preview = gameTextureView(player).get("preview");
+            // 正版但没换过皮肤的账号没有材质，游戏里显示的也是默认皮肤
+            Map<?, ?> shown = preview instanceof Map<?, ?> found ? found : defaultPreview(player.uuid());
+            return shown == null ? null : texture(String.valueOf(shown.get("hash")), String.valueOf(shown.get("model")));
+        });
+    }
+
+    @Override
     public Optional<PluginSkinTexture> findTextureByHash(String hash) {
         return repository.findTextureByHash(hash).map(this::toTexture);
     }

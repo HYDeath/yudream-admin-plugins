@@ -180,6 +180,39 @@ public final class WebsiteGameBinding {
         return new LeaveLock(List.copyOf(locked), List.copyOf(failed), java.util.Set.copyOf(failedUuids));
     }
 
+    /** 官网账号名下现在能进服的游戏角色（UUID → 角色名，主号在前）；读取失败时抛异常。 */
+    public java.util.Map<String, String> playableRoles(Long owner) {
+        if (!context.dependencyAvailable("registration-provision")) return java.util.Map.of();
+        try {
+            var result = new java.util.LinkedHashMap<String, String>();
+            for (var role : roles().roleLogins(owner.toString()))
+                if (!role.locked()) result.put(BindingService.canonicalUuid(role.uuid()), role.name());
+            return result;
+        } catch (IllegalStateException | LinkageError error) {
+            throw QqRobotException.unavailable("暂时查不到你的游戏角色，请稍后再试");
+        }
+    }
+
+    /** 该名字是不是官网登记的游戏角色；查不到时按不是处理，只用于显示。 */
+    public boolean registeredRole(String player) {
+        try {
+            return skin().flatMap(skin -> skin.findProfileByName(player)).isPresent();
+        } catch (RuntimeException | LinkageError error) {
+            return false;
+        }
+    }
+
+    /** 该玩家在游戏里实际显示的皮肤（出图用）。 */
+    public Optional<AvatarService.Skin> gameSkin(String player) {
+        return skin().flatMap(skin -> skin.findGameSkin(player).flatMap(texture -> skin.readTexture(texture.hash()).map(file -> {
+            try (var stream = file.inputStream()) {
+                return new AvatarService.Skin(stream.readAllBytes(), "slim".equalsIgnoreCase(texture.model()));
+            } catch (java.io.IOException error) {
+                throw new java.io.UncheckedIOException(error);
+            }
+        })));
+    }
+
     /** 若此刻停用会涉及的角色名（主号在前）；只读。 */
     public List<String> activeRoles(Long owner) {
         if (!context.dependencyAvailable("registration-provision")) return List.of();

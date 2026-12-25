@@ -166,6 +166,66 @@ class QqBotServiceTest {
         assertFalse(reply.contains("请发送「背包 玩家ID"), reply);
     }
 
+    /** 正式服上没有任何单独绑定的记录：认出官网账号后就该直接用账号名下的角色。 */
+    @Test
+    void myInventoryUsesWebsiteRolesOfRecognizedMember() throws Exception {
+        var user = new online.yudream.base.plugin.spi.system.user.PluginUserProfile[1];
+        var identity = new online.yudream.base.plugin.spi.system.user.PluginMessagingIdentity("official", "member_openid", "member", "app", "group-a", "bot-a");
+        var users = (online.yudream.base.plugin.spi.system.user.PluginUserService) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{online.yudream.base.plugin.spi.system.user.PluginUserService.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "findByMessagingIdentity" -> Optional.ofNullable(user[0]);
+                    case "listMessagingIdentities" -> List.of(identity);
+                    default -> null;
+                });
+        user[0] = profile(7L);
+        enableAutoUnbind();
+        BindingService bindings = new BindingService(store, settings, users, java.time.Clock.systemUTC());
+        var roles = new LinkedHashMap<String, String>();
+        roles.put("cdb99330-7572-451f-92af-551feed60119", "Main_One");
+        bindings.playableRoles(owner -> owner == 7L ? roles : Map.of());
+        QqBotService service = bindingBot(bindings);
+        java.util.List<String> sent = new java.util.ArrayList<>(), requested = new java.util.ArrayList<>();
+        service.attachMessaging((online.yudream.base.plugin.spi.system.messaging.PluginMessagingService) java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[]{online.yudream.base.plugin.spi.system.messaging.PluginMessagingService.class}, (proxy, method, args) -> {
+                    var content = ((online.yudream.base.plugin.spi.system.messaging.PluginMessageRequest) args[0]).content();
+                    sent.add(content.type() + ":" + content.content());
+                    return java.util.concurrent.CompletableFuture.completedFuture(null);
+                }));
+        service.attachBridge(new online.yudream.plugin.qqrobot.bridge.BridgeHub(settings, codes, bindings, null, null, null, null) {
+            @Override public Optional<PendingRender> requestContainer(String player, String uuid, String action, int index) {
+                requested.add(player + ":" + uuid + ":" + action);
+                return Optional.of(new PendingRender("request", "survival", java.util.concurrent.CompletableFuture.completedFuture(
+                        mapper.createObjectNode().put("ok", true).put("image", "base64://AQID"))));
+            }
+        });
+        service.onEvent(queryEvent("group-a", "我的背包"));
+        assertEquals(List.of("Main_One:cdb99330-7572-451f-92af-551feed60119:inventory"), requested, () -> sent.toString());
+        assertTrue(sent.getLast().startsWith("IMAGE"), () -> sent.toString());
+
+        roles.put("cdb99330-7572-451f-92af-551feed60120", "Alt_Two");
+        service.onEvent(queryEvent("group-a", "我的背包"));
+        assertTrue(sent.getLast().contains("1. Main_One") && sent.getLast().contains("2. Alt_Two"), () -> sent.toString());
+        service.onEvent(queryEvent("group-a", "2"));
+        assertEquals("Alt_Two:cdb99330-7572-451f-92af-551feed60120:inventory", requested.getLast());
+        service.onEvent(queryEvent("group-a", "我的背包 Stranger"));
+        assertEquals(2, requested.size(), "不能查别人的背包");
+
+        bindings.playableRoles(owner -> { throw QqRobotException.unavailable("暂时查不到你的游戏角色，请稍后再试"); });
+        service.onEvent(queryEvent("group-a", "我的背包"));
+        assertTrue(sent.getLast().contains("请稍后再试"), () -> sent.toString());
+        user[0] = null;
+        service.onEvent(queryEvent("group-a", "我的背包"));
+        assertEquals(2, requested.size());
+    }
+
+    private static online.yudream.base.plugin.spi.system.user.PluginUserProfile profile(long id) throws Exception {
+        var type = online.yudream.base.plugin.spi.system.user.PluginUserProfile.class.getRecordComponents();
+        Object[] values = new Object[type.length];
+        for (int index = 0; index < type.length; index++) if (type[index].getName().equals("id")) values[index] = id;
+        return (online.yudream.base.plugin.spi.system.user.PluginUserProfile) online.yudream.base.plugin.spi.system.user.PluginUserProfile.class
+                .getDeclaredConstructors()[0].newInstance(values);
+    }
+
     @Test
     void myInventoryWithoutBindingAsksToBind() throws Exception {
         BindingService bindings = new BindingService(store, settings);

@@ -21,6 +21,9 @@ public final class MyGameAccountsService {
 			throw new QqRobotException(401, "请先登录");
 		}
 		var accounts = new LinkedHashMap<String, Map<String, String>>();
+		for (var role : bindings.ownRoles(currentUserId, List.of())) {
+			accounts.put(role.name(), Map.of("player", role.name(), "serverId", ""));
+		}
 		for (var identity : users.listMessagingIdentities(currentUserId)) {
 			for (var record : bindings.owned(identity.identity(), identity.protocol(),
 					identity.connectionId(), identity.groupOpenid())) {

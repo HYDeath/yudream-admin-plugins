@@ -29,6 +29,14 @@ public interface PluginSkinService {
      * {@link IllegalArgumentException}。首个角色自动成为默认角色。
      */
     PluginSkinProfile createPlayerForOwner(String ownerId, String name);
+    /**
+     * 1.8.4：该角色在游戏里别人实际看到的皮肤（皮肤库 → 正版 → 同名正版 → 默认），材质文件用 {@link #readTexture} 读。
+     * 可能访问 Mojang；角色不存在或暂时取不到时为空。
+     */
+    default Optional<PluginSkinTexture> findGameSkin(String playerName) {
+        return Optional.empty();
+    }
+
     Optional<PluginSkinTexture> findTextureByHash(String hash);
     Optional<PluginStoredFile> readTexture(String hash);
     void setProfileTexture(String uuid, String textureType, String textureHash);

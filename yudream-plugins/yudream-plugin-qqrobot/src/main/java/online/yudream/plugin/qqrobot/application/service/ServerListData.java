@@ -93,6 +93,7 @@ public class ServerListData {
             List<String> names = roster instanceof List<?> list ? list.stream()
                     .filter(String.class::isInstance).map(String.class::cast)
                     .map(String::strip).filter(name -> !name.isEmpty()).toList() : List.of();
+            if (showPlayers && bridge != null) bridge.avatars().prefetch(names);
             List<Map<String, Object>> players = showPlayers ? names.stream()
                     .map(name -> Map.<String, Object>of("name", name, "avatar", bridge == null ? ""
                             : bridge.avatars().head(entry.id(), name))).toList() : List.of();

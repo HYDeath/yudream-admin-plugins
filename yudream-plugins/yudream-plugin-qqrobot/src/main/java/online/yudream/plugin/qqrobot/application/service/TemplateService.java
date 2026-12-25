@@ -41,6 +41,7 @@ public class TemplateService {
     private final RenderSupport render;
     private final String publicPrefix;
     private final AvatarService avatars;
+    private volatile java.util.function.Predicate<String> registered = player -> false;
     private final BackgroundService backgrounds;
     /** 用于把 {@code {{papi.xxx}}} 解析成 PlaceholderAPI 的值；为空时原样保留。 */
     private online.yudream.plugin.qqrobot.bridge.BridgeHub bridge;
@@ -271,6 +272,11 @@ public class TemplateService {
         return Optional.empty();
     }
 
+    /** 判断一个玩家名是不是官网登记的角色。 */
+    public void attachRegistered(java.util.function.Predicate<String> registered) {
+        this.registered = registered;
+    }
+
     /** 按模板出图；变量里带 data URI 的图片不会被渲染容器拦截。 */
     public PluginRenderedImage render(String id, Map<String, Object> variables) {
         return render(id, variables, null);
@@ -449,7 +455,9 @@ public class TemplateService {
             record = player.isBlank() ? Optional.empty() : bindings.findByPlayer(player);
         }
         Map<String, Object> result = new LinkedHashMap<>(variables);
-        result.put("bound", record.isPresent() ? "已绑定 QQ" : BindingService.UNBOUND_ID);
+        // 官网账号都是用 QQ 登录的，角色在官网登记过就算绑定
+        boolean bound = record.isPresent() || !player.isBlank() && registered.test(player);
+        result.put("bound", bound ? "已绑定 QQ" : BindingService.UNBOUND_ID);
         String name = player.isBlank() ? record.map(value -> value.playerName()).orElse("") : player;
         result.put("name", name.isBlank() ? BindingService.UNBOUND_ID : name);
         // 占位文案不能作为玩家名发给头像服务或 PlaceholderAPI。

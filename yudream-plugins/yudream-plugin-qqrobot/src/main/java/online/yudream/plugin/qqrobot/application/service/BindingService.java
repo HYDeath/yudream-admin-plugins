@@ -146,6 +146,28 @@ public class BindingService {
         return used;
     }
 
+    /** 一个属于发言人自己的游戏角色；uuid 为空表示没核对过游戏身份的旧绑定。 */
+    public record OwnRole(String name, String uuid) {}
+
+    private volatile java.util.function.Function<Long, Map<String, String>> playableRoles = owner -> Map.of();
+
+    /** 官网账号名下现在能进服的游戏角色（UUID → 角色名，主号在前）；读取失败须抛异常。 */
+    public void playableRoles(java.util.function.Function<Long, Map<String, String>> lookup) {
+        this.playableRoles = lookup;
+    }
+
+    /** 自己的游戏角色：官网账号名下的（主号在前），再加上单独绑定过的；owner 为空时只看绑定。 */
+    public List<OwnRole> ownRoles(Long owner, List<BindingRecord> own) {
+        Map<String, OwnRole> roles = new java.util.LinkedHashMap<>();
+        if (owner != null) playableRoles.apply(owner).forEach((uuid, name) ->
+                roles.putIfAbsent(name.toLowerCase(java.util.Locale.ROOT), new OwnRole(name, uuid)));
+        for (var record : own) {
+            if (record.playerName() == null || record.playerName().isBlank()) continue;
+            roles.putIfAbsent(record.playerName().toLowerCase(java.util.Locale.ROOT), new OwnRole(record.playerName(), record.playerUuid()));
+        }
+        return List.copyOf(roles.values());
+    }
+
     /** 该官网账号的绑定记录（UUID 或 name:角色名 → 角色名），供官网开通时一并计入名额。 */
     public Map<String, String> boundRoles(Long owner) {
         Map<String, String> result = new java.util.LinkedHashMap<>();

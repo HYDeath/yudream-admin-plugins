@@ -93,6 +93,19 @@ class YuDreamSkinPremiumGalleryTest {
         assertEquals(PREMIUM, service.premiumUuid("p1").orElseThrow());
     }
 
+    /** 机器人出图取头像用：和别人在游戏里看到的一致。 */
+    @Test
+    void gameSkinFollowsWhatOthersSeeInGame() {
+        service.linkPremiumUuid("p1", PREMIUM);
+        resolver.refreshNow(PREMIUM, OWNER);
+        var skin = service.findGameSkin(" alice ").orElseThrow();
+        assertEquals("official-aaa", skin.hash());
+        assertEquals("slim", skin.model());
+        assertTrue(service.findGameSkin("Nobody").isEmpty());
+        assertTrue(service.findGameSkin("").isEmpty());
+        assertTrue(service.findGameSkin(null).isEmpty());
+    }
+
     @Test
     void libraryChoiceOverridesOfficialAndCanSwitchBack() {
         service.linkPremiumUuid("p1", PREMIUM);

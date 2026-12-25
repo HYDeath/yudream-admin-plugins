@@ -597,16 +597,20 @@ public class QqBotService {
         return switch (match.action()) {
             case CommandSettings.ACTION_MY_BINDINGS -> {
                 if (bindings == null) yield Result.text("绑定服务暂不可用。");
-                var players = bindings.owned(openid, identity.protocol(), identity.connectionId(), identity.groupOpenid())
-                        .stream().map(record -> record.playerName()).sorted().toList();
-                yield Result.text(players.isEmpty() ? "当前消息身份没有游戏绑定。" : "我的绑定：" + String.join("、", players));
+                try {
+                    var players = ownRoles(identity).stream().map(BindingService.OwnRole::name).toList();
+                    yield Result.text(players.isEmpty() ? "当前消息身份没有游戏绑定。\n" + unknownPlayer(identity) : "我的绑定：" + String.join("、", players));
+                } catch (QqRobotException exception) {
+                    yield Result.text(exception.getMessage());
+                }
             }
             case CommandSettings.ACTION_LOOKUP_BINDING -> {
                 if (!match.args().matches("[\\p{L}\\p{N}_]{1,16}")) yield Result.text(match.command().replyHint());
                 if (bindings == null) yield Result.text("绑定服务暂不可用。");
                 var record = bindings.findByPlayer(match.args());
                 yield Result.text(record.map(binding -> "角色「" + binding.playerName() + "」已绑定。")
-                        .orElse("未找到该角色的绑定记录。"));
+                        .orElse(websiteBinding != null && websiteBinding.registeredRole(match.args())
+                                ? "角色「" + match.args() + "」已在官网登记。" : "未找到该角色的绑定记录。"));
             }
 			case CommandSettings.ACTION_BIND -> bind(openid, groupId, identity.connectionId(),
 					match.args(), commands, identity.protocol());
@@ -1102,7 +1106,7 @@ public class QqBotService {
 		var records = bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid());
 		String player = args.trim();
 		if (player.isBlank()) {
-			if (records.isEmpty()) return Result.text("当前消息身份没有游戏绑定。");
+			if (records.isEmpty()) return Result.text("群里没有单独绑定过游戏账号。要解绑小号，请到官网个人中心操作。");
 			if (records.size() > 1) return Result.text("你绑定了多个游戏账号："
 					+ records.stream().map(record -> record.playerName()).collect(java.util.stream.Collectors.joining("、"))
 					+ "。请发送「" + commands.command(CommandSettings.ACTION_UNBIND).label() + " 游戏ID」指定要解绑的账号。");
@@ -1135,10 +1139,13 @@ public class QqBotService {
                 if (args.length == 1) explicit = "";
             }
         }
-        var owned = bindings == null || identity == null ? List.<online.yudream.plugin.qqrobot.domain.BindingRecord>of()
-                : bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid());
-		List<String> players = owned.stream()
-						.map(record -> record.playerName()).filter(name -> name != null && !name.isBlank()).distinct().toList();
+        List<BindingService.OwnRole> owned;
+        try {
+            owned = ownRoles(identity);
+        } catch (QqRobotException exception) {
+            return Result.text(exception.getMessage());
+        }
+        List<String> players = owned.stream().map(BindingService.OwnRole::name).toList();
         if (explicit.isBlank() && players.size() > 1) {
             Choice choice = new Choice(match.action(), players, "", index, System.currentTimeMillis() + 120_000);
             choices.put(choiceKey, choice);
@@ -1148,12 +1155,12 @@ public class QqBotService {
         if (player.isBlank()) {
             return Result.text(unknownPlayer(identity) + "\n有多个角色时，可以在指令末尾写上自己的游戏 ID。");
         }
-        var ownedPlayer = owned.stream().filter(record -> record.playerName().equalsIgnoreCase(player)).findFirst();
+        var ownedPlayer = owned.stream().filter(role -> role.name().equalsIgnoreCase(player)).findFirst();
         var inventoryPolicy = settings.configuredGroup(identity == null ? null : identity.groupOpenid());
         boolean queryOthers = inventoryPolicy
                 .filter(group -> group.enabled() && group.queryEnabled() && group.queryOtherInventories()).isPresent();
         if (ownedPlayer.isEmpty() && !queryOthers) return Result.text("当前只允许查询本人绑定角色的物品。");
-        String uuid = ownedPlayer.map(record -> record.playerUuid()).orElse("");
+        String uuid = ownedPlayer.map(BindingService.OwnRole::uuid).orElse("");
         if (ownedPlayer.isPresent() && uuid.isBlank()) return Result.text("该角色是旧绑定，请先验证游戏身份后查询。");
         if (bridge == null) {
             return Result.text("服务端桥接未就绪，暂时无法获取背包数据。");
@@ -1207,8 +1214,18 @@ public class QqBotService {
 		String explicit = args == null || args.isBlank() ? "" : args.trim().split("\\s+")[0];
 		if (!explicit.isBlank()) return explicit;
 		if (bindings == null || identity == null) return "";
-		return bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid()).stream()
-				.map(record -> record.playerName()).filter(name -> name != null && !name.isBlank()).findFirst().orElse("");
+		try {
+			return ownRoles(identity).stream().map(BindingService.OwnRole::name).findFirst().orElse("");
+		} catch (QqRobotException unavailable) {
+			return "";
+		}
+	}
+
+	/** 发言人自己的游戏角色。认出官网账号后直接用账号名下的角色，不要求再单独绑定。 */
+	private List<BindingService.OwnRole> ownRoles(PluginMessagingIdentity identity) {
+		if (bindings == null || identity == null) return List.of();
+		Long owner = (links != null ? links.owner(identity) : bindings.siteOwner(identity)).orElse(null);
+		return bindings.ownRoles(owner, bindings.owned(identity.identity(), identity.protocol(), identity.connectionId(), identity.groupOpenid()));
 	}
 
     private static String openid(JsonNode event) {

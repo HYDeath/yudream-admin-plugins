@@ -151,6 +151,9 @@ public class QqRobotPlugin implements YuDreamPlugin {
         bindings.altRevoker(websiteBinding::revokeAlt);
         bindings.gameLoginRevoker(websiteBinding::revokeGameLogin);
         bindings.websiteRoles(websiteBinding::occupyingRoles);
+        bindings.playableRoles(websiteBinding::playableRoles);
+        avatars.attachLibrary(websiteBinding::gameSkin);
+        templates.attachRegistered(websiteBinding::registeredRole);
         var accounts = new online.yudream.plugin.qqrobot.application.service.WebsiteAccountLookup(context);
         var links = new online.yudream.plugin.qqrobot.application.service.QqLinkService(context.documents(),
                 linkAccounts(context.framework().users()), linkGroups(settings),
